@@ -133,17 +133,20 @@ jalankan_android() {
     exit 1
   fi
 
-  echo "==> [android 1/4] Membangun libata_ffi.so (arm64-v8a) dengan cargo-ndk..."
-  cargo ndk -t arm64-v8a -o "${ROOT}/android/app/src/main/jniLibs" build -p ata-ffi --lib
+  echo "==> [android 1/5] Membangun libata_ffi.so (arm64-v8a, dev-seed) dengan cargo-ndk..."
+  cargo ndk -t arm64-v8a -o "${ROOT}/android/app/src/main/jniLibs" build -p ata-ffi --lib --features dev-seed
 
-  echo "==> [android 2/4] Membangkitkan binding Kotlin lewat uniffi-bindgen..."
+  echo "==> [android 2/5] Membangkitkan binding Kotlin lewat uniffi-bindgen..."
   cargo run -p ata-ffi --features cli --bin uniffi-bindgen -- \
     generate \
     --library "${ROOT}/android/app/src/main/jniLibs/arm64-v8a/libata_ffi.so" \
     --language kotlin \
     --out-dir "${ROOT}/android/app/src/main/java"
 
-  echo "==> [android 3/4] Menyusun APK debug Android..."
+  echo "==> [android 3/5] Menjalankan unit test Kotlin (UUIDv7)..."
+  "${gradle_cmd}" -p "${ROOT}/android" testDebugUnitTest --no-daemon
+
+  echo "==> [android 4/5] Menyusun APK debug Android..."
   "${gradle_cmd}" -p "${ROOT}/android" assembleDebug --no-daemon
 
   local apk="${ROOT}/android/app/build/outputs/apk/debug/app-debug.apk"
@@ -152,7 +155,7 @@ jalankan_android() {
     exit 1
   fi
 
-  echo "==> [android 4/4] Memeriksa isi library native di dalam APK debug..."
+  echo "==> [android 5/5] Memeriksa isi library native di dalam APK debug..."
   local daftar_apk
   daftar_apk="$(unzip -l "$apk")"
   echo "$daftar_apk" | grep -E "lib/arm64-v8a/libata_ffi\.so$"

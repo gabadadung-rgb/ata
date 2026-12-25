@@ -1,0 +1,270 @@
+package id.ata.kasir
+
+import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.concurrent.Executors
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import uniffi.ata_ffi.FfiAction
+import uniffi.ata_ffi.FfiMesinKasir
+import uniffi.ata_ffi.FfiUiException
+import uniffi.ata_ffi.FfiUiErrorCode
+import uniffi.ata_ffi.FfiViewState
+
+/**
+ * Status layar yang diamati Jetpack Compose.
+ *
+ * UI hanya membaca struktur ini dan tidak pernah menghitung uang atau membuka database langsung.
+ */
+sealed interface UiKasirState {
+    data object Memuat : UiKasirState
+
+    data class GagalFatal(val pesanAman: String) : UiKasirState
+
+    data class Siap(
+        val viewState: FfiViewState,
+        val sibuk: Boolean = false,
+        val pesanError: String? = null,
+        val tokenBersihkanPin: Long = 0L,
+    ) : UiKasirState
+}
+
+/**
+ * ViewModel non-Compose untuk menahan instance [FfiMesinKasir] agar tahan rotasi layar.
+ *
+ * Seluruh operasi berat (Android Keystore, buka SQLCipher, Argon2id, dan `dispatch`)
+ * dijalankan di thread I/O khusus agar main thread tidak pernah macet (mencegah ANR).
+ */
+class KasirViewModel(
+    appContext: Context,
+) : ViewModel() {
+    private val context = appContext.applicationContext
+    private val executorIo = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "ata-core-io").apply { isDaemon = true }
+    }
+    private val dispatcherIo = executorIo.asCoroutineDispatcher()
+
+    private var mesin: FfiMesinKasir? = null
+    private var sudahMulai = false
+
+    private val _state = MutableStateFlow<UiKasirState>(UiKasirState.Memuat)
+    val state: StateFlow<UiKasirState> = _state.asStateFlow()
+
+    suspend fun inisialisasiJikaPerlu() {
+        if (sudahMulai) return
+        sudahMulai = true
+        _state.value = UiKasirState.Memuat
+
+        val hasil = withContext(dispatcherIo) {
+            try {
+                val penyimpan = PenyimpanKunciDb.dariContext(context)
+                val jam = SumberJamAndroid()
+                val pembuatId = PembuatIdAndroid()
+                val instance = penyimpan.pakaiKunci { kunci ->
+                    FfiMesinKasir.buka(
+                        jalurDb = penyimpan.jalurDatabase,
+                        kunciDb = kunci,
+                        jam = jam,
+                        idGen = pembuatId,
+                        catalogVersion = VERSI_KATALOG_AWAL,
+                    )
+                }
+                DataContohDev.isiJikaPerlu(instance)
+                val awal = instance.stateSaatIni()
+                Result.success(instance to awal)
+            } catch (e: KunciDbError) {
+                Result.failure(e)
+            } catch (e: FfiUiException) {
+                Result.failure(e)
+            } catch (e: Throwable) {
+                Result.failure(e)
+            }
+        }
+
+        hasil.onSuccess { (instance, viewState) ->
+            mesin = instance
+            _state.value = UiKasirState.Siap(viewState = viewState)
+        }.onFailure { err ->
+            val pesan = when (err) {
+                is KunciDbError -> err.message ?: "Kunci database tidak dapat dibuka."
+                is FfiUiException -> terjemahkanError(err)
+                else -> "Aplikasi belum dapat membuka penyimpanan lokal dengan aman."
+            }
+            _state.value = UiKasirState.GagalFatal(pesan)
+        }
+    }
+
+    suspend fun login(userId: ByteArray, pin: String) {
+        val saatIni = _state.value as? UiKasirState.Siap ?: return
+        val instance = mesin ?: return
+        if (saatIni.sibuk) return
+
+        _state.value = saatIni.copy(sibuk = true, pesanError = null)
+        val hasil = withContext(dispatcherIo) {
+            try {
+                Result.success(
+                    instance.dispatch(
+                        FfiAction.Login(
+                            userId = userId,
+                            pin = pin,
+                        ),
+                    ),
+                )
+            } catch (e: FfiUiException) {
+                Result.failure(e)
+            }
+        }
+
+        val tokenBaru = saatIni.tokenBersihkanPin + 1L
+        hasil.onSuccess { viewState ->
+            _state.value = UiKasirState.Siap(
+                viewState = viewState,
+                sibuk = false,
+                pesanError = null,
+                tokenBersihkanPin = tokenBaru,
+            )
+        }.onFailure { err ->
+            val pesan = if (err is FfiUiException) terjemahkanError(err) else "Gagal memverifikasi PIN."
+            _state.value = saatIni.copy(
+                sibuk = false,
+                pesanError = pesan,
+                tokenBersihkanPin = tokenBaru,
+            )
+        }
+    }
+
+    suspend fun bukaKasir(teksModalAwal: String) {
+        val saatIni = _state.value as? UiKasirState.Siap ?: return
+        val instance = mesin ?: return
+        if (saatIni.sibuk) return
+
+        val bersih = teksModalAwal.trim()
+        val modalAwal = bersih.toLongOrNull()
+        if (bersih.isEmpty() || modalAwal == null) {
+            _state.value = saatIni.copy(
+                pesanError = "Masukkan modal awal berupa angka bulat rupiah.",
+            )
+            return
+        }
+
+        _state.value = saatIni.copy(sibuk = true, pesanError = null)
+        val hasil = withContext(dispatcherIo) {
+            try {
+                Result.success(
+                    instance.dispatch(
+                        FfiAction.OpenSession(openingCash = modalAwal),
+                    ),
+                )
+            } catch (e: FfiUiException) {
+                Result.failure(e)
+            }
+        }
+
+        hasil.onSuccess { viewState ->
+            _state.value = saatIni.copy(
+                viewState = viewState,
+                sibuk = false,
+                pesanError = null,
+            )
+        }.onFailure { err ->
+            val pesan = if (err is FfiUiException) terjemahkanError(err) else "Gagal membuka sesi kasir."
+            _state.value = saatIni.copy(
+                sibuk = false,
+                pesanError = pesan,
+            )
+        }
+    }
+
+    suspend fun logout() {
+        val saatIni = _state.value as? UiKasirState.Siap ?: return
+        val instance = mesin ?: return
+        if (saatIni.sibuk) return
+
+        _state.value = saatIni.copy(sibuk = true, pesanError = null)
+        val hasil = withContext(dispatcherIo) {
+            try {
+                Result.success(instance.dispatch(FfiAction.Logout))
+            } catch (e: FfiUiException) {
+                Result.failure(e)
+            }
+        }
+
+        hasil.onSuccess { viewState ->
+            _state.value = saatIni.copy(
+                viewState = viewState,
+                sibuk = false,
+                pesanError = null,
+            )
+        }.onFailure { err ->
+            val pesan = if (err is FfiUiException) terjemahkanError(err) else "Gagal keluar akun."
+            _state.value = saatIni.copy(
+                sibuk = false,
+                pesanError = pesan,
+            )
+        }
+    }
+
+    override fun onCleared() {
+        executorIo.shutdown()
+        super.onCleared()
+    }
+
+    companion object {
+        private const val VERSI_KATALOG_AWAL: ULong = 1uL
+        private val FORMAT_JAM: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+
+        fun factory(context: Context): ViewModelProvider.Factory =
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    return KasirViewModel(context.applicationContext) as T
+                }
+            }
+
+        private fun terjemahkanError(err: FfiUiException): String {
+            if (err !is FfiUiException.Kode) return "Terjadi kesalahan yang tidak dikenali."
+            return when (err.code) {
+                FfiUiErrorCode.INVALID_PIN -> {
+                    val sisa = ambilNilaiDetail(err.detail, "sisa_percobaan=")
+                    if (sisa != null) {
+                        "PIN salah. Sisa percobaan sebelum terkunci: $sisa."
+                    } else {
+                        "PIN salah."
+                    }
+                }
+                FfiUiErrorCode.USER_LOCKED -> {
+                    val epochMs = ambilNilaiDetail(err.detail, "locked_until_ms=")?.toLongOrNull()
+                    if (epochMs != null) {
+                        val jamBuka = Instant.ofEpochMilli(epochMs)
+                            .atZone(ZoneId.systemDefault())
+                            .format(FORMAT_JAM)
+                        "Akun terkunci sementara sampai pukul $jamBuka."
+                    } else {
+                        "Akun terkunci sementara karena terlalu banyak salah PIN."
+                    }
+                }
+                FfiUiErrorCode.USER_NOT_FOUND -> "Akun pengguna tidak ditemukan."
+                FfiUiErrorCode.USER_INACTIVE -> "Akun pengguna sedang tidak aktif."
+                FfiUiErrorCode.UNAUTHORIZED -> "Silakan masuk terlebih dahulu."
+                FfiUiErrorCode.SESSION_ALREADY_OPEN -> "Sesi kasir sudah terbuka."
+                FfiUiErrorCode.NO_OPEN_SESSION -> "Belum ada sesi kasir yang terbuka."
+                FfiUiErrorCode.INVALID_INPUT -> "Masukan tidak valid. Periksa kembali nilai yang diisi."
+                FfiUiErrorCode.DEVICE_NOT_READY -> "Data perangkat belum siap."
+                FfiUiErrorCode.DB_ERROR -> "Penyimpanan lokal bermasalah. Data Anda tidak diubah."
+                else -> "Permintaan ditolak (${err.code})."
+            }
+        }
+
+        private fun ambilNilaiDetail(detail: String?, prefix: String): String? {
+            if (detail == null || !detail.startsWith(prefix)) return null
+            return detail.removePrefix(prefix).ifBlank { null }
+        }
+    }
+}

@@ -123,6 +123,7 @@ name = "ata-ffi"
 version = "0.1.0"
 dependencies = [
  "ata-core",
+ "tempfile",
  "uniffi",
 ]
 

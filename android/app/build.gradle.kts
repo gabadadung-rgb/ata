@@ -47,4 +47,6 @@ dependencies {
 
     // Artefak @aar wajib dipakai di Android agar libjnidispatch.so ikut masuk ke APK.
     implementation("${libs.jna.get()}@aar")
+
+    testImplementation(libs.junit)
 }
