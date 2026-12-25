@@ -6,7 +6,7 @@ Draf revisi terpadu · 25 Desember 2026 · target performa dan ketahanan belum d
 
 Sistem melayani penjualan, stok, pembelian, dan laporan untuk toko ritel di Indonesia, sebagai layanan untuk banyak pemilik usaha (tenant). Kasir harus tetap bisa berjualan saat internet putus. Analitik dan AI adalah tambahan, bukan syarat agar kasir berjalan.
 
-Keputusan dasar: skala rancangan 200.000 toko; PostgreSQL di pusat; SQLite di kasir; hub hanya menjalankan NATS; inti aplikasi (`pos-core`) dan layanan pusat ditulis dengan Rust (Tokio); UI kasir native per platform; pelatihan model prediksi memakai Python.
+Keputusan dasar: skala rancangan 200.000 toko; PostgreSQL di pusat; SQLite di kasir; hub hanya menjalankan NATS; inti aplikasi (`ata-core`) dan layanan pusat ditulis dengan Rust (Tokio); UI kasir native per platform; pelatihan model prediksi memakai Python.
 
 ## 2. Beban rancangan (asumsi)
 
@@ -67,8 +67,8 @@ Penyimpanan hub: SSD dengan *power-loss protection* dan daya tahan tulis yang cu
 
 Target kasir: Android (ponsel dan tablet), Windows, Linux, iOS, dan macOS. Web diperlakukan khusus.
 
-- **Inti bersama:** `pos-core` (Rust) memuat aturan uang, stok, sinkronisasi, dan kriptografi, dipakai semua platform.
-- **Antarmuka: native resmi tiap platform, setipis mungkin.** UI hanya menampilkan keadaan dan meneruskan aksi; harga, total, izin, stok, dan sinkronisasi diputuskan di `pos-core`.
+- **Inti bersama:** `ata-core` (Rust) memuat aturan uang, stok, sinkronisasi, dan kriptografi, dipakai semua platform.
+- **Antarmuka: native resmi tiap platform, setipis mungkin.** UI hanya menampilkan keadaan dan meneruskan aksi; harga, total, izin, stok, dan sinkronisasi diputuskan di `ata-core`.
 
 | Platform | UI | Sambungan ke Rust |
 |---|---|---|
@@ -77,8 +77,8 @@ Target kasir: Android (ponsel dan tablet), Windows, Linux, iOS, dan macOS. Web d
 | Windows | C#, WinUI 3 | binding C# (misalnya `uniffi-bindgen-cs`, pihak ketiga; diuji dulu) |
 | Linux | GTK 4 lewat `gtk4-rs` | langsung, sama-sama Rust |
 
-- Antarmuka antara UI dan `pos-core` dibuat kecil dan berversi: perintah masuk, keadaan keluar. Uang dikirim sebagai bilangan bulat.
-- Perilaku diuji sekali di `pos-core`; tiap UI cukup diuji tampilan dan alur utamanya.
+- Antarmuka antara UI dan `ata-core` dibuat kecil dan berversi: perintah masuk, keadaan keluar. Uang dikirim sebagai bilangan bulat.
+- Perilaku diuji sekali di `ata-core`; tiap UI cukup diuji tampilan dan alur utamanya.
 - **Lapisan khusus per platform:** penyimpanan kunci (Android Keystore, Keychain/Secure Enclave, TPM di Windows dan Linux bila ada), printer, pemindai, EDC, dan pembaruan aplikasi. Perangkat tanpa pelindung kunci perangkat keras ditandai.
 - **iOS:** proses latar belakang dibatasi sistem, jadi sinkronisasi diandalkan saat aplikasi terbuka. Distribusi lewat jalur Apple, dan printer atau EDC Bluetooth harus dicek kompatibilitasnya.
 - **Urutan:** MVP satu platform dulu (usulan: Android), lalu Windows/Linux, lalu iOS/macOS.
@@ -798,7 +798,7 @@ Tes lolos di runner GitHub tidak menggantikan uji cabut listrik dan uji kecepata
 > **CATATAN PENTING**
 >
 > 1. **Model TLA+ sinkronisasi ditulis dan lolos TLC sebelum coding sinkronisasi dimulai.** Kesalahan protokol paling murah diperbaiki di tahap ini, apalagi kasir yang lama offline sulit dipaksa memperbarui format.
-> 2. Kani dipasang setelah `pos-core` ada.
+> 2. Kani dipasang setelah `ata-core` ada.
 > 3. **Lolos TLA+ dan Kani bukan berarti bebas bug.** Yang diperiksa terbatas pada model dan batas masukan yang ditentukan.
 > 4. Status saat ini: model sinkronisasi dasar (`Sinkronisasi.tla`) sudah lolos TLC; pemulihan perangkat, `draining`, kuota, pembayaran, dan pengarsipan belum dimodelkan. Harness Kani **belum ditulis**. Rincian di "Rancangan POS teknis.md".
 
@@ -813,7 +813,7 @@ Tes lolos di runner GitHub tidak menggantikan uji cabut listrik dan uji kecepata
 | Pembayaran terpisah | tiap pembayaran lunas berakhir pada penjualan atau pengembalian |
 | Pengarsipan | partisi tidak dihapus sebelum salinannya terverifikasi |
 
-**Kani** memeriksa kode Rust di `pos-core` untuk semua masukan dalam batas yang ditentukan.
+**Kani** memeriksa kode Rust di `ata-core` untuk semua masukan dalam batas yang ditentukan.
 
 | Sasaran | Yang dibuktikan |
 |---|---|

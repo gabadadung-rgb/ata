@@ -8,7 +8,7 @@
 5. Jika lolos, commit, centang, lanjut. Jangan lanjut selama gate masih merah.
 
 ## Fase 0: Persiapan
-- [ ] **0.1 Alat.** Perintah: "Cek apakah git, Rust, Docker, Java, dan Android SDK terpasang. Pandu pemasangan yang kurang di Ubuntu, satu per satu." Cek: tiap alat menampilkan versinya.
+- [ ] **0.1 Alat.** Perintah: "Cek apakah git, Rust, Docker, Java, dan Android SDK terpasang. Pandu pemasangan yang kurang di Ubuntu, satu per satu." Cek: tiap alat menampilkan versinya. *(Catatan cloud: `git`, `rustc`, `cargo`, `rustfmt`, `clippy`, `cargo-deny`, dan `gitleaks` sudah terpasang; `Docker`, `Java`, dan `Android SDK` menunggu fase terkait.)*
 - [x] **0.2 Repo.** Buat folder proyek, letakkan `kontrak-kerja.md` di `.agents/rules/`, dokumen lain di `docs/`, model TLA+ di `tla/`:
 ```bash
 mkdir -p ~/ata/docs ~/ata/tla ~/ata/.agents/rules
@@ -24,7 +24,7 @@ git add tla/
 git commit -m "dokumen rancangan"
 ```
   Cek: `git status` bersih.
-- [x] **0.3 Gate.** Perintah: "Buat Rust workspace berisi crate ata-core kosong, gate.sh (cepat dan penuh), .gitignore, dan GitHub Actions sesuai rancangan 17.1. Gate penuh wajib menjalankan cargo fmt --check, cargo clippy --all-targets -- -D warnings, semua tes, cargo deny, dan gitleaks. Lint menolak unwrap, expect, panic, todo, dan unimplemented di luar tes, serta unsafe di ata-core (kode sambungan buatan UniFFI dipisah di crate sendiri). Pasang juga git hook pre-commit yang menjalankan gate cepat. Tambahkan hook commit-msg dan pemeriksaan CI yang menolak pesan commit berisi Co-Authored-By, Generated with, atau Claude-Session." Cek: `./gate.sh penuh` hijau, Actions hijau setelah push, dan menambahkan `unwrap()` percobaan membuat gate **merah** (lalu hapus lagi).
+- [x] **0.3 Gate.** Perintah: "Buat Rust workspace berisi crate ata-core kosong, gate.sh (cepat dan penuh), .gitignore, dan GitHub Actions sesuai rancangan 17.1–17.2. Gate penuh wajib menjalankan cargo fmt --check, cargo clippy --all-targets -- -D warnings, semua tes, cargo deny, dan gitleaks. Lint menolak unwrap, expect, panic, todo, dan unimplemented di luar tes, serta unsafe di ata-core (kode sambungan buatan UniFFI dipisah di crate sendiri). Pasang juga git hook pre-commit yang menjalankan gate cepat. Tambahkan hook commit-msg dan pemeriksaan CI yang menolak pesan commit berisi Co-Authored-By, Generated with, atau Claude-Session." Cek: `./gate.sh penuh` hijau, Actions hijau setelah push, dan menambahkan `unwrap()` percobaan membuat gate **merah** (lalu hapus lagi).
 
 ## Fase 1: Otak kasir (tanpa layar)
 - [x] **1.1 Uang.** Perintah: "Buat tipe uang dan jumlah, pembulatan setengah ke atas, diskon, total, kembalian, dengan tes proptest." Cek: tes hijau; 1,5 x 3.333 = 5.000.

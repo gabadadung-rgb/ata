@@ -51,7 +51,7 @@ hash  = BLAKE3_derive_key("pos.chain.v1",
 panjang = 4 byte little-endian
 ```
 
-- Byte dibuat **sekali** oleh `pos-core`, disimpan, lalu dikirim persis sama. Tidak pernah disusun ulang, sehingga tidak bergantung pada urutan kolom saat serialisasi.
+- Byte dibuat **sekali** oleh `ata-core`, disimpan, lalu dikirim persis sama. Tidak pernah disusun ulang, sehingga tidak bergantung pada urutan kolom saat serialisasi.
 - Nomor kolom Protobuf tidak pernah dipakai ulang. Perubahan arti memakai `format_version` baru.
 - Pusat menerima semua versi yang pernah dirilis.
 - Uang: int64 rupiah. Jumlah barang: int64 perseribu (`qty_milli`).
@@ -234,9 +234,9 @@ CREATE TABLE bug_report (
 
 **Satu transaksi Bayar** (`BEGIN IMMEDIATE`): cek `cart.revision`; tulis `sale`, `sale_line`, `stock_local`, `command`, `print_job`; majukan `next_seq` dan `head_hash`; ubah keranjang menjadi `paid`.
 
-## 4. Batas antara UI dan `pos-core`
+## 4. Batas antara UI dan `ata-core`
 
-Bentuknya satu pintu: UI mengirim **perintah**, `pos-core` mengembalikan **keadaan** layar. UI tidak menghitung apa pun dan tidak membaca database.
+Bentuknya satu pintu: UI mengirim **perintah**, `ata-core` mengembalikan **keadaan** layar. UI tidak menghitung apa pun dan tidak membaca database.
 
 ```
 dispatch(action) -> hasil: ViewState | UiError
@@ -281,7 +281,7 @@ subscribe(observer)        // perubahan dari latar belakang
 - Perintah dengan revisi lama ditolak (`STALE_CART`).
 - Uang dan jumlah selalu bilangan bulat.
 - `UiError` berupa kode tetap; teks bahasa ada di UI.
-- Platform menyediakan ke `pos-core`: penyimpanan kunci, jam, dan lokasi berkas. Printer dan pemindai dijalankan UI.
+- Platform menyediakan ke `ata-core`: penyimpanan kunci, jam, dan lokasi berkas. Printer dan pemindai dijalankan UI.
 - Antarmuka ini berversi dan disambungkan lewat UniFFI atau binding per platform.
 
 ## 5. Yang masih terbuka

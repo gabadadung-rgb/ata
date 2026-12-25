@@ -23,7 +23,7 @@ trigger: always_on
 - Riwayat transaksi tidak pernah di-UPDATE atau dihapus. Antrean kirim hanya boleh dibuang jika nomornya <= `durable_seq`.
 - Jangan menghapus atau melemahkan tes agar lolos.
 - Jangan memasukkan kunci, kata sandi, atau data toko asli ke repo.
-- Jangan menambah hal yang ditunda (lihat rancangan 1.1).
+- Jangan menambah hal yang ditunda (lihat rancangan bagian 4).
 - Jangan jalankan perintah yang menghapus file atau database tanpa persetujuan.
 
 ## Dilarang jalan pintas
