@@ -36,7 +36,7 @@ git commit -m "dokumen rancangan"
 - [x] **1.7 Pintu UI.** Perintah: "Buat dispatch(action) dan ViewState sesuai teknis bagian 4." Cek: satu tes menjalankan buka kasir sampai tutup kasir.
 
 ## Fase 2: Aplikasi Android
-- [ ] **2.1 Sambungan.** Perintah: "Buat proyek Android (Kotlin, Compose) yang memanggil ata-core lewat UniFFI, tampilkan versinya." Cek: muncul di emulator atau HP.
+- [x] **2.1 Sambungan.** Perintah: "Buat proyek Android (Kotlin, Compose) yang memanggil ata-core lewat UniFFI, tampilkan versinya." Cek: muncul di emulator atau HP.
 - [ ] **2.2 Masuk dan Buka kasir** (data contoh).
 - [ ] **2.3 Jual:** cari, pindai, keranjang.
 - [ ] **2.4 Bayar** dan struk di layar.

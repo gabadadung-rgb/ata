@@ -3,16 +3,17 @@
 # Dipakai di komputer lokal/cloud dan di GitHub Actions agar standarnya selalu sama.
 #
 # Mode:
-#   ./gate.sh cepat  -> cek format dan paket Rust yang berubah (untuk sebelum commit)
-#   ./gate.sh penuh  -> semua cek wajib: fmt, clippy, tes, cargo deny, gitleaks, pesan commit
-#   ./gate.sh malam  -> tes berat terjadwal malam hari (mati mendadak SIGKILL 1.000 kali)
+#   ./gate.sh cepat   -> cek format dan paket Rust yang berubah (untuk sebelum commit)
+#   ./gate.sh penuh   -> semua cek wajib: fmt, clippy, tes, cargo deny, gitleaks, pesan commit
+#   ./gate.sh android -> build libata_ffi.so (arm64-v8a), binding Kotlin, dan APK debug
+#   ./gate.sh malam   -> tes berat terjadwal malam hari (mati mendadak SIGKILL 1.000 kali)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
 pemakaian() {
-  echo "Pemakaian: ./gate.sh [cepat|penuh|malam]" >&2
+  echo "Pemakaian: ./gate.sh [cepat|penuh|android|malam]" >&2
   exit 1
 }
 
@@ -112,6 +113,54 @@ jalankan_penuh() {
   echo "==> GATE PENUH HIJAU"
 }
 
+jalankan_android() {
+  wajib_ada cargo
+  wajib_ada cargo-ndk
+  wajib_ada unzip
+
+  if [[ -z "${ANDROID_NDK_HOME:-}" ]]; then
+    echo "GAGAL: variabel lingkungan ANDROID_NDK_HOME belum diatur." >&2
+    exit 1
+  fi
+
+  local gradle_cmd=""
+  if [[ -x "${ROOT}/android/gradlew" ]]; then
+    gradle_cmd="${ROOT}/android/gradlew"
+  elif command -v gradle >/dev/null 2>&1; then
+    gradle_cmd="gradle"
+  else
+    echo "GAGAL: gradlew maupun gradle tidak ditemukan." >&2
+    exit 1
+  fi
+
+  echo "==> [android 1/4] Membangun libata_ffi.so (arm64-v8a) dengan cargo-ndk..."
+  cargo ndk -t arm64-v8a -o "${ROOT}/android/app/src/main/jniLibs" build -p ata-ffi --lib
+
+  echo "==> [android 2/4] Membangkitkan binding Kotlin lewat uniffi-bindgen..."
+  cargo run -p ata-ffi --features cli --bin uniffi-bindgen -- \
+    generate \
+    --library "${ROOT}/android/app/src/main/jniLibs/arm64-v8a/libata_ffi.so" \
+    --language kotlin \
+    --out-dir "${ROOT}/android/app/src/main/java"
+
+  echo "==> [android 3/4] Menyusun APK debug Android..."
+  "${gradle_cmd}" -p "${ROOT}/android" assembleDebug --no-daemon
+
+  local apk="${ROOT}/android/app/build/outputs/apk/debug/app-debug.apk"
+  if [[ ! -f "$apk" ]]; then
+    echo "GAGAL: APK debug tidak ditemukan di ${apk}." >&2
+    exit 1
+  fi
+
+  echo "==> [android 4/4] Memeriksa isi library native di dalam APK debug..."
+  local daftar_apk
+  daftar_apk="$(unzip -l "$apk")"
+  echo "$daftar_apk" | grep -E "lib/arm64-v8a/libata_ffi\.so$"
+  echo "$daftar_apk" | grep -E "lib/arm64-v8a/libjnidispatch\.so$"
+
+  echo "==> GATE ANDROID HIJAU (${apk})"
+}
+
 jalankan_malam() {
   wajib_ada cargo
 
@@ -131,6 +180,9 @@ case "$1" in
     ;;
   penuh)
     jalankan_penuh
+    ;;
+  android)
+    jalankan_android
     ;;
   malam)
     jalankan_malam
