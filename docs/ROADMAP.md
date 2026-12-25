@@ -33,7 +33,7 @@ git commit -m "dokumen rancangan"
 - [x] **1.4 Login dan sesi.** Perintah: "PIN dengan Argon2id dan batas percobaan, buka kasir, kas masuk/keluar, tutup kasir." Cek: PIN salah berulang terkunci; hanya satu sesi terbuka.
 - [x] **1.5 Bayar tunai.** Perintah: "Keranjang dan PayCash dalam satu transaksi database." Cek: ketuk dua kali = satu struk.
 - [x] **1.6 Mati mendadak.** Perintah: "Buat tes yang mematikan paksa proses saat menyimpan, 1.000 kali." Cek: tidak ada struk setengah jadi atau ganda; catat juga waktu buka ulang (target rancangan bagian 3: `< 2 detik`).
-- [ ] **1.7 Pintu UI.** Perintah: "Buat dispatch(action) dan ViewState sesuai teknis bagian 4." Cek: satu tes menjalankan buka kasir sampai tutup kasir.
+- [x] **1.7 Pintu UI.** Perintah: "Buat dispatch(action) dan ViewState sesuai teknis bagian 4." Cek: satu tes menjalankan buka kasir sampai tutup kasir.
 
 ## Fase 2: Aplikasi Android
 - [ ] **2.1 Sambungan.** Perintah: "Buat proyek Android (Kotlin, Compose) yang memanggil ata-core lewat UniFFI, tampilkan versinya." Cek: muncul di emulator atau HP.

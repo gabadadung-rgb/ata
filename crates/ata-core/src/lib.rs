@@ -11,6 +11,7 @@ pub mod penjualan;
 pub mod perintah;
 pub mod sesi;
 pub mod uang;
+pub mod ui;
 
 /// Mengembalikan versi paket `ata-core` dari metadata kompilasi Cargo.
 #[must_use]
