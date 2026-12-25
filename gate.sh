@@ -5,13 +5,14 @@
 # Mode:
 #   ./gate.sh cepat  -> cek format dan paket Rust yang berubah (untuk sebelum commit)
 #   ./gate.sh penuh  -> semua cek wajib: fmt, clippy, tes, cargo deny, gitleaks, pesan commit
+#   ./gate.sh malam  -> tes berat terjadwal malam hari (mati mendadak SIGKILL 1.000 kali)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
 pemakaian() {
-  echo "Pemakaian: ./gate.sh [cepat|penuh]" >&2
+  echo "Pemakaian: ./gate.sh [cepat|penuh|malam]" >&2
   exit 1
 }
 
@@ -111,6 +112,15 @@ jalankan_penuh() {
   echo "==> GATE PENUH HIJAU"
 }
 
+jalankan_malam() {
+  wajib_ada cargo
+
+  echo "==> [malam] Menjalankan simulasi mati mendadak (SIGKILL) 1.000 kali..."
+  ATA_CRASH_ITER=1000 cargo test -p ata-core --test mati_mendadak -- --nocapture
+
+  echo "==> GATE MALAM HIJAU"
+}
+
 if [[ $# -ne 1 ]]; then
   pemakaian
 fi
@@ -121,6 +131,9 @@ case "$1" in
     ;;
   penuh)
     jalankan_penuh
+    ;;
+  malam)
+    jalankan_malam
     ;;
   *)
     pemakaian
