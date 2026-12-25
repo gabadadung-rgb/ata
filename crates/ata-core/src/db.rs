@@ -8,7 +8,7 @@ use std::path::Path;
 use rusqlite::Connection;
 
 /// Versi skema terbaru yang didukung oleh versi `ata-core` ini.
-pub const VERSI_SKEMA_TERBARU: u32 = 2;
+pub const VERSI_SKEMA_TERBARU: u32 = 3;
 
 /// Daftar migrasi berversi yang wajib berurutan mulai dari versi 1.
 const DAFTAR_MIGRASI: &[(u32, &str)] = &[
@@ -16,6 +16,10 @@ const DAFTAR_MIGRASI: &[(u32, &str)] = &[
     (
         2,
         include_str!("../migrations/0002_batasi_peran_pengguna.sql"),
+    ),
+    (
+        3,
+        include_str!("../migrations/0003_kode_toko_dan_diskon_keranjang.sql"),
     ),
 ];
 
