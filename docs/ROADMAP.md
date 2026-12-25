@@ -28,7 +28,7 @@ git commit -m "dokumen rancangan"
 
 ## Fase 1: Otak kasir (tanpa layar)
 - [x] **1.1 Uang.** Perintah: "Buat tipe uang dan jumlah, pembulatan setengah ke atas, diskon, total, kembalian, dengan tes proptest." Cek: tes hijau; 1,5 x 3.333 = 5.000.
-- [ ] **1.2 Format perintah.** Perintah: "Buat perintah Protobuf dan rantai hash BLAKE3 sesuai teknis bagian 2, dengan contoh byte tetap sebagai tes." Cek: mengubah satu byte membuat verifikasi gagal.
+- [x] **1.2 Format perintah.** Perintah: "Buat perintah Protobuf dan rantai hash BLAKE3 sesuai teknis bagian 2, dengan contoh byte tetap sebagai tes." Cek: mengubah satu byte membuat verifikasi gagal.
 - [ ] **1.3 Database lokal.** Perintah: "Terapkan skema teknis bagian 3 memakai SQLCipher dan migrasi berversi." Cek: file database tidak terbaca tanpa kunci.
 - [ ] **1.4 Login dan sesi.** Perintah: "PIN dengan Argon2id dan batas percobaan, buka kasir, kas masuk/keluar, tutup kasir." Cek: PIN salah berulang terkunci; hanya satu sesi terbuka.
 - [ ] **1.5 Bayar tunai.** Perintah: "Keranjang dan PayCash dalam satu transaksi database." Cek: ketuk dua kali = satu struk.
