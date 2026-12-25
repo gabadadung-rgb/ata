@@ -14,7 +14,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import uniffi.ata_ffi.FfiAction
 import uniffi.ata_ffi.FfiMesinKasir
-import uniffi.ata_ffi.FfiUiError
+import uniffi.ata_ffi.FfiUiException
 import uniffi.ata_ffi.FfiUiErrorCode
 import uniffi.ata_ffi.FfiViewState
 
@@ -81,7 +81,7 @@ class KasirViewModel(
                 Result.success(instance to awal)
             } catch (e: KunciDbError) {
                 Result.failure(e)
-            } catch (e: FfiUiError) {
+            } catch (e: FfiUiException) {
                 Result.failure(e)
             } catch (e: Throwable) {
                 Result.failure(e)
@@ -94,7 +94,7 @@ class KasirViewModel(
         }.onFailure { err ->
             val pesan = when (err) {
                 is KunciDbError -> err.message ?: "Kunci database tidak dapat dibuka."
-                is FfiUiError -> terjemahkanError(err)
+                is FfiUiException -> terjemahkanError(err)
                 else -> "Aplikasi belum dapat membuka penyimpanan lokal dengan aman."
             }
             _state.value = UiKasirState.GagalFatal(pesan)
@@ -117,7 +117,7 @@ class KasirViewModel(
                         ),
                     ),
                 )
-            } catch (e: FfiUiError) {
+            } catch (e: FfiUiException) {
                 Result.failure(e)
             }
         }
@@ -131,7 +131,7 @@ class KasirViewModel(
                 tokenBersihkanPin = tokenBaru,
             )
         }.onFailure { err ->
-            val pesan = if (err is FfiUiError) terjemahkanError(err) else "Gagal memverifikasi PIN."
+            val pesan = if (err is FfiUiException) terjemahkanError(err) else "Gagal memverifikasi PIN."
             _state.value = saatIni.copy(
                 sibuk = false,
                 pesanError = pesan,
@@ -162,7 +162,7 @@ class KasirViewModel(
                         FfiAction.OpenSession(openingCash = modalAwal),
                     ),
                 )
-            } catch (e: FfiUiError) {
+            } catch (e: FfiUiException) {
                 Result.failure(e)
             }
         }
@@ -174,7 +174,7 @@ class KasirViewModel(
                 pesanError = null,
             )
         }.onFailure { err ->
-            val pesan = if (err is FfiUiError) terjemahkanError(err) else "Gagal membuka sesi kasir."
+            val pesan = if (err is FfiUiException) terjemahkanError(err) else "Gagal membuka sesi kasir."
             _state.value = saatIni.copy(
                 sibuk = false,
                 pesanError = pesan,
@@ -191,7 +191,7 @@ class KasirViewModel(
         val hasil = withContext(dispatcherIo) {
             try {
                 Result.success(instance.dispatch(FfiAction.Logout))
-            } catch (e: FfiUiError) {
+            } catch (e: FfiUiException) {
                 Result.failure(e)
             }
         }
@@ -203,7 +203,7 @@ class KasirViewModel(
                 pesanError = null,
             )
         }.onFailure { err ->
-            val pesan = if (err is FfiUiError) terjemahkanError(err) else "Gagal keluar akun."
+            val pesan = if (err is FfiUiException) terjemahkanError(err) else "Gagal keluar akun."
             _state.value = saatIni.copy(
                 sibuk = false,
                 pesanError = pesan,
@@ -228,8 +228,8 @@ class KasirViewModel(
                 }
             }
 
-        private fun terjemahkanError(err: FfiUiError): String {
-            if (err !is FfiUiError.Kode) return "Terjadi kesalahan yang tidak dikenali."
+        private fun terjemahkanError(err: FfiUiException): String {
+            if (err !is FfiUiException.Kode) return "Terjadi kesalahan yang tidak dikenali."
             return when (err.code) {
                 FfiUiErrorCode.INVALID_PIN -> {
                     val sisa = ambilNilaiDetail(err.detail, "sisa_percobaan=")
