@@ -1,0 +1,137 @@
+syntax = "proto3";
+
+package ata.perintah.v1;
+
+// Jenis perintah sesuai docs/Rancangan_Ata_teknis.md bagian 2.3.
+// Nomor yang sudah ditetapkan tidak pernah dipakai ulang.
+enum CommandType {
+  COMMAND_TYPE_UNSPECIFIED = 0;
+
+  // Tahap MVP
+  COMMAND_TYPE_SESSION_OPEN = 1;
+  COMMAND_TYPE_SALE_COMPLETE = 2;
+  COMMAND_TYPE_CASH_MOVE = 3;
+  COMMAND_TYPE_SESSION_CLOSE = 4;
+  COMMAND_TYPE_CHECKPOINT = 5;
+
+  // Tahap pilot (nomor dicadangkan agar tidak bentrok di masa depan)
+  COMMAND_TYPE_PAYMENT_RECORD = 6;
+  COMMAND_TYPE_PAYMENT_STATUS = 7;
+  COMMAND_TYPE_SALE_RETURN = 8;
+  COMMAND_TYPE_SALE_VOID = 9;
+  COMMAND_TYPE_PRICE_OVERRIDE_SET = 10;
+  COMMAND_TYPE_PRICE_OVERRIDE_REVOKE = 11;
+}
+
+// Header perintah sesuai docs/Rancangan_Ata_teknis.md bagian 2.1.
+// Nomor kolom 1..11 tidak pernah dipakai ulang.
+message CommandHeader {
+  uint32 format_version = 1;
+  bytes tenant_id = 2;       // 16 byte UUID
+  bytes store_id = 3;        // 16 byte UUID
+  bytes device_id = 4;       // 16 byte UUID
+  uint64 device_seq = 5;     // mulai 1
+  bytes command_id = 6;      // 16 byte UUIDv7
+  CommandType command_type = 7;
+  int64 occurred_at_ms = 8;  // UTC milidetik
+  uint32 business_date = 9;  // format YYYYMMDD
+  uint64 catalog_version = 10;
+  bytes actor_user_id = 11;  // 16 byte UUID
+}
+
+// Kategori kas keluar/masuk sesuai docs/Rancangan_Ata_akuntansi.md bagian 1.
+enum CashMoveCategory {
+  CASH_MOVE_CATEGORY_UNSPECIFIED = 0;
+  CASH_MOVE_CATEGORY_LISTRIK_AIR = 1;
+  CASH_MOVE_CATEGORY_GAJI = 2;
+  CASH_MOVE_CATEGORY_SEWA = 3;
+  CASH_MOVE_CATEGORY_PERLENGKAPAN = 4;
+  CASH_MOVE_CATEGORY_AMBIL_PRIBADI = 5;
+  CASH_MOVE_CATEGORY_SETOR_BANK = 6;
+  CASH_MOVE_CATEGORY_LAINNYA = 7;
+}
+
+// Metode pembayaran sesuai docs/Rancangan_Ata_revisi.md bagian 10.
+enum PaymentMethod {
+  PAYMENT_METHOD_UNSPECIFIED = 0;
+  PAYMENT_METHOD_CASH = 1;
+  PAYMENT_METHOD_EDC = 2;
+  PAYMENT_METHOD_QRIS = 3;
+}
+
+// Jenis checkpoint sesuai docs/Rancangan_Ata_revisi.md bagian 10 dan 13.2.
+enum CheckpointKind {
+  CHECKPOINT_KIND_UNSPECIFIED = 0;
+  CHECKPOINT_KIND_PERIODIC = 1;
+  CHECKPOINT_KIND_CLOSE = 2;
+}
+
+// Body: SESSION_OPEN
+message SessionOpenBody {
+  bytes session_id = 1;    // 16 byte UUID
+  int64 opening_cash = 2;  // rupiah bulat
+}
+
+// Satu baris barang dalam penjualan.
+message SaleLine {
+  uint32 line_no = 1;
+  bytes product_id = 2;  // 16 byte UUID
+  string name = 3;
+  int64 qty_milli = 4;   // jumlah barang perseribu
+  int64 unit_price = 5;  // rupiah bulat
+  int64 discount = 6;    // rupiah bulat
+  int64 tax = 7;         // rupiah bulat (MVP = 0)
+}
+
+// Satu pembayaran dalam penjualan.
+message SalePayment {
+  bytes payment_id = 1;  // 16 byte UUID
+  PaymentMethod method = 2;
+  int64 amount = 3;      // rupiah bulat
+  string provider = 4;
+  string provider_ref = 5;
+}
+
+// Body: SALE_COMPLETE
+message SaleCompleteBody {
+  bytes sale_id = 1;                 // 16 byte UUID
+  bytes session_id = 2;              // 16 byte UUID
+  string receipt_no = 3;
+  repeated SaleLine lines = 4;
+  repeated SalePayment payments = 5;
+  int64 total = 6;                   // rupiah bulat
+  int64 paid = 7;                    // rupiah bulat
+  int64 change_due = 8;              // rupiah bulat
+}
+
+// Body: CASH_MOVE
+message CashMoveBody {
+  bytes movement_id = 1;           // 16 byte UUID
+  bytes session_id = 2;            // 16 byte UUID
+  int64 amount = 3;                // rupiah bulat (negatif = keluar, positif = masuk)
+  CashMoveCategory category = 4;
+  string reason = 5;               // wajib diisi untuk LAINNYA
+}
+
+// Body: SESSION_CLOSE
+message SessionCloseBody {
+  bytes session_id = 1;     // 16 byte UUID
+  int64 counted_cash = 2;   // rupiah bulat
+  int64 difference = 3;     // rupiah bulat
+  int64 deposited_cash = 4; // rupiah bulat (uang yang disetor)
+}
+
+// Body: CHECKPOINT (sesuai revisi bagian 10 dan 13.2).
+message CheckpointBody {
+  uint64 first_seq = 1;
+  uint64 last_seq = 2;
+  CheckpointKind kind = 3;
+  bytes chain_hash = 4;       // 32 byte
+  bytes prev_checkpoint = 5;  // 32 byte
+  string frontier_json = 6;
+  uint64 catalog_version = 7;
+  uint32 alg_suite = 8;
+  bytes key_id = 9;           // 16 byte UUID
+  bytes sig_classic = 10;     // Ed25519
+  bytes sig_pqc = 11;         // ML-DSA-65 (wajib untuk kind = CLOSE)
+}

@@ -36,6 +36,13 @@ jobs:
         with:
           components: rustfmt, clippy
 
+      - name: Pasang protobuf-compiler (protoc)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq protobuf-compiler
+          protoc --version
+
       - name: Gunakan cache build Rust
         uses: Swatinem/rust-cache@v2
 

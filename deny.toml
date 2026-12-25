@@ -37,7 +37,14 @@ workspace-default-features = "allow"
 external-default-features = "allow"
 allow = []
 deny = []
-skip = []
+skip = [
+  # Duplikasi dependensi perantara dari prost-build 0.14.6 dan proptest 1.12.0 (lihat ADR-0002).
+  # Versi lama dikunci secara spesifik agar duplikasi lain tetap ditolak.
+  { crate = "hashbrown@0.15.5", reason = "dibawa petgraph 0.8.3 (prost-build); indexmap 2.15.0 memakai 0.17.2" },
+  { crate = "syn@2.0.119", reason = "dibawa prost-derive 0.14.6; prost-build/prettyplease memakai syn 3.0.10" },
+  { crate = "windows-link@0.2.1", reason = "dibawa windows-sys 0.61.2 (errno/tempfile/rustix) untuk target Windows" },
+  { crate = "windows-sys@0.61.2", reason = "dibawa errno/tempfile sementara rustix 1.1.7 memakai 0.101.0 untuk target Windows" },
+]
 skip-tree = []
 
 [sources]

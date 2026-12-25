@@ -6,6 +6,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod perintah;
 pub mod uang;
 
 /// Mengembalikan versi paket `ata-core` dari metadata kompilasi Cargo.
