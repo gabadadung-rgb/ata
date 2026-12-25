@@ -17,5 +17,8 @@ prost-build = "=0.14.6"
 proptest = "=1.12.0"
 tempfile = "=3.27.0"
 
+[target.'cfg(target_os = "android")'.dependencies]
+rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled-sqlcipher-vendored-openssl"] }
+
 [lints]
 workspace = true
