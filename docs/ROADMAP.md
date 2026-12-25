@@ -37,7 +37,7 @@ git commit -m "dokumen rancangan"
 
 ## Fase 2: Aplikasi Android
 - [x] **2.1 Sambungan.** Perintah: "Buat proyek Android (Kotlin, Compose) yang memanggil ata-core lewat UniFFI, tampilkan versinya." Cek: muncul di emulator atau HP.
-- [ ] **2.2 Masuk dan Buka kasir** (data contoh).
+- [x] **2.2 Masuk dan Buka kasir** (data contoh).
 - [ ] **2.3 Jual:** cari, pindai, keranjang.
 - [ ] **2.4 Bayar** dan struk di layar.
 - [ ] **2.5 Tutup kasir.**
