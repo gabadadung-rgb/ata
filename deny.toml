@@ -24,6 +24,11 @@ allow = [
 confidence-threshold = 0.8
 unused-allowed-license = "allow"
 
+# Pengecualian lisensi ketat khusus untuk sqlcipher-src (lihat ADR-0003).
+[[licenses.exceptions]]
+name = "sqlcipher-src"
+allow = ["blessing", "WTFPL"]
+
 [licenses.private]
 # Crate internal workspace yang publish = false tidak wajib punya lisensi publik.
 ignore = true
