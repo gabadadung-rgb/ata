@@ -280,6 +280,16 @@ pub enum Action {
     SyncNow,
 }
 
+/// Ringkasan pengguna aktif untuk layar Masuk (tanpa `pin_hash`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserSummary {
+    pub user_id: [u8; PANJANG_ID],
+    pub name: String,
+    pub role: Peran,
+    pub is_locked: bool,
+    pub locked_until_ms: Option<i64>,
+}
+
 /// Informasi kasir yang sedang login.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CashierView {
@@ -398,6 +408,9 @@ pub struct PrintJobView {
 pub struct ViewState {
     pub versi_kontrak: u32,
     pub screen: Screen,
+    pub store_code: String,
+    pub device_code: String,
+    pub users: Vec<UserSummary>,
     pub cashier: Option<CashierView>,
     pub session: Option<SessionView>,
     pub last_close: Option<LastCloseView>,
@@ -539,7 +552,61 @@ impl MesinKasir {
             .dalam
             .lock()
             .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
-        susun_view_state(&dalam)
+        susun_view_state(&dalam, self.jam.sekarang_ms())
+    }
+
+    /// Mengisi data contoh toko, perangkat, dan dua akun uji untuk mode pengembangan saja.
+    ///
+    /// Bersifat idempoten: bila `device_state` sudah ada, tidak mengubah apa pun.
+    ///
+    /// # Errors
+    /// Mengembalikan [`UiError`] jika gagal mengunci state, membuat hash PIN, atau menulis database.
+    #[cfg(feature = "dev-seed")]
+    pub fn isi_data_contoh_dev(&self) -> Result<(), UiError> {
+        let dalam = self
+            .dalam
+            .lock()
+            .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
+        let conn = dalam.db.conn();
+        let sudah_ada: Option<i64> = conn
+            .query_row("SELECT 1 FROM device_state WHERE one = 1", [], |r| r.get(0))
+            .optional()
+            .map_err(peta_error_sqlite)?;
+        if sudah_ada.is_some() {
+            return Ok(());
+        }
+
+        let tenant_id: [u8; PANJANG_ID] = [1u8; PANJANG_ID];
+        let store_id: [u8; PANJANG_ID] = [2u8; PANJANG_ID];
+        let device_id: [u8; PANJANG_ID] = [3u8; PANJANG_ID];
+        let head_hash = crate::perintah::hash_awal(&tenant_id, &device_id);
+        conn.execute(
+            "INSERT INTO device_state
+             (one, tenant_id, store_id, device_id, device_code, store_code, next_seq, head_hash, sent_seq, durable_seq, sync_cursor)
+             VALUES (1, ?1, ?2, ?3, 'KASIR-01', 'TOKO-CONTOH', 1, ?4, 0, 0, 0)",
+            (&tenant_id[..], &store_id[..], &device_id[..], &head_hash[..]),
+        )
+        .map_err(peta_error_sqlite)?;
+
+        let id_siti: [u8; PANJANG_ID] = [0x10; PANJANG_ID];
+        let hash_siti = crate::sesi::buat_hash_pin("123456").map_err(peta_error_sesi)?;
+        conn.execute(
+            "INSERT INTO app_user (user_id, name, role, pin_hash, active)
+             VALUES (?1, 'Siti (Contoh)', 'cashier', ?2, 1)",
+            (&id_siti[..], &hash_siti),
+        )
+        .map_err(peta_error_sqlite)?;
+
+        let id_budi: [u8; PANJANG_ID] = [0x20; PANJANG_ID];
+        let hash_budi = crate::sesi::buat_hash_pin("654321").map_err(peta_error_sesi)?;
+        conn.execute(
+            "INSERT INTO app_user (user_id, name, role, pin_hash, active)
+             VALUES (?1, 'Budi (Contoh)', 'supervisor', ?2, 1)",
+            (&id_budi[..], &hash_budi),
+        )
+        .map_err(peta_error_sqlite)?;
+
+        Ok(())
     }
 
     /// Pencarian tepat barcode pada primary key `barcode`.
@@ -566,7 +633,10 @@ impl MesinKasir {
                 .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
             let perlu_notif =
                 jalankan_aksi(&mut dalam, action, self.jam.as_ref(), self.id_gen.as_ref())?;
-            (susun_view_state(&dalam), perlu_notif)
+            (
+                susun_view_state(&dalam, self.jam.sekarang_ms()),
+                perlu_notif,
+            )
         };
 
         let state = hasil?;
@@ -1021,8 +1091,10 @@ fn tambah_ke_keranjang_aktif(
     Ok(())
 }
 
-fn susun_view_state(dalam: &KonteksDalam) -> Result<ViewState, UiError> {
+fn susun_view_state(dalam: &KonteksDalam, sekarang_ms: i64) -> Result<ViewState, UiError> {
     let conn = dalam.db.conn();
+    let (store_code, device_code) = baca_identitas_perangkat(conn)?;
+    let users = baca_daftar_pengguna_aktif(conn, sekarang_ms)?;
     let cashier = dalam.cashier.as_ref().map(|p| CashierView {
         user_id: p.user_id,
         name: p.name.clone(),
@@ -1061,6 +1133,9 @@ fn susun_view_state(dalam: &KonteksDalam) -> Result<ViewState, UiError> {
     Ok(ViewState {
         versi_kontrak: VERSI_KONTRAK_UI,
         screen: dalam.screen,
+        store_code,
+        device_code,
+        users,
         cashier,
         session,
         last_close: dalam.last_close.clone(),
@@ -1076,6 +1151,60 @@ fn susun_view_state(dalam: &KonteksDalam) -> Result<ViewState, UiError> {
         alerts,
         print_queue,
     })
+}
+
+fn baca_identitas_perangkat(conn: &rusqlite::Connection) -> Result<(String, String), UiError> {
+    let baris: Option<(String, String)> = conn
+        .query_row(
+            "SELECT store_code, device_code FROM device_state WHERE one = 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(peta_error_sqlite)?;
+    Ok(baris.unwrap_or_else(|| (String::new(), String::new())))
+}
+
+fn baca_daftar_pengguna_aktif(
+    conn: &rusqlite::Connection,
+    sekarang_ms: i64,
+) -> Result<Vec<UserSummary>, UiError> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT user_id, name, role, locked_until
+             FROM app_user
+             WHERE active = 1
+             ORDER BY name COLLATE NOCASE ASC, user_id ASC",
+        )
+        .map_err(peta_error_sqlite)?;
+
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, Vec<u8>>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<i64>>(3)?,
+            ))
+        })
+        .map_err(peta_error_sqlite)?;
+
+    let mut hasil = Vec::new();
+    for row in rows {
+        let (uid_vec, name, role_str, locked_until_ms) = row.map_err(peta_error_sqlite)?;
+        let user_id = vec_ke_16(&uid_vec)?;
+        let role =
+            Peran::dari_str_baku(&role_str).ok_or_else(|| UiError::kode(UiErrorCode::DbError))?;
+        let is_locked = locked_until_ms.is_some_and(|batas| sekarang_ms < batas);
+        hasil.push(UserSummary {
+            user_id,
+            name,
+            role,
+            is_locked,
+            locked_until_ms: if is_locked { locked_until_ms } else { None },
+        });
+    }
+    Ok(hasil)
 }
 
 fn ke_cart_view(info: InfoKeranjang) -> CartView {
