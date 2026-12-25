@@ -32,7 +32,7 @@ git commit -m "dokumen rancangan"
 - [x] **1.3 Database lokal.** Perintah: "Terapkan skema teknis bagian 3 memakai SQLCipher dan migrasi berversi." Cek: file database tidak terbaca tanpa kunci.
 - [x] **1.4 Login dan sesi.** Perintah: "PIN dengan Argon2id dan batas percobaan, buka kasir, kas masuk/keluar, tutup kasir." Cek: PIN salah berulang terkunci; hanya satu sesi terbuka.
 - [x] **1.5 Bayar tunai.** Perintah: "Keranjang dan PayCash dalam satu transaksi database." Cek: ketuk dua kali = satu struk.
-- [ ] **1.6 Mati mendadak.** Perintah: "Buat tes yang mematikan paksa proses saat menyimpan, 1.000 kali." Cek: tidak ada struk setengah jadi atau ganda; catat juga waktu buka ulang (target rancangan bagian 3: `< 2 detik`).
+- [x] **1.6 Mati mendadak.** Perintah: "Buat tes yang mematikan paksa proses saat menyimpan, 1.000 kali." Cek: tidak ada struk setengah jadi atau ganda; catat juga waktu buka ulang (target rancangan bagian 3: `< 2 detik`).
 - [ ] **1.7 Pintu UI.** Perintah: "Buat dispatch(action) dan ViewState sesuai teknis bagian 4." Cek: satu tes menjalankan buka kasir sampai tutup kasir.
 
 ## Fase 2: Aplikasi Android
