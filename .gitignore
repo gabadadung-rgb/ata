@@ -33,4 +33,6 @@ Thumbs.db
 local.properties
 android/build/
 android/app/build/
+android/app/src/main/jniLibs/
+android/app/src/main/java/uniffi/
 tla/states/

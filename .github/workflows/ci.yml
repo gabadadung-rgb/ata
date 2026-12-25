@@ -76,3 +76,105 @@ jobs:
 
       - name: Jalankan gate penuh
         run: ./gate.sh penuh
+
+  android-debug:
+    name: Build Android debug (arm64-v8a)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ambil kode sumber beserta riwayat commit
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Cek apakah file Android atau FFI berubah
+        id: perubahan
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "jalankan=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            BASIS="${{ github.event.pull_request.base.sha }}"
+          else
+            BASIS="$(git rev-parse HEAD~1 2>/dev/null || true)"
+          fi
+
+          if [[ -z "$BASIS" ]]; then
+            echo "jalankan=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if git diff --name-only "$BASIS" HEAD | grep -Eq '^(android/|crates/ata-ffi/|crates/ata-core/|Cargo\.toml$|Cargo\.lock$|gate\.sh$|\.github/workflows/ci\.yml$)'; then
+            echo "jalankan=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "jalankan=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Pasang Rust stable dengan target Android arm64-v8a
+        if: steps.perubahan.outputs.jalankan == 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Pasang protobuf-compiler (protoc)
+        if: steps.perubahan.outputs.jalankan == 'true'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq protobuf-compiler
+          protoc --version
+
+      - name: Pasang JDK 21
+        if: steps.perubahan.outputs.jalankan == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Siapkan Gradle 9.6.1 dengan cache
+        if: steps.perubahan.outputs.jalankan == 'true'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.6.1"
+
+      - name: Gunakan cache build Rust Android
+        if: steps.perubahan.outputs.jalankan == 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: android-arm64
+
+      - name: Siapkan ANDROID_NDK_HOME dari runner
+        if: steps.perubahan.outputs.jalankan == 'true'
+        run: |
+          set -euo pipefail
+          echo "ANDROID_HOME=${ANDROID_HOME:-}"
+          if [[ -z "${ANDROID_NDK_HOME:-}" && -n "${ANDROID_HOME:-}" && -d "${ANDROID_HOME}/ndk" ]]; then
+            NDK_DIR="$(find "${ANDROID_HOME}/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+            if [[ -n "$NDK_DIR" ]]; then
+              echo "ANDROID_NDK_HOME=${NDK_DIR}" >> "$GITHUB_ENV"
+              echo "Memakai Android NDK: ${NDK_DIR}"
+            fi
+          fi
+          ls -la "${ANDROID_HOME}/platforms" || true
+
+      - name: Pasang cargo-ndk 4.1.2
+        if: steps.perubahan.outputs.jalankan == 'true'
+        run: |
+          set -euo pipefail
+          cargo install --locked cargo-ndk --version 4.1.2
+          cargo ndk --version
+
+      - name: Jalankan gate android
+        if: steps.perubahan.outputs.jalankan == 'true'
+        run: ./gate.sh android
+
+      - name: Unggah artifact APK debug
+        if: steps.perubahan.outputs.jalankan == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ata-kasir-debug-arm64-v8a
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+
