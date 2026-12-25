@@ -1,0 +1,82 @@
+# Roadmap Ata untuk Antigravity
+
+## Cara memakai
+1. Kerjakan berurutan, satu nomor per percakapan baru.
+2. Pakai **Planning mode**. Baca rencananya, baru setujui.
+3. Tempel: `Baca .agents/rules/kontrak-kerja.md dan docs/. Kerjakan tugas <nomor> di docs/ROADMAP.md saja. <isi Perintah>`
+4. Lakukan **Cek**. Jika gagal, salin seluruh pesan error ke agen.
+5. Jika lolos, commit, centang, lanjut. Jangan lanjut selama gate masih merah.
+
+## Fase 0: Persiapan
+- [ ] **0.1 Alat.** Perintah: "Cek apakah git, Rust, Docker, Java, dan Android SDK terpasang. Pandu pemasangan yang kurang di Ubuntu, satu per satu." Cek: tiap alat menampilkan versinya.
+- [ ] **0.2 Repo.** Buat folder proyek, letakkan `kontrak-kerja.md` di `.agents/rules/`, dokumen lain di `docs/`, model TLA+ di `tla/`:
+```bash
+mkdir -p ~/ata/docs ~/ata/tla ~/ata/.agents/rules
+cd ~/ata
+# salin file unduhan ke sini (sesuaikan lokasinya)
+cp ~/Downloads/kontrak-kerja.md .agents/rules/
+cp ~/Downloads/Rancangan_Ata_*.md ~/Downloads/ROADMAP.md docs/
+cp ~/Downloads/Sinkronisasi.* tla/
+git init
+git add .agents/rules/kontrak-kerja.md
+git add docs/
+git add tla/
+git commit -m "dokumen rancangan"
+```
+  Cek: `git status` bersih.
+- [ ] **0.3 Gate.** Perintah: "Buat Rust workspace berisi crate ata-core kosong, gate.sh (cepat dan penuh), .gitignore, dan GitHub Actions sesuai rancangan 17.1. Gate penuh wajib menjalankan cargo fmt --check, cargo clippy --all-targets -- -D warnings, semua tes, cargo deny, dan gitleaks. Lint menolak unwrap, expect, panic, todo, dan unimplemented di luar tes, serta unsafe di ata-core (kode sambungan buatan UniFFI dipisah di crate sendiri). Pasang juga git hook pre-commit yang menjalankan gate cepat. Tambahkan hook commit-msg dan pemeriksaan CI yang menolak pesan commit berisi Co-Authored-By, Generated with, atau Claude-Session." Cek: `./gate.sh penuh` hijau, Actions hijau setelah push, dan menambahkan `unwrap()` percobaan membuat gate **merah** (lalu hapus lagi).
+
+## Fase 1: Otak kasir (tanpa layar)
+- [ ] **1.1 Uang.** Perintah: "Buat tipe uang dan jumlah, pembulatan setengah ke atas, diskon, total, kembalian, dengan tes proptest." Cek: tes hijau; 1,5 x 3.333 = 5.000.
+- [ ] **1.2 Format perintah.** Perintah: "Buat perintah Protobuf dan rantai hash BLAKE3 sesuai teknis bagian 2, dengan contoh byte tetap sebagai tes." Cek: mengubah satu byte membuat verifikasi gagal.
+- [ ] **1.3 Database lokal.** Perintah: "Terapkan skema teknis bagian 3 memakai SQLCipher dan migrasi berversi." Cek: file database tidak terbaca tanpa kunci.
+- [ ] **1.4 Login dan sesi.** Perintah: "PIN dengan Argon2id dan batas percobaan, buka kasir, kas masuk/keluar, tutup kasir." Cek: PIN salah berulang terkunci; hanya satu sesi terbuka.
+- [ ] **1.5 Bayar tunai.** Perintah: "Keranjang dan PayCash dalam satu transaksi database." Cek: ketuk dua kali = satu struk.
+- [ ] **1.6 Mati mendadak.** Perintah: "Buat tes yang mematikan paksa proses saat menyimpan, 1.000 kali." Cek: tidak ada struk setengah jadi atau ganda.
+- [ ] **1.7 Pintu UI.** Perintah: "Buat dispatch(action) dan ViewState sesuai teknis bagian 4." Cek: satu tes menjalankan buka kasir sampai tutup kasir.
+
+## Fase 2: Aplikasi Android
+- [ ] **2.1 Sambungan.** Perintah: "Buat proyek Android (Kotlin, Compose) yang memanggil ata-core lewat UniFFI, tampilkan versinya." Cek: muncul di emulator atau HP.
+- [ ] **2.2 Masuk dan Buka kasir** (data contoh).
+- [ ] **2.3 Jual:** cari, pindai, keranjang.
+- [ ] **2.4 Bayar** dan struk di layar.
+- [ ] **2.5 Tutup kasir.**
+
+Perintah 2.2–2.5: "Buat layar ini saja. UI tidak boleh menghitung apa pun." Cek: coba sendiri di HP dengan mode pesawat; tutup paksa aplikasi, keranjang tetap ada.
+
+## Fase 3: Server
+- [ ] **3.1 Skema.** Perintah: "Jalankan PostgreSQL 18 di Docker, terapkan skema rancangan bagian 10, buat peran aplikasi dan partisi (10.1)." Cek: tes membuktikan tenant A tidak bisa membaca data tenant B.
+- [ ] **3.2 Terima perintah.** Perintah: "API Rust HTTPS sesuai 10.2 dan teknis 2.4." Cek: kirim ganda tercatat sekali; nomor melompat dibalas GAP; hash salah ditahan.
+- [ ] **3.3 Daftar perangkat** (rancangan 4.3). Cek: kode daftar tidak bisa dipakai dua kali.
+- [ ] **3.4 Impor CSV** (rancangan 4.4). Cek: baris rusak ditolak dengan nomor barisnya.
+
+## Fase 4: Sinkronisasi
+- [ ] **4.1 Unduh data** ke kasir (teknis 2.5).
+- [ ] **4.2 Kirim antrean**, ulang otomatis, tanya status. Layar Status sinkron.
+- [ ] **4.3 Uji gangguan.** Perintah: "Tes internet putus, balasan hilang, kiriman acak, dan server dipulihkan dari backup." Cek: jumlah dan total rupiah di kasir sama dengan server.
+- [ ] **4.4 Karantina.** Alat operator untuk melewati satu perintah rusak. Cek: perintah sesudahnya jalan lagi.
+
+## Fase 4B: Otak akuntansi
+- [ ] **4B.1 Buku besar.** Perintah: "Terapkan skema akuntansi bagian 6 sebagai migrasi, dengan bagan akun awal dan pembuatan periode." Cek: jurnal timpang, ganda, atau ke periode tertutup ditolak.
+- [ ] **4B.2 Jurnal otomatis** (bagian 2, tahap MVP). Perintah: "Buat pekerja yang membaca outbox dan membuat jurnal." Cek: diulang dua kali, jurnal tetap satu.
+- [ ] **4B.3 Harga pokok** (bagian 4). Cek: contoh hitungan termasuk stok minus, sisa pembulatan, dan modal kosong.
+- [ ] **4B.4 Laporan dan tutup bulan.** Perintah: "Laba rugi, posisi keuangan, neraca saldo, ekspor CSV, dan tutup periode lewat alat server." Cek: aset = utang + modal + laba berjalan.
+- [ ] **4B.5 Pemeriksaan malam** (bagian 5). Cek: selisih buatan terdeteksi.
+- [ ] **4B.6 Tinjauan akuntan** atas jurnal dan contoh laporan.
+
+## Fase 5: Siap dipakai
+- [ ] **5.1 Cadangan dan pemulihan** dengan `device_id` baru. Antrean lama tetap terkirim (`draining`). Modelkan dulu di TLA+.
+- [ ] **5.2 Laporan bug** tanpa data pribadi (14.2).
+- [ ] **5.3 Checkpoint bertanda tangan** (13.2).
+- [ ] **5.4 Kani** untuk uang, pembaca kiriman, dan nomor urut.
+- [ ] **5.5 Server sungguhan:** hosting, TLS, backup otomatis, latihan pemulihan.
+- [ ] **5.6 Uji lapangan:** cabut daya, mode pesawat, HP termurah, 1 minggu berdampingan dengan catatan lama.
+
+**Syarat lanjut ke pilot:** tidak ada transaksi hilang atau ganda, dan pemulihan backup pernah berhasil. Minta juga seorang programmer berpengalaman meninjau bagian keamanan dan sinkronisasi.
+
+## Sesudah MVP (dirinci nanti)
+6. **Pilot 1–3 toko:** printer, retur/batal, pembelian, web pemilik, lalu QRIS dan EDC. Pajak dikonfirmasi akuntan.
+7. **Multi-kasir:** hub NATS, kuota stok (model TLA+ dulu).
+8. **Platform lain:** Windows/Linux, lalu iOS/macOS (butuh Mac).
+9. **Perluasan:** banyak sel, arsip, pemantauan, uji beban.
+10. **Analitik dan AI:** setelah ada minimal 3 bulan data.
