@@ -1,0 +1,1484 @@
+//! Pintu tunggal antara antarmuka pengguna (UI) dan `ata-core`.
+//!
+//! Mengikuti `docs/Rancangan_Ata_teknis.md` bagian 4 (`dispatch`, `ViewState`,
+//! `UiError`, `subscribe`) dan `ADR-0006`.
+//!
+//! UI hanya mengirim [`Action`] dan menampilkan [`ViewState`]; seluruh aturan
+//! uang, stok, izin, dan rantai hash tetap dijalankan di `ata-core`.
+
+use core::fmt;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use rusqlite::OptionalExtension;
+
+use crate::db::{Database, DbError, KunciDb, buka_db, buka_db_memori};
+use crate::penjualan::{
+    ErrorPenjualan, InfoKeranjang, InputAturDiskonBaris, InputAturDiskonKeranjang, InputBayarTunai,
+    InputBuatKeranjang, InputHapusBaris, InputTambahBarang, InputUbahJumlah,
+    InputUbahStatusKeranjang, StatusKeranjang, atur_diskon_baris, atur_diskon_keranjang,
+    baca_keranjang, batalkan_keranjang, bayar_tunai, buat_keranjang, hapus_baris,
+    lanjutkan_keranjang, tahan_keranjang, tambah_barang, ubah_jumlah_baris,
+};
+use crate::perintah::{CashMoveCategory, PANJANG_ID};
+use crate::sesi::{
+    ErrorSesi, InputBukaKasir, InputKasGerak, InputTutupKasir, PenggunaAktif, Peran, buka_kasir,
+    catat_kas, login_pin, tutup_kasir,
+};
+use crate::uang::{Diskon, ErrorUang, SKALA_MILLI};
+
+/// Versi kontrak antarmuka UI ↔ `ata-core` saat ini.
+pub const VERSI_KONTRAK_UI: u32 = 1;
+
+/// Jumlah hasil pencarian produk per halaman.
+pub const UKURAN_HALAMAN_CARI: u32 = 20;
+
+/// Sumber waktu yang disediakan platform (atau jam tiruan saat pengujian).
+pub trait SumberJam: Send + Sync {
+    /// Waktu saat ini dalam milidetik sejak epoch UTC.
+    fn sekarang_ms(&self) -> i64;
+    /// Tanggal bisnis lokal dalam format `YYYYMMDD`.
+    fn tanggal_bisnis(&self) -> u32;
+}
+
+/// Pembuat ID unik 16 byte (misalnya UUIDv7 dari platform atau generator tes).
+pub trait PembuatId: Send + Sync {
+    /// Menghasilkan ID unik baru sepanjang 16 byte.
+    fn id_baru(&self) -> [u8; PANJANG_ID];
+}
+
+/// Pengamat perubahan [`ViewState`] yang dapat didaftarkan lewat [`MesinKasir::subscribe`].
+///
+/// Dirancang agar mudah dipetakan ke *callback interface* UniFFI tanpa kode `unsafe`.
+pub trait PengamatState: Send + Sync {
+    /// Dipanggil setelah kunci internal dilepas setiap kali keadaan layar berubah.
+    fn saat_berubah(&self, state: ViewState);
+}
+
+/// Layar aplikasi kasir MVP sesuai `docs/Rancangan_Ata_teknis.md` bagian 4.2.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Screen {
+    Masuk,
+    BukaKasir,
+    Jual,
+    Bayar,
+    TutupKasir,
+    StatusSinkron,
+}
+
+/// Tingkat peringatan pada `ViewState.alerts`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AlertLevel {
+    Info,
+    Warning,
+    Critical,
+}
+
+/// Kode peringatan tetap tanpa teks bahasa UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AlertCode {
+    /// Perangkat bekerja dalam mode offline (Fase 1 belum ada sinkronisasi).
+    OfflineMode,
+    /// Ada transaksi/perintah yang belum tersinkron ke pusat.
+    UnsentCommands,
+    /// Ada pekerjaan cetak struk yang gagal.
+    PrintFailed,
+}
+
+/// Satu peringatan untuk ditampilkan UI berdasarkan kode tetap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AlertItem {
+    pub level: AlertLevel,
+    pub code: AlertCode,
+}
+
+/// Kode kesalahan tetap tanpa kalimat bahasa UI (`docs/Rancangan_Ata_teknis.md` bagian 4.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UiErrorCode {
+    InvalidPin,
+    UserNotFound,
+    UserInactive,
+    UserLocked,
+    Unauthorized,
+    SessionAlreadyOpen,
+    NoOpenSession,
+    StaleCart,
+    CartNotFound,
+    CartNotOpen,
+    CartNotHeld,
+    CartEmpty,
+    ProductNotFound,
+    ProductInactive,
+    PriceNotFound,
+    InsufficientPayment,
+    InvalidInput,
+    PrintJobNotFound,
+    SaleNotFound,
+    FeatureNotAvailable,
+    DeviceNotReady,
+    ArithmeticOverflow,
+    InternalLock,
+    DbError,
+}
+
+impl UiErrorCode {
+    /// Kode teks baku huruf besar untuk logging/UI lintas platform.
+    #[must_use]
+    pub const fn ke_str(self) -> &'static str {
+        match self {
+            Self::InvalidPin => "INVALID_PIN",
+            Self::UserNotFound => "USER_NOT_FOUND",
+            Self::UserInactive => "USER_INACTIVE",
+            Self::UserLocked => "USER_LOCKED",
+            Self::Unauthorized => "UNAUTHORIZED",
+            Self::SessionAlreadyOpen => "SESSION_ALREADY_OPEN",
+            Self::NoOpenSession => "NO_OPEN_SESSION",
+            Self::StaleCart => "STALE_CART",
+            Self::CartNotFound => "CART_NOT_FOUND",
+            Self::CartNotOpen => "CART_NOT_OPEN",
+            Self::CartNotHeld => "CART_NOT_HELD",
+            Self::CartEmpty => "CART_EMPTY",
+            Self::ProductNotFound => "PRODUCT_NOT_FOUND",
+            Self::ProductInactive => "PRODUCT_INACTIVE",
+            Self::PriceNotFound => "PRICE_NOT_FOUND",
+            Self::InsufficientPayment => "INSUFFICIENT_PAYMENT",
+            Self::InvalidInput => "INVALID_INPUT",
+            Self::PrintJobNotFound => "PRINT_JOB_NOT_FOUND",
+            Self::SaleNotFound => "SALE_NOT_FOUND",
+            Self::FeatureNotAvailable => "FEATURE_NOT_AVAILABLE",
+            Self::DeviceNotReady => "DEVICE_NOT_READY",
+            Self::ArithmeticOverflow => "ARITHMETIC_OVERFLOW",
+            Self::InternalLock => "INTERNAL_LOCK",
+            Self::DbError => "DB_ERROR",
+        }
+    }
+}
+
+/// Kesalahan terstruktur yang dikembalikan `dispatch(action)` ke UI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UiError {
+    pub code: UiErrorCode,
+    /// Detail teknis opsional (bukan kalimat terjemahan UI).
+    pub detail: Option<String>,
+}
+
+impl UiError {
+    #[must_use]
+    const fn kode(code: UiErrorCode) -> Self {
+        Self { code, detail: None }
+    }
+
+    #[must_use]
+    fn dengan_detail(code: UiErrorCode, detail: String) -> Self {
+        Self {
+            code,
+            detail: Some(detail),
+        }
+    }
+}
+
+impl fmt::Display for UiError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.detail {
+            Some(detail) => write!(f, "{}: {detail}", self.code.ke_str()),
+            None => f.write_str(self.code.ke_str()),
+        }
+    }
+}
+
+impl std::error::Error for UiError {}
+
+/// Status pekerjaan cetak struk pada tabel `print_job`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusCetak {
+    Waiting,
+    Done,
+    Failed,
+}
+
+/// Perintah dari UI ke `ata-core` sesuai `docs/Rancangan_Ata_teknis.md` bagian 4.1.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    Login {
+        user_id: [u8; PANJANG_ID],
+        pin: String,
+    },
+    Logout,
+    Navigate(Screen),
+    OpenSession {
+        opening_cash: i64,
+    },
+    Scan {
+        barcode: String,
+    },
+    Search {
+        query: String,
+        page: u32,
+    },
+    AddItem {
+        product_id: [u8; PANJANG_ID],
+        qty_milli: i64,
+    },
+    SetQty {
+        line_no: i64,
+        qty_milli: i64,
+        revision: i64,
+    },
+    RemoveLine {
+        line_no: i64,
+        revision: i64,
+    },
+    SetLineDiscount {
+        line_no: i64,
+        discount: Diskon,
+        revision: i64,
+    },
+    SetCartDiscount {
+        discount: Diskon,
+        revision: i64,
+    },
+    HoldCart {
+        cart_id: [u8; PANJANG_ID],
+        revision: i64,
+    },
+    ResumeCart {
+        cart_id: [u8; PANJANG_ID],
+        revision: i64,
+    },
+    DropCart {
+        cart_id: [u8; PANJANG_ID],
+        revision: i64,
+    },
+    /// Belum tersedia di Fase 1 (retur/batal/diskon di atas batas).
+    Approve {
+        supervisor_id: [u8; PANJANG_ID],
+        supervisor_pin: String,
+        reason: String,
+    },
+    PayCash {
+        cart_id: [u8; PANJANG_ID],
+        revision: i64,
+        paid: i64,
+    },
+    CashMove {
+        amount: i64,
+        category: CashMoveCategory,
+        reason: String,
+    },
+    CloseSession {
+        counted_cash: i64,
+        deposited_cash: i64,
+    },
+    Reprint {
+        sale_id: [u8; PANJANG_ID],
+    },
+    PrintResult {
+        job_id: [u8; PANJANG_ID],
+        success: bool,
+    },
+    /// Belum tersedia di Fase 1 (sinkronisasi menunggu Fase 4).
+    SyncNow,
+}
+
+/// Informasi kasir yang sedang login.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CashierView {
+    pub user_id: [u8; PANJANG_ID],
+    pub name: String,
+    pub role: Peran,
+}
+
+/// Informasi sesi kasir yang sedang terbuka.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionView {
+    pub session_id: [u8; PANJANG_ID],
+    pub business_date: u32,
+    pub opening_cash: i64,
+    pub expected_cash: i64,
+}
+
+/// Ringkasan hasil tutup kasir terakhir agar UI dapat menampilkan laporan singkat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LastCloseView {
+    pub session_id: [u8; PANJANG_ID],
+    pub expected_cash: i64,
+    pub counted_cash: i64,
+    pub difference: i64,
+    pub deposited_cash: i64,
+}
+
+/// Satu baris barang di dalam `CartView`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CartLineView {
+    pub line_no: i64,
+    pub product_id: [u8; PANJANG_ID],
+    pub name: String,
+    pub qty_milli: i64,
+    pub unit_price: i64,
+    pub discount: i64,
+    pub gross_amount: i64,
+    pub line_total: i64,
+}
+
+/// Keadaan keranjang aktif yang sudah dihitung `ata-core`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CartView {
+    pub cart_id: [u8; PANJANG_ID],
+    pub sale_id: [u8; PANJANG_ID],
+    pub revision: i64,
+    pub state: StatusKeranjang,
+    pub lines: Vec<CartLineView>,
+    pub subtotal: i64,
+    pub discount_line: i64,
+    pub discount_cart: i64,
+    pub total_discount: i64,
+    /// Pajak masih `0` di MVP sampai keputusan akuntan ditetapkan.
+    pub tax: i64,
+    pub total: i64,
+}
+
+/// Ringkasan keranjang yang sedang ditahan (`held`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldCartSummary {
+    pub cart_id: [u8; PANJANG_ID],
+    pub revision: i64,
+    pub line_count: u32,
+    pub total: i64,
+}
+
+/// Hasil pembayaran tunai terakhir.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaymentView {
+    pub sale_id: [u8; PANJANG_ID],
+    pub receipt_no: String,
+    pub total: i64,
+    pub paid: i64,
+    pub change_due: i64,
+    pub already_paid: bool,
+}
+
+/// Satu item hasil pencarian produk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchItemView {
+    pub product_id: [u8; PANJANG_ID],
+    pub sku: String,
+    pub name: String,
+    pub price: Option<i64>,
+}
+
+/// Satu halaman hasil pencarian produk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchView {
+    pub query: String,
+    pub page: u32,
+    pub page_size: u32,
+    pub has_next: bool,
+    pub items: Vec<SearchItemView>,
+}
+
+/// Keadaan sinkronisasi saat ini (Fase 1 selalu offline).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncView {
+    pub online: bool,
+    pub unsent_count: u64,
+    pub last_sync_at_ms: Option<i64>,
+}
+
+/// Satu pekerjaan cetak struk dalam antrean.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrintJobView {
+    pub job_id: [u8; PANJANG_ID],
+    pub sale_id: [u8; PANJANG_ID],
+    pub receipt_no: String,
+    pub state: StatusCetak,
+}
+
+/// Keadaan lengkap layar yang dikembalikan `ata-core` ke UI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ViewState {
+    pub versi_kontrak: u32,
+    pub screen: Screen,
+    pub cashier: Option<CashierView>,
+    pub session: Option<SessionView>,
+    pub last_close: Option<LastCloseView>,
+    pub cart: Option<CartView>,
+    pub held_carts: Vec<HeldCartSummary>,
+    pub payment: Option<PaymentView>,
+    pub search: SearchView,
+    pub sync: SyncView,
+    pub alerts: Vec<AlertItem>,
+    pub print_queue: Vec<PrintJobView>,
+}
+
+/// Hasil pencarian barcode tepat untuk keperluan pemindai maupun pengukuran performa.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HasilCariBarcode {
+    pub product_id: [u8; PANJANG_ID],
+    pub sku: String,
+    pub name: String,
+    pub active: bool,
+    pub price: Option<i64>,
+}
+
+struct KonteksDalam {
+    db: Database,
+    catalog_version: u64,
+    screen: Screen,
+    cashier: Option<PenggunaAktif>,
+    active_cart_id: Option<[u8; PANJANG_ID]>,
+    last_payment: Option<PaymentView>,
+    last_close: Option<LastCloseView>,
+    last_search: SearchView,
+    has_print_failure: bool,
+}
+
+struct DaftarPengamat {
+    berikutnya_id: u64,
+    items: Vec<(u64, Arc<dyn PengamatState>)>,
+}
+
+/// Mesin keadaan kasir yang menyediakan pintu tunggal `dispatch`, `subscribe`, dan `state_saat_ini`.
+pub struct MesinKasir {
+    dalam: Mutex<KonteksDalam>,
+    pengamat: Mutex<DaftarPengamat>,
+    jam: Arc<dyn SumberJam>,
+    id_gen: Arc<dyn PembuatId>,
+}
+
+impl MesinKasir {
+    /// Membuka database SQLCipher dari file dan memulihkan konteks sesi/keranjang terbuka.
+    ///
+    /// # Errors
+    /// Mengembalikan [`UiError`] jika file database tidak dapat dibuka atau kunci salah.
+    pub fn buka(
+        jalur: &Path,
+        kunci: &KunciDb,
+        jam: Arc<dyn SumberJam>,
+        id_gen: Arc<dyn PembuatId>,
+        catalog_version: u64,
+    ) -> Result<Self, UiError> {
+        let db = buka_db(jalur, kunci).map_err(peta_error_db)?;
+        Self::dari_database(db, jam, id_gen, catalog_version)
+    }
+
+    /// Membuka database SQLCipher di memori (untuk pengujian cepat).
+    ///
+    /// # Errors
+    /// Mengembalikan [`UiError`] jika inisialisasi database gagal.
+    pub fn buka_memori(
+        kunci: &KunciDb,
+        jam: Arc<dyn SumberJam>,
+        id_gen: Arc<dyn PembuatId>,
+        catalog_version: u64,
+    ) -> Result<Self, UiError> {
+        let db = buka_db_memori(kunci).map_err(peta_error_db)?;
+        Self::dari_database(db, jam, id_gen, catalog_version)
+    }
+
+    fn dari_database(
+        db: Database,
+        jam: Arc<dyn SumberJam>,
+        id_gen: Arc<dyn PembuatId>,
+        catalog_version: u64,
+    ) -> Result<Self, UiError> {
+        let active_cart_id = cari_keranjang_terbuka_terbaru(db.conn())?;
+        let has_print_failure = ada_cetak_gagal(db.conn())?;
+        let konteks = KonteksDalam {
+            db,
+            catalog_version,
+            screen: Screen::Masuk,
+            cashier: None,
+            active_cart_id,
+            last_payment: None,
+            last_close: None,
+            last_search: SearchView {
+                query: String::new(),
+                page: 0,
+                page_size: UKURAN_HALAMAN_CARI,
+                has_next: false,
+                items: Vec::new(),
+            },
+            has_print_failure,
+        };
+        Ok(Self {
+            dalam: Mutex::new(konteks),
+            pengamat: Mutex::new(DaftarPengamat {
+                berikutnya_id: 1,
+                items: Vec::new(),
+            }),
+            jam,
+            id_gen,
+        })
+    }
+
+    /// Mendaftarkan pengamat perubahan `ViewState` dan mengembalikan ID langganan.
+    #[must_use]
+    pub fn subscribe(&self, observer: Arc<dyn PengamatState>) -> u64 {
+        let Ok(mut daftar) = self.pengamat.lock() else {
+            return 0;
+        };
+        let id = daftar.berikutnya_id;
+        daftar.berikutnya_id = daftar.berikutnya_id.saturating_add(1);
+        daftar.items.push((id, observer));
+        id
+    }
+
+    /// Menghapus langganan pengamat berdasarkan ID yang dikembalikan [`Self::subscribe`].
+    pub fn unsubscribe(&self, id: u64) {
+        if let Ok(mut daftar) = self.pengamat.lock() {
+            daftar.items.retain(|(item_id, _)| *item_id != id);
+        }
+    }
+
+    /// Membaca potret [`ViewState`] saat ini tanpa mengubah data.
+    ///
+    /// # Errors
+    /// Mengembalikan [`UiError`] bila gagal mengunci state atau membaca database.
+    pub fn state_saat_ini(&self) -> Result<ViewState, UiError> {
+        let dalam = self
+            .dalam
+            .lock()
+            .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
+        susun_view_state(&dalam)
+    }
+
+    /// Pencarian tepat barcode pada primary key `barcode`.
+    ///
+    /// # Errors
+    /// Mengembalikan [`UiError`] bila gagal membaca database.
+    pub fn cari_barcode_tepat(&self, barcode: &str) -> Result<Option<HasilCariBarcode>, UiError> {
+        let dalam = self
+            .dalam
+            .lock()
+            .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
+        cari_barcode_conn(dalam.db.conn(), barcode, self.jam.sekarang_ms())
+    }
+
+    /// Memproses satu [`Action`] dari UI, mengembalikan [`ViewState`] terbaru atau [`UiError`].
+    ///
+    /// # Errors
+    /// Mengembalikan [`UiError`] dengan kode tetap apabila aksi ditolak atau gagal.
+    pub fn dispatch(&self, action: Action) -> Result<ViewState, UiError> {
+        let (hasil, berubah) = {
+            let mut dalam = self
+                .dalam
+                .lock()
+                .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
+            let perlu_notif =
+                jalankan_aksi(&mut dalam, action, self.jam.as_ref(), self.id_gen.as_ref())?;
+            (susun_view_state(&dalam), perlu_notif)
+        };
+
+        let state = hasil?;
+        if berubah {
+            self.kirim_ke_pengamat(&state);
+        }
+        Ok(state)
+    }
+
+    fn kirim_ke_pengamat(&self, state: &ViewState) {
+        // Salin daftar Arc lalu lepas kunci sebelum memanggil callback untuk mencegah deadlock.
+        let penerima: Vec<Arc<dyn PengamatState>> = match self.pengamat.lock() {
+            Ok(daftar) => daftar
+                .items
+                .iter()
+                .map(|(_, obs)| Arc::clone(obs))
+                .collect(),
+            Err(_) => return,
+        };
+        for obs in penerima {
+            obs.saat_berubah(state.clone());
+        }
+    }
+}
+
+fn jalankan_aksi(
+    dalam: &mut KonteksDalam,
+    action: Action,
+    jam: &dyn SumberJam,
+    id_gen: &dyn PembuatId,
+) -> Result<bool, UiError> {
+    match action {
+        Action::Approve { .. } | Action::SyncNow => {
+            Err(UiError::kode(UiErrorCode::FeatureNotAvailable))
+        }
+        Action::Login { user_id, pin } => {
+            let pengguna = login_pin(&mut dalam.db, &user_id, &pin, jam.sekarang_ms())
+                .map_err(peta_error_sesi)?;
+            dalam.cashier = Some(pengguna);
+            dalam.last_payment = None;
+            if ada_sesi_terbuka_conn(dalam.db.conn())? {
+                dalam.active_cart_id = cari_keranjang_terbuka_terbaru(dalam.db.conn())?;
+                dalam.screen = Screen::Jual;
+            } else {
+                dalam.active_cart_id = None;
+                dalam.screen = Screen::BukaKasir;
+            }
+            Ok(true)
+        }
+        Action::Logout => {
+            dalam.cashier = None;
+            dalam.screen = Screen::Masuk;
+            Ok(true)
+        }
+        Action::Navigate(tujuan) => {
+            validasi_navigasi(dalam, tujuan)?;
+            dalam.screen = tujuan;
+            Ok(true)
+        }
+        Action::OpenSession { opening_cash } => {
+            let actor_user_id = wajib_login(dalam)?;
+            let hasil = buka_kasir(
+                &mut dalam.db,
+                &InputBukaKasir {
+                    command_id: id_gen.id_baru(),
+                    session_id: id_gen.id_baru(),
+                    actor_user_id,
+                    business_date: jam.tanggal_bisnis(),
+                    occurred_at_ms: jam.sekarang_ms(),
+                    catalog_version: dalam.catalog_version,
+                    opening_cash,
+                },
+            )
+            .map_err(peta_error_sesi)?;
+            let _ = hasil;
+            dalam.active_cart_id = None;
+            dalam.last_close = None;
+            dalam.last_payment = None;
+            dalam.screen = Screen::Jual;
+            Ok(true)
+        }
+        Action::Scan { barcode } => {
+            let _ = wajib_login(dalam)?;
+            let trimmed = barcode.trim();
+            if trimmed.is_empty() {
+                return Err(UiError::kode(UiErrorCode::InvalidInput));
+            }
+            let sekarang = jam.sekarang_ms();
+            let Some(produk) = cari_barcode_conn(dalam.db.conn(), trimmed, sekarang)? else {
+                return Err(UiError::kode(UiErrorCode::ProductNotFound));
+            };
+            if !produk.active {
+                return Err(UiError::kode(UiErrorCode::ProductInactive));
+            }
+            if produk.price.is_none() {
+                return Err(UiError::kode(UiErrorCode::PriceNotFound));
+            }
+            tambah_ke_keranjang_aktif(dalam, produk.product_id, SKALA_MILLI, jam, id_gen)?;
+            dalam.screen = Screen::Jual;
+            Ok(true)
+        }
+        Action::Search { query, page } => {
+            let _ = wajib_login(dalam)?;
+            let hasil = cari_produk_berhalaman(dalam.db.conn(), &query, page, jam.sekarang_ms())?;
+            dalam.last_search = hasil;
+            Ok(true)
+        }
+        Action::AddItem {
+            product_id,
+            qty_milli,
+        } => {
+            let _ = wajib_login(dalam)?;
+            tambah_ke_keranjang_aktif(dalam, product_id, qty_milli, jam, id_gen)?;
+            dalam.screen = Screen::Jual;
+            Ok(true)
+        }
+        Action::SetQty {
+            line_no,
+            qty_milli,
+            revision,
+        } => {
+            let _ = wajib_login(dalam)?;
+            let cart_id = wajib_keranjang_aktif(dalam)?;
+            ubah_jumlah_baris(
+                &mut dalam.db,
+                &InputUbahJumlah {
+                    cart_id,
+                    expected_revision: revision,
+                    line_no,
+                    qty_milli,
+                },
+            )
+            .map_err(peta_error_penjualan)?;
+            Ok(true)
+        }
+        Action::RemoveLine { line_no, revision } => {
+            let _ = wajib_login(dalam)?;
+            let cart_id = wajib_keranjang_aktif(dalam)?;
+            hapus_baris(
+                &mut dalam.db,
+                &InputHapusBaris {
+                    cart_id,
+                    expected_revision: revision,
+                    line_no,
+                },
+            )
+            .map_err(peta_error_penjualan)?;
+            Ok(true)
+        }
+        Action::SetLineDiscount {
+            line_no,
+            discount,
+            revision,
+        } => {
+            let _ = wajib_login(dalam)?;
+            let cart_id = wajib_keranjang_aktif(dalam)?;
+            atur_diskon_baris(
+                &mut dalam.db,
+                &InputAturDiskonBaris {
+                    cart_id,
+                    expected_revision: revision,
+                    line_no,
+                    diskon: discount,
+                },
+            )
+            .map_err(peta_error_penjualan)?;
+            Ok(true)
+        }
+        Action::SetCartDiscount { discount, revision } => {
+            let _ = wajib_login(dalam)?;
+            let cart_id = wajib_keranjang_aktif(dalam)?;
+            atur_diskon_keranjang(
+                &mut dalam.db,
+                &InputAturDiskonKeranjang {
+                    cart_id,
+                    expected_revision: revision,
+                    diskon: discount,
+                },
+            )
+            .map_err(peta_error_penjualan)?;
+            Ok(true)
+        }
+        Action::HoldCart { cart_id, revision } => {
+            let _ = wajib_login(dalam)?;
+            tahan_keranjang(
+                &mut dalam.db,
+                &InputUbahStatusKeranjang {
+                    cart_id,
+                    expected_revision: revision,
+                },
+            )
+            .map_err(peta_error_penjualan)?;
+            if dalam.active_cart_id == Some(cart_id) {
+                dalam.active_cart_id = None;
+            }
+            dalam.screen = Screen::Jual;
+            Ok(true)
+        }
+        Action::ResumeCart { cart_id, revision } => {
+            let _ = wajib_login(dalam)?;
+            lanjutkan_keranjang(
+                &mut dalam.db,
+                &InputUbahStatusKeranjang {
+                    cart_id,
+                    expected_revision: revision,
+                },
+            )
+            .map_err(peta_error_penjualan)?;
+            dalam.active_cart_id = Some(cart_id);
+            dalam.screen = Screen::Jual;
+            Ok(true)
+        }
+        Action::DropCart { cart_id, revision } => {
+            let _ = wajib_login(dalam)?;
+            batalkan_keranjang(
+                &mut dalam.db,
+                &InputUbahStatusKeranjang {
+                    cart_id,
+                    expected_revision: revision,
+                },
+            )
+            .map_err(peta_error_penjualan)?;
+            if dalam.active_cart_id == Some(cart_id) {
+                dalam.active_cart_id = None;
+            }
+            dalam.screen = Screen::Jual;
+            Ok(true)
+        }
+        Action::PayCash {
+            cart_id,
+            revision,
+            paid,
+        } => {
+            let actor_user_id = wajib_login(dalam)?;
+            let hasil = bayar_tunai(
+                &mut dalam.db,
+                &InputBayarTunai {
+                    command_id: id_gen.id_baru(),
+                    payment_id: id_gen.id_baru(),
+                    print_job_id: id_gen.id_baru(),
+                    cart_id,
+                    expected_revision: revision,
+                    actor_user_id,
+                    occurred_at_ms: jam.sekarang_ms(),
+                    catalog_version: dalam.catalog_version,
+                    paid,
+                },
+            )
+            .map_err(peta_error_penjualan)?;
+            if dalam.active_cart_id == Some(cart_id) {
+                dalam.active_cart_id = None;
+            }
+            dalam.last_payment = Some(PaymentView {
+                sale_id: hasil.sale_id,
+                receipt_no: hasil.receipt_no,
+                total: hasil.total,
+                paid: hasil.paid,
+                change_due: hasil.change_due,
+                already_paid: hasil.sudah_dibayar,
+            });
+            dalam.screen = Screen::Bayar;
+            Ok(true)
+        }
+        Action::CashMove {
+            amount,
+            category,
+            reason,
+        } => {
+            let actor_user_id = wajib_login(dalam)?;
+            let _ = catat_kas(
+                &mut dalam.db,
+                &InputKasGerak {
+                    command_id: id_gen.id_baru(),
+                    movement_id: id_gen.id_baru(),
+                    actor_user_id,
+                    occurred_at_ms: jam.sekarang_ms(),
+                    catalog_version: dalam.catalog_version,
+                    amount,
+                    category,
+                    reason,
+                },
+            )
+            .map_err(peta_error_sesi)?;
+            Ok(true)
+        }
+        Action::CloseSession {
+            counted_cash,
+            deposited_cash,
+        } => {
+            let actor_user_id = wajib_login(dalam)?;
+            let hasil = tutup_kasir(
+                &mut dalam.db,
+                &InputTutupKasir {
+                    command_id: id_gen.id_baru(),
+                    actor_user_id,
+                    occurred_at_ms: jam.sekarang_ms(),
+                    catalog_version: dalam.catalog_version,
+                    counted_cash,
+                    deposited_cash,
+                },
+            )
+            .map_err(peta_error_sesi)?;
+            dalam.active_cart_id = None;
+            dalam.last_payment = None;
+            dalam.last_close = Some(LastCloseView {
+                session_id: hasil.session_id,
+                expected_cash: hasil.expected_cash,
+                counted_cash: hasil.counted_cash,
+                difference: hasil.difference,
+                deposited_cash: hasil.deposited_cash,
+            });
+            dalam.screen = Screen::BukaKasir;
+            Ok(true)
+        }
+        Action::Reprint { sale_id } => {
+            let _ = wajib_login(dalam)?;
+            let ada_sale: Option<i64> = dalam
+                .db
+                .conn()
+                .query_row(
+                    "SELECT 1 FROM sale WHERE sale_id = ?1 LIMIT 1",
+                    [&sale_id[..]],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(peta_error_sqlite)?;
+            if ada_sale.is_none() {
+                return Err(UiError::kode(UiErrorCode::SaleNotFound));
+            }
+            let job_id = id_gen.id_baru();
+            dalam
+                .db
+                .conn()
+                .execute(
+                    "INSERT INTO print_job (job_id, sale_id, state) VALUES (?1, ?2, 'waiting')",
+                    (&job_id[..], &sale_id[..]),
+                )
+                .map_err(peta_error_sqlite)?;
+            Ok(true)
+        }
+        Action::PrintResult { job_id, success } => {
+            let _ = wajib_login(dalam)?;
+            let state_baru = if success { "done" } else { "failed" };
+            let berubah = dalam
+                .db
+                .conn()
+                .execute(
+                    "UPDATE print_job SET state = ?1 WHERE job_id = ?2",
+                    (state_baru, &job_id[..]),
+                )
+                .map_err(peta_error_sqlite)?;
+            if berubah == 0 {
+                return Err(UiError::kode(UiErrorCode::PrintJobNotFound));
+            }
+            dalam.has_print_failure = ada_cetak_gagal(dalam.db.conn())?;
+            Ok(true)
+        }
+    }
+}
+
+fn wajib_login(dalam: &KonteksDalam) -> Result<[u8; PANJANG_ID], UiError> {
+    dalam
+        .cashier
+        .as_ref()
+        .map(|p| p.user_id)
+        .ok_or_else(|| UiError::kode(UiErrorCode::Unauthorized))
+}
+
+fn wajib_keranjang_aktif(dalam: &KonteksDalam) -> Result<[u8; PANJANG_ID], UiError> {
+    dalam
+        .active_cart_id
+        .ok_or_else(|| UiError::kode(UiErrorCode::CartNotFound))
+}
+
+fn validasi_navigasi(dalam: &KonteksDalam, tujuan: Screen) -> Result<(), UiError> {
+    if tujuan == Screen::Masuk {
+        return Ok(());
+    }
+    let _ = wajib_login(dalam)?;
+    match tujuan {
+        Screen::Masuk | Screen::StatusSinkron | Screen::BukaKasir => Ok(()),
+        Screen::Jual | Screen::TutupKasir => {
+            if !ada_sesi_terbuka_conn(dalam.db.conn())? {
+                return Err(UiError::kode(UiErrorCode::NoOpenSession));
+            }
+            Ok(())
+        }
+        Screen::Bayar => {
+            if !ada_sesi_terbuka_conn(dalam.db.conn())? {
+                return Err(UiError::kode(UiErrorCode::NoOpenSession));
+            }
+            let cart_id = dalam
+                .active_cart_id
+                .ok_or_else(|| UiError::kode(UiErrorCode::CartEmpty))?;
+            let info = baca_keranjang(&dalam.db, &cart_id).map_err(peta_error_penjualan)?;
+            if info.lines.is_empty() {
+                return Err(UiError::kode(UiErrorCode::CartEmpty));
+            }
+            Ok(())
+        }
+    }
+}
+
+fn tambah_ke_keranjang_aktif(
+    dalam: &mut KonteksDalam,
+    product_id: [u8; PANJANG_ID],
+    qty_milli: i64,
+    jam: &dyn SumberJam,
+    id_gen: &dyn PembuatId,
+) -> Result<(), UiError> {
+    let (cart_id, revision) = if let Some(id) = dalam.active_cart_id {
+        let info = baca_keranjang(&dalam.db, &id).map_err(peta_error_penjualan)?;
+        if info.state == StatusKeranjang::Open {
+            (id, info.revision)
+        } else {
+            let baru = buat_keranjang(
+                &mut dalam.db,
+                &InputBuatKeranjang {
+                    cart_id: id_gen.id_baru(),
+                    sale_id: id_gen.id_baru(),
+                },
+            )
+            .map_err(peta_error_penjualan)?;
+            dalam.active_cart_id = Some(baru.cart_id);
+            (baru.cart_id, baru.revision)
+        }
+    } else {
+        let baru = buat_keranjang(
+            &mut dalam.db,
+            &InputBuatKeranjang {
+                cart_id: id_gen.id_baru(),
+                sale_id: id_gen.id_baru(),
+            },
+        )
+        .map_err(peta_error_penjualan)?;
+        dalam.active_cart_id = Some(baru.cart_id);
+        (baru.cart_id, baru.revision)
+    };
+
+    tambah_barang(
+        &mut dalam.db,
+        &InputTambahBarang {
+            cart_id,
+            expected_revision: revision,
+            product_id,
+            qty_milli,
+            sekarang_ms: jam.sekarang_ms(),
+        },
+    )
+    .map_err(peta_error_penjualan)?;
+    dalam.last_payment = None;
+    Ok(())
+}
+
+fn susun_view_state(dalam: &KonteksDalam) -> Result<ViewState, UiError> {
+    let conn = dalam.db.conn();
+    let cashier = dalam.cashier.as_ref().map(|p| CashierView {
+        user_id: p.user_id,
+        name: p.name.clone(),
+        role: p.role,
+    });
+    let session = baca_sesi_view(conn)?;
+    let cart = match dalam.active_cart_id {
+        Some(cart_id) => match baca_keranjang(&dalam.db, &cart_id) {
+            Ok(info) if info.state == StatusKeranjang::Open => Some(ke_cart_view(info)),
+            Ok(_) | Err(ErrorPenjualan::KeranjangTidakDitemukan) => None,
+            Err(err) => return Err(peta_error_penjualan(err)),
+        },
+        None => None,
+    };
+    let held_carts = baca_daftar_keranjang_held(&dalam.db)?;
+    let unsent_count = hitung_belum_terkirim(conn)?;
+    let print_queue = baca_antrean_cetak(conn)?;
+
+    let mut alerts = vec![AlertItem {
+        level: AlertLevel::Info,
+        code: AlertCode::OfflineMode,
+    }];
+    if unsent_count > 0 {
+        alerts.push(AlertItem {
+            level: AlertLevel::Warning,
+            code: AlertCode::UnsentCommands,
+        });
+    }
+    if dalam.has_print_failure {
+        alerts.push(AlertItem {
+            level: AlertLevel::Warning,
+            code: AlertCode::PrintFailed,
+        });
+    }
+
+    Ok(ViewState {
+        versi_kontrak: VERSI_KONTRAK_UI,
+        screen: dalam.screen,
+        cashier,
+        session,
+        last_close: dalam.last_close.clone(),
+        cart,
+        held_carts,
+        payment: dalam.last_payment.clone(),
+        search: dalam.last_search.clone(),
+        sync: SyncView {
+            online: false,
+            unsent_count,
+            last_sync_at_ms: None,
+        },
+        alerts,
+        print_queue,
+    })
+}
+
+fn ke_cart_view(info: InfoKeranjang) -> CartView {
+    let lines = info
+        .lines
+        .into_iter()
+        .map(|l| CartLineView {
+            line_no: l.line_no,
+            product_id: l.product_id,
+            name: l.name,
+            qty_milli: l.qty_milli,
+            unit_price: l.unit_price,
+            discount: l.discount,
+            gross_amount: l.nilai_kotor,
+            line_total: l.total_baris,
+        })
+        .collect();
+    CartView {
+        cart_id: info.cart_id,
+        sale_id: info.sale_id,
+        revision: info.revision,
+        state: info.state,
+        lines,
+        subtotal: info.ringkasan.subtotal.nilai(),
+        discount_line: info.ringkasan.diskon_baris.nilai(),
+        discount_cart: info.ringkasan.diskon_keranjang.nilai(),
+        total_discount: info.ringkasan.total_diskon.nilai(),
+        tax: 0,
+        total: info.ringkasan.total.nilai(),
+    }
+}
+
+fn ada_sesi_terbuka_conn(conn: &rusqlite::Connection) -> Result<bool, UiError> {
+    let ada: Option<i64> = conn
+        .query_row(
+            "SELECT 1 FROM cash_session WHERE closed_at IS NULL LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(peta_error_sqlite)?;
+    Ok(ada.is_some())
+}
+
+fn baca_sesi_view(conn: &rusqlite::Connection) -> Result<Option<SessionView>, UiError> {
+    let baris: Option<(Vec<u8>, i64, i64)> = conn
+        .query_row(
+            "SELECT session_id, business_date, opening_cash
+             FROM cash_session WHERE closed_at IS NULL LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(peta_error_sqlite)?;
+    let Some((session_vec, business_date_i64, opening_cash)) = baris else {
+        return Ok(None);
+    };
+    let session_id = vec_ke_16(&session_vec)?;
+    let business_date =
+        u32::try_from(business_date_i64).map_err(|_| UiError::kode(UiErrorCode::DbError))?;
+
+    let total_sale: i64 = conn
+        .query_row(
+            "SELECT COALESCE(SUM(total), 0) FROM sale WHERE session_id = ?1",
+            [&session_id[..]],
+            |r| r.get(0),
+        )
+        .map_err(peta_error_sqlite)?;
+    let total_kas: i64 = conn
+        .query_row(
+            "SELECT COALESCE(SUM(amount), 0) FROM cash_movement WHERE session_id = ?1",
+            [&session_id[..]],
+            |r| r.get(0),
+        )
+        .map_err(peta_error_sqlite)?;
+    let expected_cash = opening_cash
+        .checked_add(total_sale)
+        .and_then(|v| v.checked_add(total_kas))
+        .ok_or_else(|| UiError::kode(UiErrorCode::ArithmeticOverflow))?;
+
+    Ok(Some(SessionView {
+        session_id,
+        business_date,
+        opening_cash,
+        expected_cash,
+    }))
+}
+
+fn cari_keranjang_terbuka_terbaru(
+    conn: &rusqlite::Connection,
+) -> Result<Option<[u8; PANJANG_ID]>, UiError> {
+    let baris: Option<Vec<u8>> = conn
+        .query_row(
+            "SELECT cart_id FROM cart WHERE state = 'open' ORDER BY rowid DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(peta_error_sqlite)?;
+    match baris {
+        Some(v) => Ok(Some(vec_ke_16(&v)?)),
+        None => Ok(None),
+    }
+}
+
+fn baca_daftar_keranjang_held(db: &Database) -> Result<Vec<HeldCartSummary>, UiError> {
+    let mut stmt = db
+        .conn()
+        .prepare("SELECT cart_id FROM cart WHERE state = 'held' ORDER BY rowid ASC")
+        .map_err(peta_error_sqlite)?;
+    let ids: Vec<Vec<u8>> = stmt
+        .query_map([], |r| r.get(0))
+        .map_err(peta_error_sqlite)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(peta_error_sqlite)?;
+
+    let mut hasil = Vec::with_capacity(ids.len());
+    for v in ids {
+        let cart_id = vec_ke_16(&v)?;
+        let info = baca_keranjang(db, &cart_id).map_err(peta_error_penjualan)?;
+        let line_count =
+            u32::try_from(info.lines.len()).map_err(|_| UiError::kode(UiErrorCode::DbError))?;
+        hasil.push(HeldCartSummary {
+            cart_id,
+            revision: info.revision,
+            line_count,
+            total: info.ringkasan.total.nilai(),
+        });
+    }
+    Ok(hasil)
+}
+
+fn cari_barcode_conn(
+    conn: &rusqlite::Connection,
+    barcode: &str,
+    sekarang_ms: i64,
+) -> Result<Option<HasilCariBarcode>, UiError> {
+    struct BarisBarcode {
+        pid_vec: Vec<u8>,
+        sku: String,
+        name: String,
+        active: i64,
+        price: Option<i64>,
+    }
+
+    let baris: Option<BarisBarcode> = conn
+        .query_row(
+            "SELECT p.product_id, p.sku, p.name, p.active,
+                    (SELECT pr.amount FROM price pr
+                     WHERE pr.product_id = p.product_id
+                       AND pr.valid_from <= ?2
+                       AND (pr.valid_to IS NULL OR ?2 < pr.valid_to)
+                     ORDER BY pr.valid_from DESC
+                     LIMIT 1)
+             FROM barcode b
+             JOIN product p ON p.product_id = b.product_id
+             WHERE b.code = ?1",
+            (barcode, sekarang_ms),
+            |r| {
+                Ok(BarisBarcode {
+                    pid_vec: r.get(0)?,
+                    sku: r.get(1)?,
+                    name: r.get(2)?,
+                    active: r.get(3)?,
+                    price: r.get(4)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(peta_error_sqlite)?;
+
+    let Some(b) = baris else {
+        return Ok(None);
+    };
+    Ok(Some(HasilCariBarcode {
+        product_id: vec_ke_16(&b.pid_vec)?,
+        sku: b.sku,
+        name: b.name,
+        active: b.active != 0,
+        price: b.price,
+    }))
+}
+
+fn cari_produk_berhalaman(
+    conn: &rusqlite::Connection,
+    query: &str,
+    page: u32,
+    sekarang_ms: i64,
+) -> Result<SearchView, UiError> {
+    let pola = format!("%{}%", query.trim());
+    let limit = i64::from(UKURAN_HALAMAN_CARI) + 1;
+    let offset = i64::from(page)
+        .checked_mul(i64::from(UKURAN_HALAMAN_CARI))
+        .ok_or_else(|| UiError::kode(UiErrorCode::ArithmeticOverflow))?;
+
+    let mut stmt = conn
+        .prepare(
+            "SELECT p.product_id, p.sku, p.name,
+                    (SELECT pr.amount FROM price pr
+                     WHERE pr.product_id = p.product_id
+                       AND pr.valid_from <= ?2
+                       AND (pr.valid_to IS NULL OR ?2 < pr.valid_to)
+                     ORDER BY pr.valid_from DESC
+                     LIMIT 1)
+             FROM product p
+             WHERE p.active = 1
+               AND (p.name LIKE ?1 COLLATE NOCASE OR p.sku LIKE ?1 COLLATE NOCASE)
+             ORDER BY p.name COLLATE NOCASE ASC, p.sku ASC
+             LIMIT ?3 OFFSET ?4",
+        )
+        .map_err(peta_error_sqlite)?;
+
+    let rows = stmt
+        .query_map((&pola, sekarang_ms, limit, offset), |r| {
+            Ok((
+                r.get::<_, Vec<u8>>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<i64>>(3)?,
+            ))
+        })
+        .map_err(peta_error_sqlite)?;
+
+    let mut items = Vec::with_capacity(usize::try_from(limit).unwrap_or(21));
+    for row in rows {
+        let (pid_vec, sku, name, price) = row.map_err(peta_error_sqlite)?;
+        items.push(SearchItemView {
+            product_id: vec_ke_16(&pid_vec)?,
+            sku,
+            name,
+            price,
+        });
+    }
+
+    let batas = usize::try_from(UKURAN_HALAMAN_CARI).unwrap_or(20);
+    let has_next = items.len() > batas;
+    if has_next {
+        items.truncate(batas);
+    }
+
+    Ok(SearchView {
+        query: query.to_owned(),
+        page,
+        page_size: UKURAN_HALAMAN_CARI,
+        has_next,
+        items,
+    })
+}
+
+fn hitung_belum_terkirim(conn: &rusqlite::Connection) -> Result<u64, UiError> {
+    let durable_seq: Option<i64> = conn
+        .query_row(
+            "SELECT durable_seq FROM device_state WHERE one = 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(peta_error_sqlite)?;
+    let acuan = durable_seq.unwrap_or(0);
+    let jumlah: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM command WHERE device_seq > ?1",
+            [acuan],
+            |r| r.get(0),
+        )
+        .map_err(peta_error_sqlite)?;
+    u64::try_from(jumlah).map_err(|_| UiError::kode(UiErrorCode::DbError))
+}
+
+fn baca_antrean_cetak(conn: &rusqlite::Connection) -> Result<Vec<PrintJobView>, UiError> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT pj.job_id, pj.sale_id, s.receipt_no, pj.state
+             FROM print_job pj
+             JOIN sale s ON s.sale_id = pj.sale_id
+             WHERE pj.state = 'waiting'
+             ORDER BY pj.rowid ASC",
+        )
+        .map_err(peta_error_sqlite)?;
+
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, Vec<u8>>(0)?,
+                r.get::<_, Vec<u8>>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })
+        .map_err(peta_error_sqlite)?;
+
+    let mut hasil = Vec::new();
+    for row in rows {
+        let (job_vec, sale_vec, receipt_no, state_str) = row.map_err(peta_error_sqlite)?;
+        let state = match state_str.as_str() {
+            "waiting" => StatusCetak::Waiting,
+            "done" => StatusCetak::Done,
+            "failed" => StatusCetak::Failed,
+            _ => return Err(UiError::kode(UiErrorCode::DbError)),
+        };
+        hasil.push(PrintJobView {
+            job_id: vec_ke_16(&job_vec)?,
+            sale_id: vec_ke_16(&sale_vec)?,
+            receipt_no,
+            state,
+        });
+    }
+    Ok(hasil)
+}
+
+fn ada_cetak_gagal(conn: &rusqlite::Connection) -> Result<bool, UiError> {
+    let ada: Option<i64> = conn
+        .query_row(
+            "SELECT 1 FROM print_job WHERE state = 'failed' LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(peta_error_sqlite)?;
+    Ok(ada.is_some())
+}
+
+fn vec_ke_16(slice: &[u8]) -> Result<[u8; PANJANG_ID], UiError> {
+    <[u8; PANJANG_ID]>::try_from(slice).map_err(|_| UiError::kode(UiErrorCode::DbError))
+}
+
+fn peta_error_db(err: DbError) -> UiError {
+    UiError::dengan_detail(UiErrorCode::DbError, err.to_string())
+}
+
+fn peta_error_sqlite(err: rusqlite::Error) -> UiError {
+    UiError::dengan_detail(UiErrorCode::DbError, err.to_string())
+}
+
+fn peta_error_sesi(err: ErrorSesi) -> UiError {
+    match err {
+        ErrorSesi::PinSalah { sisa_percobaan } => UiError::dengan_detail(
+            UiErrorCode::InvalidPin,
+            format!("sisa_percobaan={sisa_percobaan}"),
+        ),
+        ErrorSesi::PenggunaTidakDitemukan => UiError::kode(UiErrorCode::UserNotFound),
+        ErrorSesi::AkunNonaktif => UiError::kode(UiErrorCode::UserInactive),
+        ErrorSesi::AkunTerkunci { terkunci_sampai_ms } => UiError::dengan_detail(
+            UiErrorCode::UserLocked,
+            format!("locked_until_ms={terkunci_sampai_ms}"),
+        ),
+        ErrorSesi::IzinDitolak | ErrorSesi::TidakBolehBukaKunciSendiri => {
+            UiError::kode(UiErrorCode::Unauthorized)
+        }
+        ErrorSesi::SesiSudahTerbuka => UiError::kode(UiErrorCode::SessionAlreadyOpen),
+        ErrorSesi::TidakAdaSesiTerbuka => UiError::kode(UiErrorCode::NoOpenSession),
+        ErrorSesi::PerangkatBelumSiap => UiError::kode(UiErrorCode::DeviceNotReady),
+        ErrorSesi::LuapanAritmetika => UiError::kode(UiErrorCode::ArithmeticOverflow),
+        ErrorSesi::PinTidakValid(d) | ErrorSesi::NominalTidakValid(d) => {
+            UiError::dengan_detail(UiErrorCode::InvalidInput, d)
+        }
+        ErrorSesi::AlasanWajib => UiError::kode(UiErrorCode::InvalidInput),
+        ErrorSesi::HashPinRusak(d)
+        | ErrorSesi::PeranTidakDikenal(d)
+        | ErrorSesi::DataPerangkatRusak(d) => UiError::dengan_detail(UiErrorCode::DbError, d),
+        ErrorSesi::Perintah(e) => UiError::dengan_detail(UiErrorCode::InvalidInput, e.to_string()),
+        ErrorSesi::Sqlite(e) => peta_error_sqlite(e),
+    }
+}
+
+fn peta_error_uang(err: ErrorUang) -> UiError {
+    match err {
+        ErrorUang::UangKurang { total, diterima } => UiError::dengan_detail(
+            UiErrorCode::InsufficientPayment,
+            format!("total={total},paid={diterima}"),
+        ),
+        ErrorUang::Overflow => UiError::kode(UiErrorCode::ArithmeticOverflow),
+        lain => UiError::dengan_detail(UiErrorCode::InvalidInput, lain.to_string()),
+    }
+}
+
+fn peta_error_penjualan(err: ErrorPenjualan) -> UiError {
+    match err {
+        ErrorPenjualan::Sesi(e) => peta_error_sesi(e),
+        ErrorPenjualan::Uang(e) => peta_error_uang(e),
+        ErrorPenjualan::Perintah(e) => {
+            UiError::dengan_detail(UiErrorCode::InvalidInput, e.to_string())
+        }
+        ErrorPenjualan::KeranjangTidakDitemukan => UiError::kode(UiErrorCode::CartNotFound),
+        ErrorPenjualan::KeranjangTidakTerbuka { .. } => UiError::kode(UiErrorCode::CartNotOpen),
+        ErrorPenjualan::KeranjangBukanDitahan => UiError::kode(UiErrorCode::CartNotHeld),
+        ErrorPenjualan::KeranjangKosong => UiError::kode(UiErrorCode::CartEmpty),
+        ErrorPenjualan::StaleCart {
+            revisi_saat_ini,
+            revisi_diminta,
+        } => UiError::dengan_detail(
+            UiErrorCode::StaleCart,
+            format!("requested={revisi_diminta},current={revisi_saat_ini}"),
+        ),
+        ErrorPenjualan::BarisTidakDitemukan { line_no } => {
+            UiError::dengan_detail(UiErrorCode::InvalidInput, format!("line_no={line_no}"))
+        }
+        ErrorPenjualan::ProdukTidakDitemukan => UiError::kode(UiErrorCode::ProductNotFound),
+        ErrorPenjualan::ProdukNonaktif => UiError::kode(UiErrorCode::ProductInactive),
+        ErrorPenjualan::HargaTidakDitemukan => UiError::kode(UiErrorCode::PriceNotFound),
+        ErrorPenjualan::KodeTokoKosong => UiError::kode(UiErrorCode::DeviceNotReady),
+        ErrorPenjualan::LuapanAritmetika => UiError::kode(UiErrorCode::ArithmeticOverflow),
+        ErrorPenjualan::DataRusak(d) => UiError::dengan_detail(UiErrorCode::DbError, d),
+        ErrorPenjualan::Sqlite(e) => peta_error_sqlite(e),
+    }
+}
