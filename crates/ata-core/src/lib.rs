@@ -1,0 +1,28 @@
+//! Inti aplikasi Ata (`ata-core`).
+//!
+//! Semua aturan uang, stok, izin, dan sinkronisasi ditempatkan di crate ini.
+//! Kode `unsafe` dilarang keras di sini; sambungan ke bahasa lain (seperti UniFFI)
+//! wajib dipisahkan di crate tersendiri.
+
+#![forbid(unsafe_code)]
+
+/// Mengembalikan versi paket `ata-core` dari metadata kompilasi Cargo.
+#[must_use]
+pub const fn versi_core() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::versi_core;
+
+    #[test]
+    fn versi_core_tidak_kosong() {
+        let versi = versi_core();
+        assert!(!versi.is_empty());
+
+        // Memastikan unwrap di dalam tes tetap diizinkan oleh clippy.toml.
+        let bagian_utama = versi.split('.').next().unwrap();
+        assert!(!bagian_utama.is_empty());
+    }
+}

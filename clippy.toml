@@ -1,0 +1,5 @@
+# Mengizinkan unwrap, expect, dan panic khusus di dalam kode tes saja,
+# tanpa perlu menulis atribut #[allow(...)] di kode sumber.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true

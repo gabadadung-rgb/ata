@@ -1,0 +1,48 @@
+# Aturan pemeriksaan dependensi untuk cargo-deny (versi 0.22.3).
+# Dipakai di gate.sh penuh lokal maupun GitHub Actions.
+
+[graph]
+all-features = false
+no-default-features = false
+
+[advisories]
+# Kerentanan keamanan dan crate yang ditarik (yanked) ditolak secara bawaan.
+ignore = []
+
+[licenses]
+# Daftar lisensi terbuka yang diizinkan untuk dependensi proyek.
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Unicode-3.0",
+  "Zlib",
+]
+confidence-threshold = 0.8
+unused-allowed-license = "allow"
+
+[licenses.private]
+# Crate internal workspace yang publish = false tidak wajib punya lisensi publik.
+ignore = true
+
+[bans]
+# Pilihan pemilik (3B): tolak versi ganda agar dependensi tetap ramping dan terkontrol.
+multiple-versions = "deny"
+wildcards = "deny"
+highlight = "all"
+workspace-default-features = "allow"
+external-default-features = "allow"
+allow = []
+deny = []
+skip = []
+skip-tree = []
+
+[sources]
+# Hanya mengizinkan paket dari crates.io resmi.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

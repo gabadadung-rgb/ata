@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Hook Git sebelum commit: menjalankan gate cepat agar format dan paket yang berubah bersih.
+set -euo pipefail
+
+ROOT="$(git rev-parse --show-toplevel)"
+exec "${ROOT}/gate.sh" cepat

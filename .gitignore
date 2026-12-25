@@ -1,0 +1,36 @@
+# Hasil kompilasi Rust (Cargo.lock wajib tetap di-commit!)
+/target/
+**/*.rs.bk
+*.pdb
+
+# Rahasia dan kunci lokal
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+secrets/
+
+# Database lokal dan file sementara
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.log
+
+# File editor dan sistem operasi
+.DS_Store
+Thumbs.db
+.idea/
+*.swp
+*~
+
+# Build Android dan status TLC lokal
+.gradle/
+local.properties
+android/build/
+android/app/build/
+tla/states/

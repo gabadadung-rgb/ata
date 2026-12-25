@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Hook Git untuk memeriksa pesan commit terhadap aturan dilarang co-author.
+set -euo pipefail
+
+ROOT="$(git rev-parse --show-toplevel)"
+exec "${ROOT}/scripts/cek-pesan-commit.sh" --file "$1"

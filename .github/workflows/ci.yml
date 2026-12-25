@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_DENY_VERSION: "0.22.3"
+  CARGO_DENY_SHA256: "f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c"
+  GITLEAKS_VERSION: "8.30.1"
+  GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+
+jobs:
+  gate-penuh:
+    name: Gate penuh
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ambil kode sumber beserta riwayat commit
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Pasang Rust stable beserta rustfmt dan clippy
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Gunakan cache build Rust
+        uses: Swatinem/rust-cache@v2
+
+      - name: Pasang cargo-deny dan gitleaks versi terkunci
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin"
+          TMPDIR="$(mktemp -d)"
+          trap 'rm -rf "$TMPDIR"' EXIT
+
+          curl -sSfL "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl.tar.gz" -o "$TMPDIR/cargo-deny.tar.gz"
+          echo "${CARGO_DENY_SHA256}  $TMPDIR/cargo-deny.tar.gz" | sha256sum -c -
+          tar -xzf "$TMPDIR/cargo-deny.tar.gz" -C "$TMPDIR"
+          install -m 0755 "$TMPDIR/cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl/cargo-deny" "$HOME/.local/bin/cargo-deny"
+
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" -o "$TMPDIR/gitleaks.tar.gz"
+          echo "${GITLEAKS_SHA256}  $TMPDIR/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$TMPDIR/gitleaks.tar.gz" -C "$TMPDIR"
+          install -m 0755 "$TMPDIR/gitleaks" "$HOME/.local/bin/gitleaks"
+
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Periksa judul dan deskripsi Pull Request
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          set -euo pipefail
+          printf '%s\n%s\n' "$PR_TITLE" "$PR_BODY" | ./scripts/cek-pesan-commit.sh --stdin "Judul dan deskripsi Pull Request"
+
+      - name: Jalankan gate penuh
+        run: ./gate.sh penuh
