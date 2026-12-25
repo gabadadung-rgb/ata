@@ -686,15 +686,17 @@ pub fn tutup_kasir(
     })
 }
 
-struct StatePerangkat {
-    tenant_id: [u8; PANJANG_ID],
-    store_id: [u8; PANJANG_ID],
-    device_id: [u8; PANJANG_ID],
-    next_seq: u64,
-    head_hash: [u8; PANJANG_HASH],
+pub(crate) struct StatePerangkat {
+    pub(crate) tenant_id: [u8; PANJANG_ID],
+    pub(crate) store_id: [u8; PANJANG_ID],
+    pub(crate) device_id: [u8; PANJANG_ID],
+    pub(crate) device_code: String,
+    pub(crate) store_code: String,
+    pub(crate) next_seq: u64,
+    pub(crate) head_hash: [u8; PANJANG_HASH],
 }
 
-fn pastikan_pengguna_aktif(
+pub(crate) fn pastikan_pengguna_aktif(
     tx: &Transaction<'_>,
     user_id: &[u8; PANJANG_ID],
 ) -> Result<Peran, ErrorSesi> {
@@ -715,7 +717,9 @@ fn pastikan_pengguna_aktif(
     Peran::dari_str_baku(&role_str).ok_or(ErrorSesi::PeranTidakDikenal(role_str))
 }
 
-fn baca_sesi_terbuka(tx: &Transaction<'_>) -> Result<([u8; PANJANG_ID], u32, i64), ErrorSesi> {
+pub(crate) fn baca_sesi_terbuka(
+    tx: &Transaction<'_>,
+) -> Result<([u8; PANJANG_ID], u32, i64), ErrorSesi> {
     let baris: Option<(Vec<u8>, i64, i64)> = tx
         .query_row(
             "SELECT session_id, business_date, opening_cash
@@ -735,18 +739,20 @@ fn baca_sesi_terbuka(tx: &Transaction<'_>) -> Result<([u8; PANJANG_ID], u32, i64
     Ok((session_id, business_date, opening_cash))
 }
 
-fn baca_device_state(tx: &Transaction<'_>) -> Result<StatePerangkat, ErrorSesi> {
+pub(crate) fn baca_device_state(tx: &Transaction<'_>) -> Result<StatePerangkat, ErrorSesi> {
     struct BarisState {
         tenant_vec: Vec<u8>,
         store_vec: Vec<u8>,
         device_vec: Vec<u8>,
+        device_code: String,
+        store_code: String,
         next_seq_i64: i64,
         head_vec: Vec<u8>,
     }
 
     let baris: Option<BarisState> = tx
         .query_row(
-            "SELECT tenant_id, store_id, device_id, next_seq, head_hash
+            "SELECT tenant_id, store_id, device_id, device_code, store_code, next_seq, head_hash
              FROM device_state WHERE one = 1",
             [],
             |r| {
@@ -754,8 +760,10 @@ fn baca_device_state(tx: &Transaction<'_>) -> Result<StatePerangkat, ErrorSesi> 
                     tenant_vec: r.get(0)?,
                     store_vec: r.get(1)?,
                     device_vec: r.get(2)?,
-                    next_seq_i64: r.get(3)?,
-                    head_vec: r.get(4)?,
+                    device_code: r.get(3)?,
+                    store_code: r.get(4)?,
+                    next_seq_i64: r.get(5)?,
+                    head_vec: r.get(6)?,
                 })
             },
         )
@@ -777,12 +785,14 @@ fn baca_device_state(tx: &Transaction<'_>) -> Result<StatePerangkat, ErrorSesi> 
         tenant_id: slice_ke_16(&b.tenant_vec, "tenant_id")?,
         store_id: slice_ke_16(&b.store_vec, "store_id")?,
         device_id: slice_ke_16(&b.device_vec, "device_id")?,
+        device_code: b.device_code,
+        store_code: b.store_code,
         next_seq,
         head_hash: slice_ke_32(&b.head_vec, "head_hash")?,
     })
 }
 
-fn simpan_perintah_dan_majukan_state(
+pub(crate) fn simpan_perintah_dan_majukan_state(
     tx: &Transaction<'_>,
     device_seq: u64,
     command_id: &[u8; PANJANG_ID],
