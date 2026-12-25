@@ -6,6 +6,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod uang;
+
 /// Mengembalikan versi paket `ata-core` dari metadata kompilasi Cargo.
 #[must_use]
 pub const fn versi_core() -> &'static str {

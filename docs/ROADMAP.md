@@ -27,7 +27,7 @@ git commit -m "dokumen rancangan"
 - [x] **0.3 Gate.** Perintah: "Buat Rust workspace berisi crate ata-core kosong, gate.sh (cepat dan penuh), .gitignore, dan GitHub Actions sesuai rancangan 17.1. Gate penuh wajib menjalankan cargo fmt --check, cargo clippy --all-targets -- -D warnings, semua tes, cargo deny, dan gitleaks. Lint menolak unwrap, expect, panic, todo, dan unimplemented di luar tes, serta unsafe di ata-core (kode sambungan buatan UniFFI dipisah di crate sendiri). Pasang juga git hook pre-commit yang menjalankan gate cepat. Tambahkan hook commit-msg dan pemeriksaan CI yang menolak pesan commit berisi Co-Authored-By, Generated with, atau Claude-Session." Cek: `./gate.sh penuh` hijau, Actions hijau setelah push, dan menambahkan `unwrap()` percobaan membuat gate **merah** (lalu hapus lagi).
 
 ## Fase 1: Otak kasir (tanpa layar)
-- [ ] **1.1 Uang.** Perintah: "Buat tipe uang dan jumlah, pembulatan setengah ke atas, diskon, total, kembalian, dengan tes proptest." Cek: tes hijau; 1,5 x 3.333 = 5.000.
+- [x] **1.1 Uang.** Perintah: "Buat tipe uang dan jumlah, pembulatan setengah ke atas, diskon, total, kembalian, dengan tes proptest." Cek: tes hijau; 1,5 x 3.333 = 5.000.
 - [ ] **1.2 Format perintah.** Perintah: "Buat perintah Protobuf dan rantai hash BLAKE3 sesuai teknis bagian 2, dengan contoh byte tetap sebagai tes." Cek: mengubah satu byte membuat verifikasi gagal.
 - [ ] **1.3 Database lokal.** Perintah: "Terapkan skema teknis bagian 3 memakai SQLCipher dan migrasi berversi." Cek: file database tidak terbaca tanpa kunci.
 - [ ] **1.4 Login dan sesi.** Perintah: "PIN dengan Argon2id dan batas percobaan, buka kasir, kas masuk/keluar, tutup kasir." Cek: PIN salah berulang terkunci; hanya satu sesi terbuka.
