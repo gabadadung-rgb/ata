@@ -8,10 +8,16 @@ use std::path::Path;
 use rusqlite::Connection;
 
 /// Versi skema terbaru yang didukung oleh versi `ata-core` ini.
-pub const VERSI_SKEMA_TERBARU: u32 = 1;
+pub const VERSI_SKEMA_TERBARU: u32 = 2;
 
 /// Daftar migrasi berversi yang wajib berurutan mulai dari versi 1.
-const DAFTAR_MIGRASI: &[(u32, &str)] = &[(1, include_str!("../migrations/0001_skema_awal.sql"))];
+const DAFTAR_MIGRASI: &[(u32, &str)] = &[
+    (1, include_str!("../migrations/0001_skema_awal.sql")),
+    (
+        2,
+        include_str!("../migrations/0002_batasi_peran_pengguna.sql"),
+    ),
+];
 
 /// Kunci enkripsi mentah 32 byte (256-bit) untuk SQLCipher.
 ///
@@ -464,13 +470,13 @@ mod tests {
 
         {
             let db = buka_db(&jalur, &kunci).unwrap();
-            assert_eq!(db.versi_skema().unwrap(), 1);
+            assert_eq!(db.versi_skema().unwrap(), VERSI_SKEMA_TERBARU);
         }
 
-        // Dibuka ulang tetap versi 1 tanpa error.
+        // Dibuka ulang tetap versi terbaru tanpa error.
         {
             let db = buka_db(&jalur, &kunci).unwrap();
-            assert_eq!(db.versi_skema().unwrap(), 1);
+            assert_eq!(db.versi_skema().unwrap(), VERSI_SKEMA_TERBARU);
             db.conn()
                 .execute_batch("PRAGMA user_version = 99;")
                 .unwrap();
@@ -481,9 +487,32 @@ mod tests {
             hasil,
             Err(DbError::VersiLebihBaru {
                 versi_db: 99,
-                versi_aplikasi: 1
+                versi_aplikasi: VERSI_SKEMA_TERBARU
             })
         ));
+    }
+
+    #[test]
+    fn trigger_peran_menolak_nilai_tidak_baku() {
+        let db = buka_db_memori(&kunci_uji()).unwrap();
+        let gagal_insert = db.conn().execute(
+            "INSERT INTO app_user (user_id, name, role, pin_hash) VALUES (?1, 'Anon', 'admin', 'hash')",
+            [&[1u8; 16][..]],
+        );
+        assert!(gagal_insert.is_err());
+
+        db.conn()
+            .execute(
+                "INSERT INTO app_user (user_id, name, role, pin_hash) VALUES (?1, 'Ani', 'cashier', 'hash')",
+                [&[2u8; 16][..]],
+            )
+            .unwrap();
+
+        let gagal_update = db.conn().execute(
+            "UPDATE app_user SET role = 'superadmin' WHERE user_id = ?1",
+            [&[2u8; 16][..]],
+        );
+        assert!(gagal_update.is_err());
     }
 
     #[test]
