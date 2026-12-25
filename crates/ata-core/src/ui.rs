@@ -1,7 +1,7 @@
 //! Pintu tunggal antara antarmuka pengguna (UI) dan `ata-core`.
 //!
 //! Mengikuti `docs/Rancangan_Ata_teknis.md` bagian 4 (`dispatch`, `ViewState`,
-//! `UiError`, `subscribe`) dan `ADR-0006`.
+//! `UiError`, `subscribe`) dan `ADR-0007`.
 //!
 //! UI hanya mengirim [`Action`] dan menampilkan [`ViewState`]; seluruh aturan
 //! uang, stok, izin, dan rantai hash tetap dijalankan di `ata-core`.
