@@ -32,7 +32,7 @@ git commit -m "dokumen rancangan"
 - [ ] **1.3 Database lokal.** Perintah: "Terapkan skema teknis bagian 3 memakai SQLCipher dan migrasi berversi." Cek: file database tidak terbaca tanpa kunci.
 - [ ] **1.4 Login dan sesi.** Perintah: "PIN dengan Argon2id dan batas percobaan, buka kasir, kas masuk/keluar, tutup kasir." Cek: PIN salah berulang terkunci; hanya satu sesi terbuka.
 - [ ] **1.5 Bayar tunai.** Perintah: "Keranjang dan PayCash dalam satu transaksi database." Cek: ketuk dua kali = satu struk.
-- [ ] **1.6 Mati mendadak.** Perintah: "Buat tes yang mematikan paksa proses saat menyimpan, 1.000 kali." Cek: tidak ada struk setengah jadi atau ganda.
+- [ ] **1.6 Mati mendadak.** Perintah: "Buat tes yang mematikan paksa proses saat menyimpan, 1.000 kali." Cek: tidak ada struk setengah jadi atau ganda; catat juga waktu buka ulang (target rancangan bagian 3: `< 2 detik`).
 - [ ] **1.7 Pintu UI.** Perintah: "Buat dispatch(action) dan ViewState sesuai teknis bagian 4." Cek: satu tes menjalankan buka kasir sampai tutup kasir.
 
 ## Fase 2: Aplikasi Android
@@ -47,8 +47,8 @@ Perintah 2.2–2.5: "Buat layar ini saja. UI tidak boleh menghitung apa pun." Ce
 ## Fase 3: Server
 - [ ] **3.1 Skema.** Perintah: "Jalankan PostgreSQL 18 di Docker, terapkan skema rancangan bagian 10, buat peran aplikasi dan partisi (10.1)." Cek: tes membuktikan tenant A tidak bisa membaca data tenant B.
 - [ ] **3.2 Terima perintah.** Perintah: "API Rust HTTPS sesuai 10.2 dan teknis 2.4." Cek: kirim ganda tercatat sekali; nomor melompat dibalas GAP; hash salah ditahan.
-- [ ] **3.3 Daftar perangkat** (rancangan 4.3). Cek: kode daftar tidak bisa dipakai dua kali.
-- [ ] **3.4 Impor CSV** (rancangan 4.4). Cek: baris rusak ditolak dengan nomor barisnya.
+- [ ] **3.3 Daftar perangkat** *(catatan: rujukan `rancangan 4.3` belum ada di `Rancangan_Ata_revisi.md`, wajib dirinci dulu sebelum mulai)*. Cek: kode daftar tidak bisa dipakai dua kali.
+- [ ] **3.4 Impor CSV** *(catatan: rujukan `rancangan 4.4` belum ada di `Rancangan_Ata_revisi.md`, wajib dirinci dulu sebelum mulai; wajib memuat harga beli stok awal sesuai akuntansi bagian 7 dan tidak dikirim ke HP kasir)*. Cek: baris rusak ditolak dengan nomor barisnya.
 
 ## Fase 4: Sinkronisasi
 - [ ] **4.1 Unduh data** ke kasir (teknis 2.5).
@@ -70,7 +70,7 @@ Perintah 2.2–2.5: "Buat layar ini saja. UI tidak boleh menghitung apa pun." Ce
 - [ ] **5.3 Checkpoint bertanda tangan** (13.2).
 - [ ] **5.4 Kani** untuk uang, pembaca kiriman, dan nomor urut.
 - [ ] **5.5 Server sungguhan:** hosting, TLS, backup otomatis, latihan pemulihan.
-- [ ] **5.6 Uji lapangan:** cabut daya, mode pesawat, HP termurah, 1 minggu berdampingan dengan catatan lama.
+- [ ] **5.6 Uji lapangan:** cabut daya, mode pesawat, HP termurah, ukur target performa rancangan bagian 3 (`simpan p99 < 20 ms`, `cari barcode p99 < 5 ms`, `buka setelah mati mendadak < 2 detik`), 1 minggu berdampingan dengan catatan lama.
 
 **Syarat lanjut ke pilot:** tidak ada transaksi hilang atau ganda, dan pemulihan backup pernah berhasil. Minta juga seorang programmer berpengalaman meninjau bagian keamanan dan sinkronisasi.
 

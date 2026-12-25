@@ -62,8 +62,8 @@ panjang = 4 byte little-endian
 |---|---|---|
 | `SESSION_OPEN` | `session_id`, modal awal | ya |
 | `SALE_COMPLETE` | `sale_id`, nomor struk, baris (barang, jumlah, harga, diskon, pajak), pembayaran, total | ya (tunai) |
-| `CASH_MOVE` | `session_id`, nilai, alasan | ya |
-| `SESSION_CLOSE` | uang dihitung, selisih | ya |
+| `CASH_MOVE` | `session_id`, nilai, kategori, alasan | ya |
+| `SESSION_CLOSE` | uang dihitung, selisih, uang yang disetor | ya |
 | `CHECKPOINT` | isi checkpoint dan tanda tangan | ya |
 | `PAYMENT_RECORD`, `PAYMENT_STATUS` | pembayaran non-tunai sebelum penjualan selesai | pilot |
 | `SALE_RETURN`, `SALE_VOID` | rujukan asal, persetujuan | pilot |
@@ -159,8 +159,9 @@ CREATE TABLE cash_session (
   cashier_id    BLOB NOT NULL REFERENCES app_user,
   opened_at     INTEGER NOT NULL,
   opening_cash  INTEGER NOT NULL,
-  closed_at     INTEGER,
-  counted_cash  INTEGER
+  closed_at      INTEGER,
+  counted_cash   INTEGER,
+  deposited_cash INTEGER
 ) STRICT;
 CREATE UNIQUE INDEX one_open_session ON cash_session ((1))
   WHERE closed_at IS NULL;
@@ -211,6 +212,7 @@ CREATE TABLE cash_movement (
   movement_id BLOB PRIMARY KEY,
   session_id  BLOB NOT NULL REFERENCES cash_session,
   amount      INTEGER NOT NULL,
+  category    TEXT NOT NULL,
   reason      TEXT NOT NULL
 ) STRICT;
 
