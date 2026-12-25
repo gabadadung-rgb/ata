@@ -5,7 +5,13 @@ plugins {
 
 android {
     namespace = "id.ata.kasir"
-    compileSdk = 36
+    // Compose BOM 2026.11.01 (ui-android 1.13.0) dan core-ktx 1.19.0 mewajibkan compileSdk >= 37.1.
+    // minSdk (26) dan targetSdk (36) tetap dipertahankan sesuai ADR-0008.
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "id.ata.kasir"
