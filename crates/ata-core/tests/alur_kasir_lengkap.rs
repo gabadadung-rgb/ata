@@ -1,7 +1,7 @@
 //! Tes integrasi pintu UI (`dispatch(action)`, `ViewState`, `UiError`, `subscribe`).
 //!
 //! Mengikuti `docs/ROADMAP.md` tugas 1.7 ("Cek: satu tes menjalankan buka kasir
-//! sampai tutup kasir"), `docs/Rancangan_Ata_teknis.md` bagian 4, dan `ADR-0006`.
+//! sampai tutup kasir"), `docs/Rancangan_Ata_teknis.md` bagian 4, dan `ADR-0007`.
 
 use std::sync::{
     Arc, Mutex,

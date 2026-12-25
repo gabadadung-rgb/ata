@@ -1,4 +1,4 @@
-# ADR-0006: Pintu UI `dispatch(action)`, `ViewState`, `UiError`, dan `subscribe(observer)`
+# ADR-0007: Pintu UI `dispatch(action)`, `ViewState`, `UiError`, dan `subscribe(observer)`
 
 - **Tanggal:** 2026-12-25
 - **Status:** Diterima
