@@ -114,18 +114,18 @@ internal fun LayarJual(
     }
 
     BoxWithConstraints(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(
-                horizontal = if (maxHeight < 500.dp) 12.dp else 14.dp,
-                vertical = if (maxHeight < 500.dp) 6.dp else 10.dp,
-            ),
+        modifier = modifier.fillMaxSize(),
     ) {
         val layarLebar = maxWidth >= 600.dp
         val modePendek = maxHeight < 500.dp
 
         Column(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(
+                    horizontal = if (modePendek) 12.dp else 14.dp,
+                    vertical = if (modePendek) 6.dp else 10.dp,
+                ),
             verticalArrangement = Arrangement.spacedBy(if (modePendek) 6.dp else 10.dp),
         ) {
             HeaderJualRingkas(
