@@ -3,6 +3,7 @@
 //! Mengikuti `docs/Rancangan_Ata_revisi.md` bagian 10, 10.1, 10.2,
 //! `docs/Rancangan_Ata_teknis.md` bagian 2.1–2.4, `ADR-0014`, dan `ADR-0016`.
 
+pub mod enroll;
 pub mod handler;
 pub mod proto_api;
 pub mod store;

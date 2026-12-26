@@ -87,6 +87,25 @@ Target kasir: Android (ponsel dan tablet), Windows, Linux, iOS, dan macOS. Web d
 
 **CI:** build Android, Windows, dan Linux di runner GitHub; iOS dan macOS butuh runner macOS, yang memakan jatah menit lebih besar pada repo privat, jadi dijalankan saat rilis atau tiap malam.
 
+### 4.3 Pendaftaran perangkat
+
+Pendaftaran perangkat kasir baru memakai kode daftar sekali pakai dan pembuktian kepemilikan kunci publik (**ADR-0017**).
+
+1. **Pembuatan kode daftar:**
+   - Dibuat dengan CSPRNG 128-bit untuk pasangan `(tenant_id, store_id)` beserta `device_code` yang dipesan (`device_code` tidak dipakai ulang sesuai bagian 6).
+   - Database hanya menyimpan `code_hash` = `BLAKE3_derive_key("ata.enroll.code.v1", kode_raw)` (32 byte), bukan teks kode asli.
+   - Masa berlaku default **15 menit** (batas aman 1 menit sampai 24 jam) dan dicek memakai jam PostgreSQL (`expires_at > now()`).
+   - Sebelum layanan autentikasi pemilik/admin tersedia, pembuatan kode dijalankan lewat fungsi internal server (tidak dibuka sebagai endpoint HTTP tanpa login).
+2. **Penukaran kode (`POST /v1/devices/enroll`):**
+   - Perangkat membuat pasangan kunci **Ed25519** sendiri; kunci privat tidak pernah dikirim ke server (bagian 13.3).
+   - Perangkat mengirim `tenant_id`, `enrollment_code`, `public_key` (32 byte Ed25519), dan `proof_signature` (64 byte tanda tangan Ed25519 atas `BLAKE3`/pesan baku berdomain `"ata.enroll.pop.v1"` yang memuat `tenant_id`, `code_hash`, dan `public_key`).
+   - Dalam satu transaksi database dengan peran `ata_app` dan `set_config('app.tenant_id', $1, true)` (*fail-closed*), server mengunci baris kode (`FOR UPDATE`), memastikan belum dipakai (`used_at IS NULL`), belum dicabut (`revoked_at IS NULL`), belum kedaluwarsa (`expires_at > now()`), memverifikasi tanda tangan Ed25519, membuat baris `device` baru (`status = 'active'`, `last_seq = 0`, `last_hash = NULL`), lalu mengisi `used_at = now()` dan `used_by_device_id`.
+   - Kode yang sudah dipakai (berurutan maupun serentak) ditolak dengan `409 Conflict`.
+3. **Status perangkat:**
+   - `active`: boleh mengirim perintah ke `/v1/commands`.
+   - `draining`: hanya untuk pemulihan dari backup (bagian 6). Sampai model TLA+ `draining` selesai (tugas `5.1`), `/v1/commands` tetap menolak `draining` dengan `DEVICE_REJECTED`.
+   - `revoked` dan `lost`: status akhir, tidak kembali ke `active`; semua perintah ditolak dengan `DEVICE_REJECTED`.
+
 ## 5. Data dan konsistensi
 
 - Tiap kejadian punya ID unik (UUIDv7) sebagai kunci idempotensi.

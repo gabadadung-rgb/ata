@@ -189,8 +189,10 @@ name = "ata-server"
 version = "0.1.0"
 dependencies = [
  "ata-core",
+ "aws-lc-rs",
  "axum",
  "axum-server",
+ "blake3",
  "deadpool-postgres",
  "prost",
  "rcgen",

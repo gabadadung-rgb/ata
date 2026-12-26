@@ -6,8 +6,10 @@ publish.workspace = true
 
 [dependencies]
 ata-core = { path = "../ata-core", version = "0.1.0" }
+aws-lc-rs = { version = "=1.20.0", default-features = false, features = ["aws-lc-sys"] }
 axum = "=0.8.9"
 axum-server = { version = "=0.9.2", default-features = false, features = ["tls-rustls"] }
+blake3 = { version = "=1.8.9", features = ["pure"] }
 deadpool-postgres = "=0.14.2"
 prost = "=0.14.6"
 rustls = { version = "=0.23.48", default-features = false, features = ["std", "tls12", "aws-lc-rs"] }
@@ -28,6 +30,10 @@ tempfile = "=3.27.0"
 
 [[test]]
 name = "terima_perintah_pg"
+required-features = ["pg-tests"]
+
+[[test]]
+name = "daftar_perangkat_pg"
 required-features = ["pg-tests"]
 
 [lints]
