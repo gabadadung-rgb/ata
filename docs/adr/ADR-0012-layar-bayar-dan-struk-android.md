@@ -26,6 +26,10 @@ Tugas `2.4` di `docs/ROADMAP.md` meminta layar **Bayar** dan **struk di layar** 
    - Mode struk di layar (`state.payment != null`): menampilkan identitas toko/perangkat, kasir, nomor struk, waktu transaksi, daftar barang dari `payment.lines`, total, uang diterima, kembalian dari `ata-core`, status antrean cetak, penanda informasi bila `alreadyPaid == true`, dan tombol **Transaksi Baru** (kembali ke `Screen::Jual`).
 5. **Aturan UI tipis:**
    - UI tidak menghitung kembalian, subtotal, diskon, pajak, atau total. Semua angka hanya diformat untuk tampilan.
+6. **Penyempurnaan UI/UX berdasarkan umpan balik pemilik (tanpa library baru & tanpa migrasi DB):**
+   - `LayarJual.kt` disederhanakan menjadi **satu kotak terpadu** (*"Scan barcode atau cari barang..."*) + tombol **Kamera**. Mengetik langsung memanggil `Search`, menekan **Enter/Search** mencoba `Scan` dan otomatis jatuh ke `Search` bila `PRODUCT_NOT_FOUND`.
+   - `AtaTheme.kt` menyediakan 3 preset tema warna profesional (**Forest & Batu** sebagai bawaan, **Midnight Slate**, dan **Espresso & Krim**) yang dapat diganti langsung lewat tombol **Tema** (`DialogPilihTema`) dan disimpan di `SharedPreferences` (`ata_ui_prefs`).
+   - Angka rupiah memakai `fontFeatureSettings = "tnum"` agar kolom nominal selalu lurus rapi.
 
 ## Alasan
 - Membaca rincian struk langsung dari tabel `sale` dan `sale_line` memastikan struk tetap akurat dan konsisten pada kasus ketuk ganda tanpa UI menyimpan salinan keranjang lama.

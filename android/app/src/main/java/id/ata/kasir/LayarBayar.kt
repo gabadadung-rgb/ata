@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,6 +35,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -64,6 +67,7 @@ internal fun LayarBayar(
     versiCore: String,
     onBayarTunai: (ByteArray, Long, String) -> Unit,
     onKembaliKeJual: () -> Unit,
+    onBukaPilihTema: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val payment = state.payment
@@ -73,16 +77,25 @@ internal fun LayarBayar(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        HeaderMerek(
-            online = state.sync.online,
-            storeCode = state.storeCode,
-            deviceCode = state.deviceCode,
-            labelStatusKustom = if (payment != null) "Lunas" else "Tunai",
-            statusPositif = payment != null,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            HeaderMerek(
+                online = state.sync.online,
+                storeCode = state.storeCode,
+                deviceCode = state.deviceCode,
+                labelStatusKustom = if (payment != null) "Lunas" else "Tunai",
+                statusPositif = payment != null,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            TombolTemaKecil(onClick = onBukaPilihTema)
+        }
 
         if (payment != null) {
             TampilanStruk(
@@ -123,7 +136,7 @@ private fun TampilanInputBayar(
 ) {
     var teksUang by remember(cart?.cartId?.contentHashCode()) { mutableStateOf("") }
 
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
             text = "Bayar tunai",
             color = AtaColors.Ink,
@@ -132,7 +145,7 @@ private fun TampilanInputBayar(
             letterSpacing = (-0.5).sp,
         )
         Text(
-            text = "Masukkan uang yang diterima. Kembalian dihitung oleh sistem inti.",
+            text = "Masukkan uang diterima. Kembalian dihitung oleh ata-core.",
             color = AtaColors.Muted,
             fontSize = 13.sp,
         )
@@ -150,54 +163,56 @@ private fun TampilanInputBayar(
         return
     }
 
-    KartuUtama {
-        Text(
-            text = "RINGKASAN TAGIHAN",
-            color = AtaColors.Muted,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.8.sp,
-        )
-
-        BarisRingkasan("Jumlah baris", "${cart.lines.size} barang")
-        BarisRingkasan("Subtotal", "Rp ${formatAngkaRibuan(cart.subtotal)}")
-        if (cart.totalDiscount > 0L) {
-            BarisRingkasan("Diskon", "- Rp ${formatAngkaRibuan(cart.totalDiscount)}")
-        }
-        if (cart.tax > 0L) {
-            BarisRingkasan("Pajak", "Rp ${formatAngkaRibuan(cart.tax)}")
-        }
-        HorizontalDivider(color = AtaColors.Border)
-
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp),
-            color = AtaColors.SurfaceSubtle,
-            border = BorderStroke(1.dp, AtaColors.Border),
+    // Kartu total tagihan yang besar & menonjol agar kasir langsung fokus.
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = AtaColors.White,
+        border = BorderStroke(1.dp, AtaColors.Border),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = "Total tagihan",
-                    color = AtaColors.Muted,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-                Text(
-                    text = "Rp ${formatAngkaRibuan(cart.total)}",
-                    color = AtaColors.Ink,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.4).sp,
-                )
+            Text(
+                text = "TOTAL TAGIHAN",
+                color = AtaColors.Muted,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 1.1.sp,
+            )
+            Text(
+                text = "Rp ${formatAngkaRibuan(cart.total)}",
+                color = AtaColors.Ink,
+                fontSize = 34.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-0.8).sp,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+            )
+            Text(
+                text = "${cart.lines.size} baris barang · Pembayaran tunai",
+                color = AtaColors.Muted,
+                fontSize = 12.sp,
+            )
+            if (cart.totalDiscount > 0L || cart.tax > 0L) {
+                Spacer(modifier = Modifier.height(6.dp))
+                HorizontalDivider(color = AtaColors.Border)
+                Spacer(modifier = Modifier.height(6.dp))
+                BarisRingkasan("Subtotal", "Rp ${formatAngkaRibuan(cart.subtotal)}")
+                if (cart.totalDiscount > 0L) {
+                    BarisRingkasan("Diskon", "- Rp ${formatAngkaRibuan(cart.totalDiscount)}")
+                }
+                if (cart.tax > 0L) {
+                    BarisRingkasan("Pajak", "Rp ${formatAngkaRibuan(cart.tax)}")
+                }
             }
         }
+    }
 
+    KartuUtama {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 text = "UANG DITERIMA (RUPIAH)",
@@ -217,6 +232,7 @@ private fun TampilanInputBayar(
                     Text(
                         text = "Rp ",
                         color = AtaColors.Muted,
+                        fontSize = 18.sp,
                         fontWeight = FontWeight.Medium,
                     )
                 },
@@ -224,8 +240,15 @@ private fun TampilanInputBayar(
                     Text(
                         text = formatAngkaRibuan(cart.total),
                         color = AtaColors.SubtleText,
+                        fontSize = 18.sp,
                     )
                 },
+                textStyle = TextStyle(
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AtaColors.Ink,
+                    fontFeatureSettings = "tnum",
+                ),
                 singleLine = true,
                 enabled = !sibuk,
                 keyboardOptions = KeyboardOptions(
@@ -239,7 +262,7 @@ private fun TampilanInputBayar(
                         }
                     },
                 ),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = warnaFieldMatte(),
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -248,15 +271,18 @@ private fun TampilanInputBayar(
             OutlinedButton(
                 onClick = { teksUang = cart.total.toString() },
                 enabled = !sibuk,
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, AtaColors.BorderStrong),
-                modifier = Modifier.height(40.dp),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, AtaColors.AccentBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp),
             ) {
                 Text(
-                    text = "Uang pas (Rp ${formatAngkaRibuan(cart.total)})",
-                    color = AtaColors.Ink,
+                    text = "Uang pas  ·  Rp ${formatAngkaRibuan(cart.total)}",
+                    color = AtaColors.AccentText,
                     fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.SemiBold,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
                 )
             }
         }
@@ -269,9 +295,9 @@ private fun TampilanInputBayar(
             Button(
                 onClick = { onBayarTunai(cart.cartId, cart.revision, teksUang) },
                 enabled = !sibuk && teksUang.isNotEmpty(),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = AtaColors.Charcoal,
+                    containerColor = AtaColors.Accent,
                     contentColor = AtaColors.White,
                     disabledContainerColor = AtaColors.DisabledBg,
                     disabledContentColor = AtaColors.DisabledText,
@@ -279,7 +305,7 @@ private fun TampilanInputBayar(
                 elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp),
+                    .height(54.dp),
             ) {
                 if (sibuk) {
                     CircularProgressIndicator(
@@ -289,9 +315,9 @@ private fun TampilanInputBayar(
                     )
                 } else {
                     Text(
-                        text = "Bayar Tunai",
+                        text = "Selesaikan Pembayaran",
                         fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
             }
@@ -313,30 +339,52 @@ private fun TampilanStruk(
     pesanError: String?,
     onTransaksiBaru: () -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(AtaColors.AccentSoft)
+                .border(BorderStroke(1.dp, AtaColors.AccentBorder), RoundedCornerShape(16.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "✓",
+                color = AtaColors.Accent,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        Spacer(modifier = Modifier.height(2.dp))
         Text(
-            text = "Pembayaran selesai",
+            text = "Pembayaran berhasil",
             color = AtaColors.Ink,
-            fontSize = 24.sp,
+            fontSize = 22.sp,
             fontWeight = FontWeight.SemiBold,
-            letterSpacing = (-0.5).sp,
+            letterSpacing = (-0.4).sp,
         )
         Text(
-            text = "Struk telah disimpan ke database lokal perangkat ini.",
+            text = "Struk tersimpan aman di penyimpanan lokal.",
             color = AtaColors.Muted,
-            fontSize = 13.sp,
+            fontSize = 12.sp,
         )
     }
 
     if (payment.alreadyPaid) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(12.dp),
             color = AtaColors.SurfaceSubtle,
             border = BorderStroke(1.dp, AtaColors.BorderStrong),
         ) {
             Text(
-                text = "Transaksi ini sudah pernah dibayar sebelumnya. Sistem menampilkan struk yang sama (tidak tercatat ganda).",
+                text = "Transaksi ini sudah pernah dibayar sebelumnya. Menampilkan struk yang sama (tidak tercatat ganda).",
                 color = AtaColors.Ink,
                 fontSize = 12.sp,
                 lineHeight = 18.sp,
@@ -349,176 +397,182 @@ private fun TampilanStruk(
         BannerError(pesanError)
     }
 
-    // Kartu struk monokrom yang bersih. Seluruh nominal langsung dari `FfiPaymentView`.
-    KartuUtama {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(
-                text = state.storeCode.ifBlank { "TOKO" },
-                color = AtaColors.Ink,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-                text = "Perangkat ${state.deviceCode.ifBlank { "-" }}  ·  Kasir: ${state.cashier?.name ?: "-"}",
-                color = AtaColors.Muted,
-                fontSize = 12.sp,
-            )
-            Text(
-                text = formatWaktuStruk(payment.createdAtMs),
-                color = AtaColors.SubtleText,
-                fontSize = 12.sp,
-            )
-        }
-
-        HorizontalDivider(color = AtaColors.Border)
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = "No. Struk",
-                color = AtaColors.Muted,
-                fontSize = 12.sp,
-            )
-            Text(
-                text = payment.receiptNo,
-                color = AtaColors.Ink,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-
-        HorizontalDivider(color = AtaColors.Border)
-
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            payment.lines.forEach { line ->
-                BarisStruk(line)
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = AtaColors.White,
+        border = BorderStroke(1.dp, AtaColors.Border),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = state.storeCode.ifBlank { "TOKO" },
+                    color = AtaColors.Ink,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.2).sp,
+                )
+                Text(
+                    text = "Kasir ${state.cashier?.name ?: "-"}  ·  ${state.deviceCode.ifBlank { "-" }}  ·  ${formatWaktuStruk(payment.createdAtMs)}",
+                    color = AtaColors.Muted,
+                    fontSize = 11.sp,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = payment.receiptNo,
+                    color = AtaColors.Ink,
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Medium,
+                )
             }
-        }
 
-        HorizontalDivider(color = AtaColors.Border)
+            HorizontalDivider(color = AtaColors.Border)
 
-        BarisRingkasan(
-            label = "Total",
-            nilai = "Rp ${formatAngkaRibuan(payment.total)}",
-            tebal = true,
-        )
-        BarisRingkasan(
-            label = "Tunai diterima",
-            nilai = "Rp ${formatAngkaRibuan(payment.paid)}",
-        )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                payment.lines.forEach { line ->
+                    BarisStruk(line)
+                }
+            }
 
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp),
-            color = AtaColors.SuccessBg,
-            border = BorderStroke(1.dp, AtaColors.SuccessBorder),
-        ) {
+            HorizontalDivider(color = AtaColors.Border)
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                BarisRingkasan(
+                    label = "Total",
+                    nilai = "Rp ${formatAngkaRibuan(payment.total)}",
+                    tebal = true,
+                )
+                BarisRingkasan(
+                    label = "Tunai diterima",
+                    nilai = "Rp ${formatAngkaRibuan(payment.paid)}",
+                )
+
+                Spacer(modifier = Modifier.height(2.dp))
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = AtaColors.AccentSoft,
+                    border = BorderStroke(1.dp, AtaColors.AccentBorder),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Kembalian",
+                            color = AtaColors.AccentText,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            text = "Rp ${formatAngkaRibuan(payment.changeDue)}",
+                            color = AtaColors.AccentText,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                        )
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .background(AtaColors.SurfaceSubtle)
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "Kembalian",
-                    color = AtaColors.SuccessText,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
+                    text = "Antrean cetak",
+                    color = AtaColors.Muted,
+                    fontSize = 12.sp,
                 )
                 Text(
-                    text = "Rp ${formatAngkaRibuan(payment.changeDue)}",
-                    color = AtaColors.SuccessText,
-                    fontSize = 20.sp,
+                    text = "${state.printQueue.size} struk menunggu",
+                    color = AtaColors.Ink,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
                 )
             }
         }
+    }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(AtaColors.SurfaceInput)
-                .border(BorderStroke(1.dp, AtaColors.Border), RoundedCornerShape(10.dp))
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = "Antrean cetak menunggu",
-                color = AtaColors.Muted,
-                fontSize = 12.sp,
-            )
-            PillStatus(
-                teks = "${state.printQueue.size} struk",
-                warnaBg = AtaColors.White,
-                warnaBorder = AtaColors.Border,
-                warnaTeks = AtaColors.Ink,
-            )
-        }
-
-        Button(
-            onClick = onTransaksiBaru,
-            enabled = !sibuk,
-            shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = AtaColors.Charcoal,
-                contentColor = AtaColors.White,
-                disabledContainerColor = AtaColors.DisabledBg,
-                disabledContentColor = AtaColors.DisabledText,
-            ),
-            elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp),
-        ) {
-            Text(
-                text = "Transaksi Baru",
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-            )
-        }
+    Button(
+        onClick = onTransaksiBaru,
+        enabled = !sibuk,
+        shape = RoundedCornerShape(14.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = AtaColors.Accent,
+            contentColor = AtaColors.White,
+            disabledContainerColor = AtaColors.DisabledBg,
+            disabledContentColor = AtaColors.DisabledText,
+        ),
+        elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(54.dp),
+    ) {
+        Text(
+            text = "Transaksi Baru",
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
     }
 }
 
 @Composable
 private fun BarisStruk(line: FfiReceiptLineView) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = line.name,
                 color = AtaColors.Ink,
-                fontSize = 14.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
             )
-            Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = "Rp ${formatAngkaRibuan(line.lineTotal)}",
-                color = AtaColors.Ink,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
+                text = "${formatQtyMilli(line.qtyMilli)} × Rp ${formatAngkaRibuan(line.unitPrice)}" +
+                    if (line.discount > 0L) "  ·  Diskon Rp ${formatAngkaRibuan(line.discount)}" else "",
+                color = AtaColors.Muted,
+                fontSize = 11.sp,
+                style = TextStyle(fontFeatureSettings = "tnum"),
             )
         }
+        Spacer(modifier = Modifier.width(8.dp))
         Text(
-            text = "${formatQtyMilli(line.qtyMilli)} × Rp ${formatAngkaRibuan(line.unitPrice)}" +
-                if (line.discount > 0L) "  ·  Diskon Rp ${formatAngkaRibuan(line.discount)}" else "",
-            color = AtaColors.Muted,
-            fontSize = 12.sp,
+            text = "Rp ${formatAngkaRibuan(line.lineTotal)}",
+            color = AtaColors.Ink,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            style = TextStyle(fontFeatureSettings = "tnum"),
         )
     }
 }

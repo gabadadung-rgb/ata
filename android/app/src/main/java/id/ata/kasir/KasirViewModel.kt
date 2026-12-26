@@ -58,6 +58,14 @@ class KasirViewModel(
     private val _state = MutableStateFlow<UiKasirState>(UiKasirState.Memuat)
     val state: StateFlow<UiKasirState> = _state.asStateFlow()
 
+    private val _temaAktif = MutableStateFlow(PenyimpanTema.muat(context))
+    val temaAktif: StateFlow<TemaAta> = _temaAktif.asStateFlow()
+
+    fun pilihTema(tema: TemaAta) {
+        PenyimpanTema.simpan(context, tema)
+        _temaAktif.value = tema
+    }
+
     suspend fun inisialisasiJikaPerlu() {
         if (sudahMulai) return
         sudahMulai = true
@@ -191,6 +199,71 @@ class KasirViewModel(
         val bersih = kode.trim()
         if (bersih.isEmpty()) return
         kirimAksi(FfiAction.Scan(barcode = bersih), "Gagal memindai barcode.")
+    }
+
+    /**
+     * Dipakai oleh satu kotak terpadu "Scan barcode atau cari barang...".
+     *
+     * Mencoba `Scan` terlebih dahulu; jika bukan barcode yang cocok (`PRODUCT_NOT_FOUND`),
+     * langsung menampilkan hasil `Search` berdasarkan nama/SKU tanpa mengganggu kasir.
+     */
+    suspend fun pindaiAtauCari(teks: String): Boolean {
+        val bersih = teks.trim()
+        if (bersih.isEmpty()) return false
+        val saatIni = _state.value as? UiKasirState.Siap ?: return false
+        val instance = mesin ?: return false
+        if (saatIni.sibuk) return false
+
+        _state.value = saatIni.copy(sibuk = true, pesanError = null)
+        val hasilScan = withContext(dispatcherIo) {
+            try {
+                Result.success(instance.dispatch(FfiAction.Scan(barcode = bersih)))
+            } catch (e: FfiUiException) {
+                Result.failure(e)
+            }
+        }
+
+        val errScan = hasilScan.exceptionOrNull()
+        if (hasilScan.isSuccess) {
+            val viewState = hasilScan.getOrNull() ?: return false
+            _state.value = saatIni.copy(
+                viewState = viewState,
+                sibuk = false,
+                pesanError = null,
+            )
+            return true
+        }
+
+        if (errScan is FfiUiException.Kode && errScan.code == FfiUiErrorCode.PRODUCT_NOT_FOUND) {
+            val hasilCari = withContext(dispatcherIo) {
+                try {
+                    Result.success(instance.dispatch(FfiAction.Search(query = bersih, page = 0u)))
+                } catch (e: FfiUiException) {
+                    Result.failure(e)
+                }
+            }
+            hasilCari.onSuccess { viewState ->
+                _state.value = saatIni.copy(
+                    viewState = viewState,
+                    sibuk = false,
+                    pesanError = null,
+                )
+            }.onFailure { err ->
+                val pesan = if (err is FfiUiException) terjemahkanError(err) else "Gagal mencari barang."
+                _state.value = saatIni.copy(
+                    sibuk = false,
+                    pesanError = pesan,
+                )
+            }
+            return false
+        }
+
+        val pesan = if (errScan is FfiUiException) terjemahkanError(errScan) else "Gagal memindai barcode."
+        _state.value = saatIni.copy(
+            sibuk = false,
+            pesanError = pesan,
+        )
+        return false
     }
 
     suspend fun cariProduk(query: String, page: UInt) {

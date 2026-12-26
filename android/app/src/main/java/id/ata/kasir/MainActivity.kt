@@ -48,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -81,13 +82,24 @@ class MainActivity : ComponentActivity() {
         val versi = versiCore()
 
         setContent {
-            AtaTheme {
+            val temaAktif by viewModel.temaAktif.collectAsState()
+            var bukaPilihTema by remember { mutableStateOf(false) }
+
+            AtaTheme(tema = temaAktif) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = AtaColors.Background,
                 ) {
                     val uiState by viewModel.state.collectAsState()
                     val scope = rememberCoroutineScope()
+
+                    if (bukaPilihTema) {
+                        DialogPilihTema(
+                            temaAktif = temaAktif,
+                            onPilihTema = { tema -> viewModel.pilihTema(tema) },
+                            onTutup = { bukaPilihTema = false },
+                        )
+                    }
 
                     LaunchedEffect(viewModel) {
                         viewModel.inisialisasiJikaPerlu()
@@ -148,6 +160,12 @@ class MainActivity : ComponentActivity() {
                                         onPindaiBarcode = { kode ->
                                             scope.launch { viewModel.pindaiBarcode(kode) }
                                         },
+                                        onPindaiAtauCari = { teks, onSelesai ->
+                                            scope.launch {
+                                                val berhasilScan = viewModel.pindaiAtauCari(teks)
+                                                onSelesai(berhasilScan)
+                                            }
+                                        },
                                         onCariProduk = { query, page ->
                                             scope.launch { viewModel.cariProduk(query, page) }
                                         },
@@ -174,6 +192,7 @@ class MainActivity : ComponentActivity() {
                                         onBayar = {
                                             scope.launch { viewModel.bukaBayar() }
                                         },
+                                        onBukaPilihTema = { bukaPilihTema = true },
                                         onLogout = {
                                             scope.launch { viewModel.logout() }
                                         },
@@ -191,6 +210,7 @@ class MainActivity : ComponentActivity() {
                                         onKembaliKeJual = {
                                             scope.launch { viewModel.kembaliKeJual() }
                                         },
+                                        onBukaPilihTema = { bukaPilihTema = true },
                                         modifier = Modifier.padding(innerPadding),
                                     )
 
@@ -221,8 +241,9 @@ internal fun HeaderMerek(
     deviceCode: String? = null,
     labelStatusKustom: String? = null,
     statusPositif: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -967,6 +988,7 @@ internal fun BarisRingkasan(
             color = AtaColors.Ink,
             fontSize = if (tebal) 16.sp else 14.sp,
             fontWeight = if (tebal) FontWeight.SemiBold else FontWeight.Medium,
+            style = TextStyle(fontFeatureSettings = "tnum"),
         )
     }
 }
