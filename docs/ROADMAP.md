@@ -48,7 +48,7 @@ Perintah 2.2–2.5: "Buat layar ini saja. UI tidak boleh menghitung apa pun." Ce
 - [x] **3.1 Skema.** Perintah: "Jalankan PostgreSQL 19 di Docker (menggantikan PostgreSQL 18 pada rancangan; lihat `ADR-0014`), terapkan skema rancangan bagian 10, buat peran aplikasi dan partisi (10.1)." Cek: tes membuktikan tenant A tidak bisa membaca data tenant B.
 - [x] **3.2 Terima perintah.** Perintah: "API Rust HTTPS sesuai 10.2 dan teknis 2.4." Cek: kirim ganda tercatat sekali; nomor melompat dibalas GAP; hash salah ditahan.
 - [x] **3.3 Daftar perangkat** *(lihat `Rancangan_Ata_revisi.md` bagian 4.3 dan `ADR-0017`)*. Cek: kode daftar tidak bisa dipakai dua kali.
-- [ ] **3.4 Impor CSV** *(catatan: rujukan `rancangan 4.4` belum ada di `Rancangan_Ata_revisi.md`, wajib dirinci dulu sebelum mulai; wajib memuat harga beli stok awal sesuai akuntansi bagian 7 dan tidak dikirim ke HP kasir)*. Cek: baris rusak ditolak dengan nomor barisnya.
+- [x] **3.4 Impor CSV** *(lihat `Rancangan_Ata_revisi.md` bagian 4.4, `Rancangan_Ata_akuntansi.md` bagian 7, dan `ADR-0019`; harga beli tidak dikirim ke HP kasir)*. Cek: baris rusak ditolak dengan nomor barisnya.
 
 ## Fase 4: Sinkronisasi
 - [ ] **4.1 Unduh data** ke kasir (teknis 2.5).

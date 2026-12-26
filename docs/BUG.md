@@ -44,6 +44,46 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Keputusan pemilik:** Dikerjakan nanti pada tugas `5.5`.
 - **Status:** Terbuka (ditunda ke `5.5`).
 
+## BUG-0006: Validasi `name`/`sku`/`barcode` belum menolak karakter Unicode bidirectional override
+- **Gejala:** Validator CSV menolak karakter kontrol ASCII/Unicode (`char::is_control`) dan awalan formula (`=`, `+`, `-`, `@`, `\t`, `\r`), tetapi belum menolak karakter pembalik arah teks Unicode seperti `U+202E`.
+- **Lokasi:** `crates/ata-server/src/csv_import.rs` (`cek_aman_teks`).
+- **Dampak:** **Rendah**; dapat mengecoh tampilan nama barang di UI/ekspor laporan, tetapi tidak merusak perhitungan uang/stok atau SQL.
+- **Pilihan perbaikan:** (A) Tambahkan penolakan karakter bidi override (`U+202A..=U+202E`, `U+2066..=U+2069`) sebelum pilot. (B) Biarkan.
+- **Keputusan pemilik:** Menunggu keputusan pemilik (usulan: ditunda ke sebelum pilot / `5.5`).
+- **Status:** Terbuka (temuan adversarial tugas `3.4`).
+
+## BUG-0007: Penjagaan anti-bocor harga beli belum diuji pada endpoint sinkronisasi katalog kasir
+- **Gejala:** `StorePg::ambil_katalog_kasir` sudah memisahkan harga beli secara struktural (`ItemKatalogKasir`), tetapi endpoint unduh katalog ke HP kasir belum ada (dijadwalkan di tugas `4.1`).
+- **Lokasi:** `crates/ata-server/src/store.rs` (`ambil_katalog_kasir`).
+- **Dampak:** **Sedang**; risiko kebocoran baru muncul jika implementasi tugas `4.1` kelak tidak memakai `ItemKatalogKasir` atau menulis query sendiri yang menyentuh `stock_balance.avg_cost`/`stock_movement.unit_cost`.
+- **Pilihan perbaikan:** (A) Wajibkan tugas `4.1` memakai `ambil_katalog_kasir` dan tambah tes otomatis payload JSON/Protobuf kasir tidak mengandung `unit_cost`/`avg_cost`.
+- **Keputusan pemilik:** Menunggu keputusan pemilik (wajib ditutup di tugas `4.1`).
+- **Status:** Terbuka (temuan adversarial tugas `3.4`, wajib ditutup di `4.1`).
+
+## BUG-0008: Balapan paralel barcode sama (SKU beda) atau ubah harga bersamaan mengembalikan error database mentah
+- **Gejala:** Jika dua impor paralel memasukkan barcode sama untuk SKU berbeda atau mengubah harga produk yang sama pada saat bersamaan, transaksi yang kalah tetap di-rollback secara atomik, tetapi error yang dikembalikan berupa `ErrorImporCsv::Database` (constraint `23505`/`23P01`), bukan `KonflikBaris`.
+- **Lokasi:** `crates/ata-server/src/store.rs` (`impor_produk_csv`).
+- **Dampak:** **Sedang**; tidak ada data rusak atau ganda, tetapi pesan error kurang ramah dan belum ada penguncian baris `product` (`FOR UPDATE`) sebelum mengubah `price`.
+- **Pilihan perbaikan:** (A) Kunci baris `product` dengan `SELECT ... FOR UPDATE` saat update harga dan petakan error `23505` `product_barcode` ke `KonflikBaris` sebelum web pemilik dibuka.
+- **Keputusan pemilik:** Menunggu keputusan pemilik (usulan: ditutup sebelum endpoint web pemilik / pilot).
+- **Status:** Terbuka (temuan adversarial tugas `3.4`).
+
+## BUG-0009: `validasi_tanggal_iso` belum memeriksa kalender valid (misal `2026-99-99`)
+- **Gejala:** Format `YYYY-MM-DD` dicek dengan pola digit, sehingga tanggal tidak ada di kalender baru ditolak oleh PostgreSQL sebagai `ErrorImporCsv::Database`.
+- **Lokasi:** `crates/ata-server/src/store.rs` (`validasi_tanggal_iso`).
+- **Dampak:** **Rendah**; database tetap menolak tanggal tidak valid sehingga data tidak pernah rusak.
+- **Pilihan perbaikan:** (A) Validasi bulan/hari kalender (termasuk tahun kabisat) di Rust sebelum membuka transaksi DB.
+- **Keputusan pemilik:** Menunggu keputusan pemilik (usulan: perbaikan kecil sebelum pilot).
+- **Status:** Terbuka (temuan adversarial tugas `3.4`).
+
+## BUG-0010: `ambil_katalog_kasir` belum berpaginasi dan impor 50.000 baris belum diuji beban
+- **Gejala:** `ambil_katalog_kasir` mengembalikan seluruh produk toko dalam satu `Vec`, dan belum ada uji beban untuk impor 50.000 baris sekaligus.
+- **Lokasi:** `crates/ata-server/src/store.rs` (`ambil_katalog_kasir`, `impor_produk_csv`).
+- **Dampak:** **Sedang** pada toko dengan katalog sangat besar (>10.000 SKU); dapat memperlambat sinkronisasi atau menahan transaksi lebih lama.
+- **Pilihan perbaikan:** (A) Tambah paginasi kursor pada tugas `4.1` dan ukur performa impor 50.000 baris sebelum pilot (`5.6`).
+- **Keputusan pemilik:** Menunggu keputusan pemilik (wajib ditutup di `4.1` / `5.6`).
+- **Status:** Terbuka (temuan adversarial tugas `3.4`).
+
 ---
 
 ## Catatan keputusan lain (dibiarkan)

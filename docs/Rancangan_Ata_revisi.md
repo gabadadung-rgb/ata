@@ -106,6 +106,28 @@ Pendaftaran perangkat kasir baru memakai kode daftar sekali pakai dan pembuktian
    - `draining`: hanya untuk pemulihan dari backup (bagian 6). Sampai model TLA+ `draining` selesai (tugas `5.1`), `/v1/commands` tetap menolak `draining` dengan `DEVICE_REJECTED`.
    - `revoked` dan `lost`: status akhir, tidak kembali ke `active`; semua perintah ditolak dengan `DEVICE_REJECTED`.
 
+### 4.4 Impor CSV produk dan stok awal
+
+Impor katalog awal dan stok awal mengikuti **ADR-0019** serta `docs/Rancangan_Ata_akuntansi.md` bagian 4 dan 7.
+
+1. **Format baku (RFC 4180, UTF-8 tanpa BOM):**
+   - Header baris pertama (`1`) wajib persis: `sku,name,barcode,price_rp,opening_qty,opening_unit_cost`.
+   - Nomor baris dihitung mulai dari `1` (header) dan `2` (baris data pertama).
+   - `price_rp`: bilangan bulat rupiah `i64 >= 0` (tanpa desimal/pemisah ribuan).
+   - `opening_qty`: opsional (kosong = `0`), maks 3 desimal, diparsing tanpa float ke `qty_milli: i64` (`numeric(18,3)`).
+   - `opening_unit_cost`: opsional (kosong = `NULL`, "modal belum diisi" sesuai akuntansi bagian 4), maks 4 desimal, diparsing tanpa float ke skala `10.000` (`i64`, disimpan `numeric(18,4)`).
+2. **Validasi, keamanan, dan batas memori:**
+   - Batas: ukuran file maks **16 MiB**, maks **50.000 baris data**, maks **4.096 byte** per baris mentah.
+   - Baris rusak, kolom kurang/lebih, karakter kontrol, potensi CSV formula injection (awalan `=`, `+`, `-`, `@`, tab, CR pada `sku`/`name`/`barcode`), angka negatif/overflow, serta duplikat `sku` atau `barcode` dalam file ditolak beserta nomor barisnya.
+3. **Atomik penuh dan idempoten:**
+   - Satu baris rusak atau konflik database (`barcode` sudah dipakai `sku` berbeda) membatalkan seluruh transaksi (*all-or-nothing*).
+   - Memakai peran `ata_app` dan `set_config('app.tenant_id', $1, true)` (*fail-closed*).
+   - Stok awal dicatat dengan `reason = 'receive'` pada `stock_movement` dan dijaga oleh tabel `opening_stock_import` (`0005_product_import.sql`, `PRIMARY KEY (tenant_id, store_id, product_id)`), sehingga impor ulang tidak pernah menggandakan stok awal.
+   - Event `outbox` `opening_stock_recorded` ditulis sekali saat stok awal pertama kali masuk (hanya untuk pekerja akuntansi internal peran `ata_outbox`).
+4. **Pemisahan harga beli & antarmuka:**
+   - `opening_unit_cost` hanya ditulis ke `stock_movement.unit_cost`, `stock_balance.avg_cost`, `opening_stock_import.unit_cost`, dan payload `outbox` internal akuntansi — **tidak pernah** dikirim ke HP kasir atau ditulis ke `product.attributes`/`price`.
+   - Tidak ada endpoint HTTP impor tanpa login; impor dijalankan melalui fungsi internal `StorePg::impor_produk_csv` dan CLI `ata-import-csv`.
+
 ## 5. Data dan konsistensi
 
 - Tiap kejadian punya ID unik (UUIDv7) sebagai kunci idempotensi.
