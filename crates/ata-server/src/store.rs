@@ -12,6 +12,9 @@ use crate::csv_import::{
     ErrorParseCsv, HasilImporCsv, ItemKatalogKasir, format_cost_e4, id_sumber_stok_awal,
     parse_csv_produk,
 };
+use crate::downlink::{
+    ErrorDownlink, HalamanKatalogKasir, OperasiSync, PerubahanAmanKasir, bangun_downlink_change,
+};
 use crate::enroll::{
     BalasanDaftarPerangkat, DaftarPerangkatMasuk, KodeDaftarBaru, StatusPerangkat,
     buat_kode_daftar_acak, validasi_masa_berlaku_detik, verifikasi_bukti_kunci,
@@ -23,6 +26,10 @@ use ata_core::perintah::{
     CashMoveBody, CashMoveCategory, CheckpointBody, CheckpointKind, CommandHeader, CommandType,
     PANJANG_HASH, PaymentMethod, PerintahTersandi, SaleCompleteBody, SessionCloseBody,
     SessionOpenBody, VERSI_FORMAT_V1, hash_awal, verifikasi_perintah,
+};
+use ata_core::sinkron_turun::proto::{DownlinkEnvelope, DownlinkPacket};
+use ata_core::sinkron_turun::{
+    BATAS_MAKS_BYTE_PAKET, BATAS_MAKS_PERUBAHAN_PAKET, bungkus_paket_online,
 };
 use core::fmt;
 use deadpool_postgres::{Pool, Transaction};
@@ -1342,6 +1349,21 @@ impl StorePg {
 
             if apakah_baru {
                 hasil.produk_baru = hasil.produk_baru.saturating_add(1);
+                Self::catat_perubahan_sync_tx(
+                    &tx,
+                    tenant_id,
+                    OperasiSync::Upsert,
+                    &PerubahanAmanKasir::Produk {
+                        product_id,
+                        sku: row.sku.clone(),
+                        name: row.name.clone(),
+                        active: true,
+                    },
+                )
+                .await
+                .map_err(|e| {
+                    ErrorImporCsv::Database(format!("gagal mencatat log sync produk: {e}"))
+                })?;
             } else {
                 hasil.produk_tetap = hasil.produk_tetap.saturating_add(1);
             }
@@ -1384,6 +1406,19 @@ impl StorePg {
                                 "gagal menyimpan product_barcode baris {}: {e}",
                                 row.line_no
                             ))
+                        })?;
+                        Self::catat_perubahan_sync_tx(
+                            &tx,
+                            tenant_id,
+                            OperasiSync::Upsert,
+                            &PerubahanAmanKasir::Barcode {
+                                code: barcode.clone(),
+                                product_id,
+                            },
+                        )
+                        .await
+                        .map_err(|e| {
+                            ErrorImporCsv::Database(format!("gagal mencatat log sync barcode: {e}"))
                         })?;
                         hasil.barcode_ditambahkan = hasil.barcode_ditambahkan.saturating_add(1);
                     }
@@ -1442,35 +1477,80 @@ impl StorePg {
                             ErrorImporCsv::Database(format!("kolom batas_t tidak terbaca: {e}"))
                         })?;
 
-                        tx.execute(
-                            "INSERT INTO price (tenant_id, store_id, product_id, valid_at, recorded_at, amount) \
-                             VALUES ($1, $2, $3, tstzrange($4::text::timestamptz, NULL), \
-                                     tstzrange($4::text::timestamptz, NULL), $5)",
-                            &[&tenant_id, &store_id, &product_id, &batas_t, &row.price_rp],
+                        let row_harga = tx
+                            .query_one(
+                                "INSERT INTO price (tenant_id, store_id, product_id, valid_at, recorded_at, amount) \
+                                 VALUES ($1, $2, $3, tstzrange($4::text::timestamptz, NULL), \
+                                         tstzrange($4::text::timestamptz, NULL), $5) \
+                                 RETURNING (floor(extract(epoch from lower(valid_at)) * 1000))::bigint AS valid_from_ms",
+                                &[&tenant_id, &store_id, &product_id, &batas_t, &row.price_rp],
+                            )
+                            .await
+                            .map_err(|e| {
+                                ErrorImporCsv::Database(format!(
+                                    "gagal menulis harga baru baris {}: {e}",
+                                    row.line_no
+                                ))
+                            })?;
+                        let valid_from_ms: i64 =
+                            row_harga.try_get("valid_from_ms").map_err(|e| {
+                                ErrorImporCsv::Database(format!(
+                                    "kolom valid_from_ms tidak terbaca: {e}"
+                                ))
+                            })?;
+                        Self::catat_perubahan_sync_tx(
+                            &tx,
+                            tenant_id,
+                            OperasiSync::Upsert,
+                            &PerubahanAmanKasir::Harga {
+                                store_id,
+                                product_id,
+                                valid_from_ms,
+                                valid_to_ms: None,
+                                amount_rp: row.price_rp,
+                            },
                         )
                         .await
                         .map_err(|e| {
-                            ErrorImporCsv::Database(format!(
-                                "gagal menulis harga baru baris {}: {e}",
-                                row.line_no
-                            ))
+                            ErrorImporCsv::Database(format!("gagal mencatat log sync harga: {e}"))
                         })?;
                         hasil.harga_ditulis = hasil.harga_ditulis.saturating_add(1);
                     }
                 }
                 None => {
-                    tx.execute(
-                        "INSERT INTO price (tenant_id, store_id, product_id, valid_at, recorded_at, amount) \
-                         VALUES ($1, $2, $3, tstzrange(clock_timestamp(), NULL), \
-                                 tstzrange(clock_timestamp(), NULL), $4)",
-                        &[&tenant_id, &store_id, &product_id, &row.price_rp],
+                    let row_harga = tx
+                        .query_one(
+                            "INSERT INTO price (tenant_id, store_id, product_id, valid_at, recorded_at, amount) \
+                             VALUES ($1, $2, $3, tstzrange(clock_timestamp(), NULL), \
+                                     tstzrange(clock_timestamp(), NULL), $4) \
+                             RETURNING (floor(extract(epoch from lower(valid_at)) * 1000))::bigint AS valid_from_ms",
+                            &[&tenant_id, &store_id, &product_id, &row.price_rp],
+                        )
+                        .await
+                        .map_err(|e| {
+                            ErrorImporCsv::Database(format!(
+                                "gagal menulis harga awal baris {}: {e}",
+                                row.line_no
+                            ))
+                        })?;
+                    let valid_from_ms: i64 = row_harga.try_get("valid_from_ms").map_err(|e| {
+                        ErrorImporCsv::Database(format!("kolom valid_from_ms tidak terbaca: {e}"))
+                    })?;
+                    Self::catat_perubahan_sync_tx(
+                        &tx,
+                        tenant_id,
+                        OperasiSync::Upsert,
+                        &PerubahanAmanKasir::Harga {
+                            store_id,
+                            product_id,
+                            valid_from_ms,
+                            valid_to_ms: None,
+                            amount_rp: row.price_rp,
+                        },
                     )
                     .await
                     .map_err(|e| {
-                        ErrorImporCsv::Database(format!(
-                            "gagal menulis harga awal baris {}: {e}",
-                            row.line_no
-                        ))
+                        ErrorImporCsv::Database(format!("gagal mencatat log sync harga awal: {e}"))
                     })?;
                     hasil.harga_ditulis = hasil.harga_ditulis.saturating_add(1);
                 }
@@ -1678,5 +1758,340 @@ impl StorePg {
             .map_err(|e| ErrorImporCsv::Database(format!("gagal commit baca katalog: {e}")))?;
 
         Ok(hasil)
+    }
+
+    /// Membaca katalog produk kasir secara berpaginasi berdasarkan `sku` (`BUG-0010`).
+    /// Query tidak pernah menyentuh `stock_movement`, `stock_balance`, atau `opening_stock_import`.
+    pub async fn ambil_katalog_kasir_halaman(
+        &self,
+        tenant_id: Uuid,
+        store_id: Uuid,
+        after_sku: Option<&str>,
+        limit: usize,
+    ) -> Result<HalamanKatalogKasir, ErrorDownlink> {
+        if limit == 0 || limit > BATAS_MAKS_PERUBAHAN_PAKET {
+            return Err(ErrorDownlink::MasukanTidakValid(format!(
+                "limit katalog wajib antara 1 dan {BATAS_MAKS_PERUBAHAN_PAKET}"
+            )));
+        }
+        let batas_ambil = i64::try_from(limit.saturating_add(1)).map_err(|_| {
+            ErrorDownlink::MasukanTidakValid("limit katalog terlalu besar".to_owned())
+        })?;
+
+        let mut client =
+            self.pool.get().await.map_err(|e| {
+                ErrorDownlink::Database(format!("gagal mengambil koneksi pool: {e}"))
+            })?;
+        let tx = client
+            .transaction()
+            .await
+            .map_err(|e| ErrorDownlink::Database(format!("gagal membuka transaksi: {e}")))?;
+
+        tx.execute(
+            "SELECT set_config('app.tenant_id', $1, true)",
+            &[&tenant_id.to_string()],
+        )
+        .await
+        .map_err(|e| ErrorDownlink::Database(format!("gagal mengatur app.tenant_id: {e}")))?;
+
+        let rows = match after_sku {
+            Some(sku_awal) => {
+                tx.query(
+                    "SELECT p.product_id, p.sku, p.name, \
+                            pr.amount AS price_rp, \
+                            COALESCE( \
+                              ARRAY_AGG(b.code ORDER BY b.code) FILTER (WHERE b.code IS NOT NULL), \
+                              ARRAY[]::text[] \
+                            ) AS barcodes \
+                     FROM product p \
+                     LEFT JOIN product_barcode b \
+                       ON b.tenant_id = p.tenant_id AND b.product_id = p.product_id \
+                     LEFT JOIN price pr \
+                       ON pr.tenant_id = p.tenant_id AND pr.store_id = $2 \
+                      AND pr.product_id = p.product_id \
+                      AND upper_inf(pr.valid_at) AND upper_inf(pr.recorded_at) \
+                     WHERE p.tenant_id = $1 AND p.sku > $3 \
+                     GROUP BY p.product_id, p.sku, p.name, pr.amount \
+                     ORDER BY p.sku ASC \
+                     LIMIT $4",
+                    &[&tenant_id, &store_id, &sku_awal, &batas_ambil],
+                )
+                .await
+            }
+            None => {
+                tx.query(
+                    "SELECT p.product_id, p.sku, p.name, \
+                            pr.amount AS price_rp, \
+                            COALESCE( \
+                              ARRAY_AGG(b.code ORDER BY b.code) FILTER (WHERE b.code IS NOT NULL), \
+                              ARRAY[]::text[] \
+                            ) AS barcodes \
+                     FROM product p \
+                     LEFT JOIN product_barcode b \
+                       ON b.tenant_id = p.tenant_id AND b.product_id = p.product_id \
+                     LEFT JOIN price pr \
+                       ON pr.tenant_id = p.tenant_id AND pr.store_id = $2 \
+                      AND pr.product_id = p.product_id \
+                      AND upper_inf(pr.valid_at) AND upper_inf(pr.recorded_at) \
+                     WHERE p.tenant_id = $1 \
+                     GROUP BY p.product_id, p.sku, p.name, pr.amount \
+                     ORDER BY p.sku ASC \
+                     LIMIT $3",
+                    &[&tenant_id, &store_id, &batas_ambil],
+                )
+                .await
+            }
+        }
+        .map_err(|e| {
+            ErrorDownlink::Database(format!("gagal membaca halaman katalog kasir: {e}"))
+        })?;
+
+        let has_more = rows.len() > limit;
+        let ambil = if has_more { limit } else { rows.len() };
+        let mut items = Vec::with_capacity(ambil);
+        for r in rows.into_iter().take(ambil) {
+            let product_id: Uuid = r.try_get("product_id").map_err(|e| {
+                ErrorDownlink::Database(format!("kolom product_id tidak terbaca: {e}"))
+            })?;
+            let sku: String = r
+                .try_get("sku")
+                .map_err(|e| ErrorDownlink::Database(format!("kolom sku tidak terbaca: {e}")))?;
+            let name: String = r
+                .try_get("name")
+                .map_err(|e| ErrorDownlink::Database(format!("kolom name tidak terbaca: {e}")))?;
+            let price_rp: Option<i64> = r.try_get("price_rp").map_err(|e| {
+                ErrorDownlink::Database(format!("kolom price_rp tidak terbaca: {e}"))
+            })?;
+            let barcodes: Vec<String> = r.try_get("barcodes").map_err(|e| {
+                ErrorDownlink::Database(format!("kolom barcodes tidak terbaca: {e}"))
+            })?;
+            items.push(ItemKatalogKasir {
+                product_id,
+                sku,
+                name,
+                barcodes,
+                price_rp,
+            });
+        }
+
+        tx.commit().await.map_err(|e| {
+            ErrorDownlink::Database(format!("gagal commit baca halaman katalog: {e}"))
+        })?;
+
+        let next_after_sku = items.last().map(|it| it.sku.clone());
+        Ok(HalamanKatalogKasir {
+            items,
+            next_after_sku,
+            has_more,
+        })
+    }
+
+    /// Mencatat satu perubahan data induk aman kasir ke `sync_change_log` di dalam transaksi aktif.
+    ///
+    /// Mengunci baris `sync_tenant_cursor` milik `tenant_id` (`UPDATE ... RETURNING`) sehingga
+    /// nomor urut `change_seq` selalu urut, stabil, dan tidak pernah melewatkan baris akibat
+    /// transaksi yang commit terlambat (*out-of-order*, `Pilihan 1A` / `ADR-0020`).
+    pub async fn catat_perubahan_sync_tx(
+        tx: &Transaction<'_>,
+        tenant_id: Uuid,
+        operasi: OperasiSync,
+        perubahan: &PerubahanAmanKasir,
+    ) -> Result<i64, ErrorDownlink> {
+        let (store_id, entity_type, entity_key, payload) = perubahan.ke_baris_log()?;
+
+        tx.execute(
+            "INSERT INTO sync_tenant_cursor (tenant_id, last_seq) \
+             VALUES ($1, 0) \
+             ON CONFLICT (tenant_id) DO NOTHING",
+            &[&tenant_id],
+        )
+        .await
+        .map_err(|e| {
+            ErrorDownlink::Database(format!("gagal menyiapkan sync_tenant_cursor: {e}"))
+        })?;
+
+        let row_seq = tx
+            .query_one(
+                "UPDATE sync_tenant_cursor \
+                 SET last_seq = last_seq + 1 \
+                 WHERE tenant_id = $1 \
+                 RETURNING last_seq",
+                &[&tenant_id],
+            )
+            .await
+            .map_err(|e| {
+                ErrorDownlink::Database(format!("gagal menaikkan sync_tenant_cursor: {e}"))
+            })?;
+        let change_seq: i64 = row_seq
+            .try_get("last_seq")
+            .map_err(|e| ErrorDownlink::Database(format!("kolom last_seq tidak terbaca: {e}")))?;
+
+        tx.execute(
+            "INSERT INTO sync_change_log \
+               (tenant_id, change_seq, store_id, entity_type, operation, entity_key, payload) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            &[
+                &tenant_id,
+                &change_seq,
+                &store_id,
+                &entity_type,
+                &operasi.ke_sql(),
+                &entity_key,
+                &payload,
+            ],
+        )
+        .await
+        .map_err(|e| ErrorDownlink::Database(format!("gagal menulis sync_change_log: {e}")))?;
+
+        Ok(change_seq)
+    }
+
+    /// Membuka transaksi ber-tenant (`ata_app` + `set_config`) dan mencatat satu perubahan sync.
+    pub async fn catat_perubahan_sync(
+        &self,
+        tenant_id: Uuid,
+        operasi: OperasiSync,
+        perubahan: &PerubahanAmanKasir,
+    ) -> Result<i64, ErrorDownlink> {
+        let mut client =
+            self.pool.get().await.map_err(|e| {
+                ErrorDownlink::Database(format!("gagal mengambil koneksi pool: {e}"))
+            })?;
+        let tx = client
+            .transaction()
+            .await
+            .map_err(|e| ErrorDownlink::Database(format!("gagal membuka transaksi: {e}")))?;
+        tx.execute(
+            "SELECT set_config('app.tenant_id', $1, true)",
+            &[&tenant_id.to_string()],
+        )
+        .await
+        .map_err(|e| ErrorDownlink::Database(format!("gagal mengatur app.tenant_id: {e}")))?;
+
+        let seq = Self::catat_perubahan_sync_tx(&tx, tenant_id, operasi, perubahan).await?;
+        tx.commit()
+            .await
+            .map_err(|e| ErrorDownlink::Database(format!("gagal commit log sync: {e}")))?;
+        Ok(seq)
+    }
+
+    /// Mengambil satu halaman paket unduh arah turun berformat Protobuf `DownlinkEnvelope`.
+    ///
+    /// - Wajib berjalan di bawah peran `ata_app` dan `set_config('app.tenant_id', $1, true)`.
+    /// - Hanya membaca `sync_change_log` (tanpa menyentuh tabel harga beli).
+    /// - Menegakkan batas jumlah perubahan (`1..=1000`) dan batas ukuran paket (`<= 1 MiB`).
+    pub async fn ambil_paket_unduh(
+        &self,
+        tenant_id: Uuid,
+        store_id: Uuid,
+        cursor: i64,
+        limit: usize,
+    ) -> Result<DownlinkEnvelope, ErrorDownlink> {
+        if cursor < 0 {
+            return Err(ErrorDownlink::MasukanTidakValid(
+                "cursor tidak boleh negatif".to_owned(),
+            ));
+        }
+        if limit == 0 || limit > BATAS_MAKS_PERUBAHAN_PAKET {
+            return Err(ErrorDownlink::MasukanTidakValid(format!(
+                "limit wajib antara 1 dan {BATAS_MAKS_PERUBAHAN_PAKET}"
+            )));
+        }
+        let batas_ambil = i64::try_from(limit.saturating_add(1))
+            .map_err(|_| ErrorDownlink::MasukanTidakValid("limit terlalu besar".to_owned()))?;
+
+        let mut client =
+            self.pool.get().await.map_err(|e| {
+                ErrorDownlink::Database(format!("gagal mengambil koneksi pool: {e}"))
+            })?;
+        let tx = client
+            .transaction()
+            .await
+            .map_err(|e| ErrorDownlink::Database(format!("gagal membuka transaksi: {e}")))?;
+
+        tx.execute(
+            "SELECT set_config('app.tenant_id', $1, true)",
+            &[&tenant_id.to_string()],
+        )
+        .await
+        .map_err(|e| ErrorDownlink::Database(format!("gagal mengatur app.tenant_id: {e}")))?;
+
+        let now_row = tx
+            .query_one(
+                "SELECT (floor(extract(epoch from now()) * 1000))::bigint AS now_ms",
+                &[],
+            )
+            .await
+            .map_err(|e| ErrorDownlink::Database(format!("gagal membaca waktu server: {e}")))?;
+        let generated_at_ms: i64 = now_row
+            .try_get("now_ms")
+            .map_err(|e| ErrorDownlink::Database(format!("kolom now_ms tidak terbaca: {e}")))?;
+
+        let rows = tx
+            .query(
+                "SELECT change_seq, entity_type, operation, payload \
+                 FROM sync_change_log \
+                 WHERE tenant_id = $1 \
+                   AND change_seq > $3 \
+                   AND (store_id IS NULL OR store_id = $2) \
+                 ORDER BY change_seq ASC \
+                 LIMIT $4",
+                &[&tenant_id, &store_id, &cursor, &batas_ambil],
+            )
+            .await
+            .map_err(|e| ErrorDownlink::Database(format!("gagal membaca sync_change_log: {e}")))?;
+
+        tx.commit().await.map_err(|e| {
+            ErrorDownlink::Database(format!("gagal commit baca sync_change_log: {e}"))
+        })?;
+
+        let lebih_dari_limit = rows.len() > limit;
+        let mut has_more = lebih_dari_limit;
+        let mut next_cursor = cursor;
+        let mut changes = Vec::new();
+        let mut perkiraan_byte: usize = 64;
+
+        for r in rows.into_iter().take(limit) {
+            let change_seq: i64 = r.try_get("change_seq").map_err(|e| {
+                ErrorDownlink::Database(format!("kolom change_seq tidak terbaca: {e}"))
+            })?;
+            let entity_type: String = r.try_get("entity_type").map_err(|e| {
+                ErrorDownlink::Database(format!("kolom entity_type tidak terbaca: {e}"))
+            })?;
+            let operation: String = r.try_get("operation").map_err(|e| {
+                ErrorDownlink::Database(format!("kolom operation tidak terbaca: {e}"))
+            })?;
+            let payload: serde_json::Value = r.try_get("payload").map_err(|e| {
+                ErrorDownlink::Database(format!("kolom payload tidak terbaca: {e}"))
+            })?;
+
+            let change = bangun_downlink_change(change_seq, &entity_type, &operation, &payload)?;
+            let ukuran_item = change.encoded_len().saturating_add(4);
+            if perkiraan_byte.saturating_add(ukuran_item) > BATAS_MAKS_BYTE_PAKET {
+                if changes.is_empty() {
+                    return Err(ErrorDownlink::FormatPaket(
+                        "satu perubahan tunggal melebihi batas ukuran paket 1 MiB".to_owned(),
+                    ));
+                }
+                has_more = true;
+                break;
+            }
+            perkiraan_byte = perkiraan_byte.saturating_add(ukuran_item);
+            next_cursor = change_seq;
+            changes.push(change);
+        }
+
+        let paket = DownlinkPacket {
+            tenant_id: tenant_id.as_bytes().to_vec(),
+            store_id: store_id.as_bytes().to_vec(),
+            from_cursor: cursor,
+            next_cursor,
+            has_more,
+            generated_at_ms,
+            changes,
+        };
+
+        bungkus_paket_online(&paket)
+            .map_err(|e| ErrorDownlink::FormatPaket(format!("gagal membungkus paket: {e}")))
     }
 }

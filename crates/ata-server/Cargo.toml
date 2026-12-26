@@ -40,5 +40,9 @@ required-features = ["pg-tests"]
 name = "impor_csv_pg"
 required-features = ["pg-tests"]
 
+[[test]]
+name = "unduh_data_pg"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true

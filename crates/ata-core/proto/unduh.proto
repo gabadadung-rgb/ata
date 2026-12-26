@@ -1,0 +1,93 @@
+syntax = "proto3";
+
+package ata.unduh.v1;
+
+// Operasi perubahan pada paket unduh arah turun (pusat ke kasir).
+// Nomor yang sudah ditetapkan tidak pernah dipakai ulang.
+enum ChangeOperation {
+  CHANGE_OP_UNSPECIFIED = 0;
+  CHANGE_OP_UPSERT = 1;
+  CHANGE_OP_DELETE = 2;
+}
+
+// Peran pengguna baku sesuai docs/Rancangan_Ata_revisi.md bagian 8 dan 10.
+enum UserRole {
+  USER_ROLE_UNSPECIFIED = 0;
+  USER_ROLE_CASHIER = 1;
+  USER_ROLE_SUPERVISOR = 2;
+  USER_ROLE_MANAGER = 3;
+  USER_ROLE_OWNER = 4;
+}
+
+// Amplop baku yang sama untuk jalur online maupun paket USB bertanda tangan.
+// Acuan: docs/Rancangan_Ata_teknis.md bagian 2.5, RFC-0011, dan ADR-0020.
+message DownlinkEnvelope {
+  uint32 format_version = 1;  // mulai 1
+  bytes payload = 2;          // byte Protobuf DownlinkPacket (tidak disusun ulang)
+  bytes payload_hash = 3;     // 32 byte BLAKE3_derive_key("ata.downlink.v1", version_le4 || payload)
+  uint32 alg_suite = 4;       // 0 = tanpa tanda tangan (online TLS dev), 1 = Ed25519 (wajib USB)
+  bytes key_id = 5;           // 16 byte UUID kunci penanda tangan (wajib jika alg_suite = 1)
+  bytes signature = 6;        // 64 byte tanda tangan Ed25519 atas payload_hash
+}
+
+// Isi satu halaman paket unduh berpaginasi cursor.
+message DownlinkPacket {
+  bytes tenant_id = 1;               // 16 byte UUID
+  bytes store_id = 2;                // 16 byte UUID
+  int64 from_cursor = 3;             // cursor awal yang diminta kasir (>= 0)
+  int64 next_cursor = 4;             // cursor tertinggi pada paket ini (>= from_cursor)
+  bool has_more = 5;                 // true jika masih ada halaman berikutnya
+  int64 generated_at_ms = 6;         // UTC milidetik saat paket dibuat
+  repeated DownlinkChange changes = 7;
+}
+
+// Satu baris perubahan terurut per tenant.
+message DownlinkChange {
+  int64 change_seq = 1;              // mulai 1, naik ketat di dalam paket
+  ChangeOperation operation = 2;
+  oneof entity {
+    ProductChange product = 3;
+    BarcodeChange barcode = 4;
+    PriceChange price = 5;
+    UserChange user = 6;
+    RoleChange role = 7;
+  }
+}
+
+// Data produk aman kasir.
+// Secara struktural TIDAK memiliki attributes, unit_cost, atau avg_cost (BUG-0007).
+message ProductChange {
+  bytes product_id = 1;  // 16 byte UUID
+  string sku = 2;
+  string name = 3;
+  bool active = 4;
+}
+
+// Pemetaan barcode ke produk.
+message BarcodeChange {
+  string code = 1;
+  bytes product_id = 2;  // 16 byte UUID
+}
+
+// Harga jual produk dalam rupiah bulat (int64, tanpa float).
+message PriceChange {
+  bytes product_id = 1;      // 16 byte UUID
+  int64 valid_from_ms = 2;   // UTC milidetik
+  optional int64 valid_to_ms = 3;
+  int64 amount_rp = 4;       // rupiah bulat >= 0
+}
+
+// Data pengguna untuk verifikasi PIN offline (hash Argon2id saja).
+message UserChange {
+  bytes user_id = 1;   // 16 byte UUID
+  string name = 2;
+  string pin_hash = 3;
+  bool active = 4;
+}
+
+// Penugasan peran pengguna per toko atau semua toko (store_id kosong).
+message RoleChange {
+  bytes user_id = 1;    // 16 byte UUID
+  UserRole role = 2;
+  bytes store_id = 3;   // 16 byte UUID, atau kosong = semua toko
+}

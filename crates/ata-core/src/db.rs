@@ -8,7 +8,7 @@ use std::path::Path;
 use rusqlite::Connection;
 
 /// Versi skema terbaru yang didukung oleh versi `ata-core` ini.
-pub const VERSI_SKEMA_TERBARU: u32 = 3;
+pub const VERSI_SKEMA_TERBARU: u32 = 4;
 
 /// Daftar migrasi berversi yang wajib berurutan mulai dari versi 1.
 const DAFTAR_MIGRASI: &[(u32, &str)] = &[
@@ -21,6 +21,7 @@ const DAFTAR_MIGRASI: &[(u32, &str)] = &[
         3,
         include_str!("../migrations/0003_kode_toko_dan_diskon_keranjang.sql"),
     ),
+    (4, include_str!("../migrations/0004_role_assignment.sql")),
 ];
 
 /// Kunci enkripsi mentah 32 byte (256-bit) untuk SQLCipher.
@@ -364,6 +365,7 @@ mod tests {
             "price",
             "print_job",
             "product",
+            "role_assignment",
             "sale",
             "sale_line",
             "stock_local",

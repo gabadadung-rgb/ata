@@ -1,27 +1,82 @@
 //! Router dan handler HTTP/HTTPS untuk `ata-server`.
 
+use crate::downlink::{DownlinkQuery, DownlinkRequestValid, ErrorDownlink};
 use crate::enroll::{DaftarPerangkatMasuk, DaftarPerangkatRequest};
 use crate::proto_api::{KirimPerintahRequest, PerintahMasuk, StatusBalasan};
 use crate::store::{ErrorDaftar, ErrorStore, StorePg};
-use axum::extract::State;
-use axum::http::StatusCode;
+use axum::extract::{Query, State};
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use prost::Message;
 use serde_json::json;
 use std::sync::Arc;
 
-/// Membuat router Axum untuk API penerima perintah dan pendaftaran perangkat.
+/// Membuat router Axum untuk API penerima perintah, pendaftaran perangkat, dan unduh arah turun.
 pub fn buat_router(store: Arc<StorePg>) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
         .route("/v1/commands", post(terima_perintah))
         .route("/v1/devices/enroll", post(daftar_perangkat))
+        .route("/v1/sync/downlink", get(unduh_data_kasir))
         .with_state(store)
 }
 
 async fn healthz() -> impl IntoResponse {
     (StatusCode::OK, Json(json!({ "status": "ok" })))
+}
+
+async fn unduh_data_kasir(
+    State(store): State<Arc<StorePg>>,
+    Query(query): Query<DownlinkQuery>,
+) -> Response {
+    let req = match DownlinkRequestValid::dari_query(&query) {
+        Ok(r) => r,
+        Err(pesan) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "INVALID_DOWNLINK_REQUEST", "detail": pesan })),
+            )
+                .into_response();
+        }
+    };
+
+    match store
+        .ambil_paket_unduh(req.tenant_id, req.store_id, req.cursor, req.limit)
+        .await
+    {
+        Ok(amplop) => {
+            let body = amplop.encode_to_vec();
+            (
+                StatusCode::OK,
+                [(header::CONTENT_TYPE, "application/x-protobuf")],
+                body,
+            )
+                .into_response()
+        }
+        Err(ErrorDownlink::MasukanTidakValid(pesan)) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "INVALID_DOWNLINK_REQUEST", "detail": pesan })),
+        )
+            .into_response(),
+        Err(ErrorDownlink::FormatPaket(pesan)) => {
+            eprintln!("kesalahan format paket pada /v1/sync/downlink: {pesan}");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "DOWNLINK_FORMAT_ERROR" })),
+            )
+                .into_response()
+        }
+        Err(ErrorDownlink::Database(pesan)) => {
+            eprintln!("kesalahan database pada /v1/sync/downlink: {pesan}");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "DATABASE_ERROR" })),
+            )
+                .into_response()
+        }
+    }
 }
 
 async fn daftar_perangkat(

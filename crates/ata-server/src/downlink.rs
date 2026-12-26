@@ -1,0 +1,466 @@
+//! Layanan arah turun (pusat ke kasir) di `ata-server`.
+//!
+//! Acuan: `docs/Rancangan_Ata_teknis.md` bagian 2.5, `docs/rfc/RFC-0011-unduh-data-kasir.md`,
+//! dan `docs/adr/ADR-0020-unduh-data-kasir.md`.
+//!
+//! Prinsip:
+//! - Secara struktural TIDAK ada field harga beli (`unit_cost`/`avg_cost`) di seluruh tipe unduh (`BUG-0007`).
+//! - Paginasi berbasis `cursor` dengan batas default 200, maks 1.000 perubahan, dan maks 1 MiB (`BUG-0010`).
+//! - Verifikasi dan penandatanganan Ed25519 untuk paket USB memakai `aws-lc-rs = "=1.20.0"` yang sudah ada.
+
+use std::collections::HashMap;
+use std::fmt;
+
+use ata_core::sinkron_turun::proto::downlink_change::Entity;
+use ata_core::sinkron_turun::proto::{
+    BarcodeChange, ChangeOperation, DownlinkChange, DownlinkEnvelope, DownlinkPacket, PriceChange,
+    ProductChange, RoleChange, UserChange, UserRole,
+};
+use ata_core::sinkron_turun::{
+    ALG_ED25519, BATAS_DEFAULT_PERUBAHAN_PAKET, BATAS_MAKS_BYTE_PAKET, BATAS_MAKS_PERUBAHAN_PAKET,
+    ErrorUnduh, PemverifikasiTandaTangan, VERSI_FORMAT_UNDUH, hitung_hash_paket,
+};
+use aws_lc_rs::signature::{ED25519, Ed25519KeyPair, UnparsedPublicKey};
+use prost::Message;
+use serde::Deserialize;
+use serde_json::json;
+use uuid::Uuid;
+
+use crate::csv_import::ItemKatalogKasir;
+
+/// Kesalahan layanan unduh arah turun.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ErrorDownlink {
+    MasukanTidakValid(String),
+    FormatPaket(String),
+    Database(String),
+}
+
+impl fmt::Display for ErrorDownlink {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MasukanTidakValid(pesan) => write!(f, "masukan unduh tidak valid: {pesan}"),
+            Self::FormatPaket(pesan) => write!(f, "format paket unduh gagal: {pesan}"),
+            Self::Database(pesan) => write!(f, "kesalahan database unduh: {pesan}"),
+        }
+    }
+}
+
+impl std::error::Error for ErrorDownlink {}
+
+/// Query parameter untuk `GET /v1/sync/downlink`.
+#[derive(Debug, Deserialize)]
+pub struct DownlinkQuery {
+    pub tenant_id: String,
+    pub store_id: String,
+    #[serde(default)]
+    pub cursor: i64,
+    pub limit: Option<usize>,
+}
+
+/// Parameter `GET /v1/sync/downlink` yang sudah divalidasi ketat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownlinkRequestValid {
+    pub tenant_id: Uuid,
+    pub store_id: Uuid,
+    pub cursor: i64,
+    pub limit: usize,
+}
+
+impl DownlinkRequestValid {
+    /// Memvalidasi query parameter unduh arah turun.
+    pub fn dari_query(q: &DownlinkQuery) -> Result<Self, String> {
+        let tenant_id = Uuid::parse_str(q.tenant_id.trim())
+            .map_err(|e| format!("tenant_id tidak valid: {e}"))?;
+        let store_id =
+            Uuid::parse_str(q.store_id.trim()).map_err(|e| format!("store_id tidak valid: {e}"))?;
+        if q.cursor < 0 {
+            return Err("cursor tidak boleh negatif".to_owned());
+        }
+        let limit = q.limit.unwrap_or(BATAS_DEFAULT_PERUBAHAN_PAKET);
+        if limit == 0 || limit > BATAS_MAKS_PERUBAHAN_PAKET {
+            return Err(format!(
+                "limit wajib antara 1 dan {BATAS_MAKS_PERUBAHAN_PAKET}"
+            ));
+        }
+        Ok(Self {
+            tenant_id,
+            store_id,
+            cursor: q.cursor,
+            limit,
+        })
+    }
+}
+
+/// Hasil satu halaman pembacaan katalog kasir berpaginasi (`BUG-0010`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HalamanKatalogKasir {
+    pub items: Vec<ItemKatalogKasir>,
+    pub next_after_sku: Option<String>,
+    pub has_more: bool,
+}
+
+/// Operasi perubahan log arah turun.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OperasiSync {
+    Upsert,
+    Delete,
+}
+
+impl OperasiSync {
+    #[must_use]
+    pub const fn ke_sql(self) -> &'static str {
+        match self {
+            Self::Upsert => "upsert",
+            Self::Delete => "delete",
+        }
+    }
+}
+
+/// Data perubahan arah turun yang aman dikirim ke kasir.
+/// Secara struktural TIDAK memiliki field harga beli (`unit_cost`/`avg_cost`/`opening_unit_cost`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PerubahanAmanKasir {
+    Produk {
+        product_id: Uuid,
+        sku: String,
+        name: String,
+        active: bool,
+    },
+    Barcode {
+        code: String,
+        product_id: Uuid,
+    },
+    Harga {
+        store_id: Uuid,
+        product_id: Uuid,
+        valid_from_ms: i64,
+        valid_to_ms: Option<i64>,
+        amount_rp: i64,
+    },
+    Pengguna {
+        user_id: Uuid,
+        name: String,
+        pin_hash: String,
+        active: bool,
+    },
+    Peran {
+        user_id: Uuid,
+        role: String,
+        store_id: Option<Uuid>,
+    },
+}
+
+impl PerubahanAmanKasir {
+    /// Mengubah data perubahan aman menjadi tuple kolom untuk `sync_change_log`.
+    pub fn ke_baris_log(
+        &self,
+    ) -> Result<(Option<Uuid>, &'static str, String, serde_json::Value), ErrorDownlink> {
+        match self {
+            Self::Produk {
+                product_id,
+                sku,
+                name,
+                active,
+            } => Ok((
+                None,
+                "product",
+                product_id.to_string(),
+                json!({
+                    "product_id": product_id.to_string(),
+                    "sku": sku,
+                    "name": name,
+                    "active": active,
+                }),
+            )),
+            Self::Barcode { code, product_id } => Ok((
+                None,
+                "barcode",
+                code.clone(),
+                json!({
+                    "code": code,
+                    "product_id": product_id.to_string(),
+                }),
+            )),
+            Self::Harga {
+                store_id,
+                product_id,
+                valid_from_ms,
+                valid_to_ms,
+                amount_rp,
+            } => {
+                if *amount_rp < 0 {
+                    return Err(ErrorDownlink::MasukanTidakValid(
+                        "amount_rp tidak boleh negatif".to_owned(),
+                    ));
+                }
+                Ok((
+                    Some(*store_id),
+                    "price",
+                    format!("{store_id}:{product_id}:{valid_from_ms}"),
+                    json!({
+                        "product_id": product_id.to_string(),
+                        "valid_from_ms": valid_from_ms,
+                        "valid_to_ms": valid_to_ms,
+                        "amount_rp": amount_rp,
+                    }),
+                ))
+            }
+            Self::Pengguna {
+                user_id,
+                name,
+                pin_hash,
+                active,
+            } => Ok((
+                None,
+                "user",
+                user_id.to_string(),
+                json!({
+                    "user_id": user_id.to_string(),
+                    "name": name,
+                    "pin_hash": pin_hash,
+                    "active": active,
+                }),
+            )),
+            Self::Peran {
+                user_id,
+                role,
+                store_id,
+            } => {
+                let role_ok = matches!(
+                    role.as_str(),
+                    "cashier" | "supervisor" | "manager" | "owner"
+                );
+                if !role_ok {
+                    return Err(ErrorDownlink::MasukanTidakValid(format!(
+                        "peran tidak valid: {role}"
+                    )));
+                }
+                let store_str = store_id.map_or_else(String::new, |id| id.to_string());
+                Ok((
+                    *store_id,
+                    "role",
+                    format!("{user_id}:{role}:{store_str}"),
+                    json!({
+                        "user_id": user_id.to_string(),
+                        "role": role,
+                        "store_id": store_str,
+                    }),
+                ))
+            }
+        }
+    }
+}
+
+/// Mengurai satu baris `sync_change_log` dari PostgreSQL menjadi pesan Protobuf `DownlinkChange`.
+pub fn bangun_downlink_change(
+    change_seq: i64,
+    entity_type: &str,
+    operation_raw: &str,
+    payload: &serde_json::Value,
+) -> Result<DownlinkChange, ErrorDownlink> {
+    let operation = match operation_raw {
+        "upsert" => ChangeOperation::ChangeOpUpsert as i32,
+        "delete" => ChangeOperation::ChangeOpDelete as i32,
+        other => {
+            return Err(ErrorDownlink::FormatPaket(format!(
+                "operasi sync_change_log tidak dikenal: {other}"
+            )));
+        }
+    };
+
+    let entity = match entity_type {
+        "product" => {
+            let pid = ambil_uuid(payload, "product_id")?;
+            let sku = ambil_string(payload, "sku")?;
+            let name = ambil_string(payload, "name")?;
+            let active = payload
+                .get("active")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(true);
+            Entity::Product(ProductChange {
+                product_id: pid.as_bytes().to_vec(),
+                sku,
+                name,
+                active,
+            })
+        }
+        "barcode" => {
+            let code = ambil_string(payload, "code")?;
+            let pid = ambil_uuid(payload, "product_id")?;
+            Entity::Barcode(BarcodeChange {
+                code,
+                product_id: pid.as_bytes().to_vec(),
+            })
+        }
+        "price" => {
+            let pid = ambil_uuid(payload, "product_id")?;
+            let valid_from_ms = ambil_i64(payload, "valid_from_ms")?;
+            let valid_to_ms = match payload.get("valid_to_ms") {
+                Some(serde_json::Value::Null) | None => None,
+                Some(v) => Some(v.as_i64().ok_or_else(|| {
+                    ErrorDownlink::FormatPaket("kolom valid_to_ms bukan i64".to_owned())
+                })?),
+            };
+            let amount_rp = ambil_i64(payload, "amount_rp")?;
+            if amount_rp < 0 {
+                return Err(ErrorDownlink::FormatPaket(
+                    "kolom amount_rp negatif di sync_change_log".to_owned(),
+                ));
+            }
+            Entity::Price(PriceChange {
+                product_id: pid.as_bytes().to_vec(),
+                valid_from_ms,
+                valid_to_ms,
+                amount_rp,
+            })
+        }
+        "user" => {
+            let uid = ambil_uuid(payload, "user_id")?;
+            let name = ambil_string(payload, "name")?;
+            let pin_hash = payload
+                .get("pin_hash")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            let active = payload
+                .get("active")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            Entity::User(UserChange {
+                user_id: uid.as_bytes().to_vec(),
+                name,
+                pin_hash,
+                active,
+            })
+        }
+        "role" => {
+            let uid = ambil_uuid(payload, "user_id")?;
+            let role_str = ambil_string(payload, "role")?;
+            let role = match role_str.as_str() {
+                "cashier" => UserRole::Cashier as i32,
+                "supervisor" => UserRole::Supervisor as i32,
+                "manager" => UserRole::Manager as i32,
+                "owner" => UserRole::Owner as i32,
+                other => {
+                    return Err(ErrorDownlink::FormatPaket(format!(
+                        "peran tidak dikenal di sync_change_log: {other}"
+                    )));
+                }
+            };
+            let store_id = match payload
+                .get("store_id")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+            {
+                "" => Vec::new(),
+                s => Uuid::parse_str(s)
+                    .map_err(|e| {
+                        ErrorDownlink::FormatPaket(format!("store_id peran tidak valid: {e}"))
+                    })?
+                    .as_bytes()
+                    .to_vec(),
+            };
+            Entity::Role(RoleChange {
+                user_id: uid.as_bytes().to_vec(),
+                role,
+                store_id,
+            })
+        }
+        other => {
+            return Err(ErrorDownlink::FormatPaket(format!(
+                "entity_type tidak dikenal di sync_change_log: {other}"
+            )));
+        }
+    };
+
+    Ok(DownlinkChange {
+        change_seq,
+        operation,
+        entity: Some(entity),
+    })
+}
+
+/// Menandatangani `DownlinkPacket` menjadi `DownlinkEnvelope` Ed25519 untuk paket USB.
+pub fn tanda_tangani_paket_unduh(
+    paket: &DownlinkPacket,
+    key_id: Uuid,
+    pkcs8_ed25519: &[u8],
+) -> Result<DownlinkEnvelope, ErrorUnduh> {
+    let payload = paket.encode_to_vec();
+    if payload.len() > BATAS_MAKS_BYTE_PAKET {
+        return Err(ErrorUnduh::UkuranMelebihiBatas {
+            ukuran: payload.len(),
+            batas: BATAS_MAKS_BYTE_PAKET,
+        });
+    }
+    let payload_hash = hitung_hash_paket(VERSI_FORMAT_UNDUH, &payload);
+    let key_pair = Ed25519KeyPair::from_pkcs8(pkcs8_ed25519).map_err(|_| {
+        ErrorUnduh::FormatRusak("kunci privat Ed25519 PKCS#8 tidak valid".to_owned())
+    })?;
+    let sig = key_pair.sign(&payload_hash);
+
+    Ok(DownlinkEnvelope {
+        format_version: VERSI_FORMAT_UNDUH,
+        payload,
+        payload_hash: payload_hash.to_vec(),
+        alg_suite: ALG_ED25519,
+        key_id: key_id.as_bytes().to_vec(),
+        signature: sig.as_ref().to_vec(),
+    })
+}
+
+/// Implementasi `PemverifikasiTandaTangan` berbasis `aws-lc-rs` Ed25519 (`Pilihan 4A`).
+#[derive(Debug, Default)]
+pub struct VerifierEd25519Map {
+    kunci: HashMap<[u8; 16], [u8; 32]>,
+}
+
+impl VerifierEd25519Map {
+    #[must_use]
+    pub fn baru() -> Self {
+        Self {
+            kunci: HashMap::new(),
+        }
+    }
+
+    /// Mendaftarkan kunci publik Ed25519 tepercaya (32 byte) untuk `key_id`.
+    pub fn tambah_kunci(&mut self, key_id: Uuid, public_key: [u8; 32]) {
+        self.kunci.insert(*key_id.as_bytes(), public_key);
+    }
+}
+
+impl PemverifikasiTandaTangan for VerifierEd25519Map {
+    fn verifikasi_ed25519(
+        &self,
+        key_id: &[u8; 16],
+        pesan_hash: &[u8; 32],
+        signature: &[u8; 64],
+    ) -> bool {
+        let Some(pk) = self.kunci.get(key_id) else {
+            return false;
+        };
+        UnparsedPublicKey::new(&ED25519, pk.as_slice())
+            .verify(pesan_hash.as_slice(), signature.as_slice())
+            .is_ok()
+    }
+}
+
+fn ambil_string(v: &serde_json::Value, key: &str) -> Result<String, ErrorDownlink> {
+    v.get(key)
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| ErrorDownlink::FormatPaket(format!("kolom '{key}' wajib bertipe string")))
+}
+
+fn ambil_i64(v: &serde_json::Value, key: &str) -> Result<i64, ErrorDownlink> {
+    v.get(key)
+        .and_then(serde_json::Value::as_i64)
+        .ok_or_else(|| ErrorDownlink::FormatPaket(format!("kolom '{key}' wajib bertipe i64")))
+}
+
+fn ambil_uuid(v: &serde_json::Value, key: &str) -> Result<Uuid, ErrorDownlink> {
+    let s = ambil_string(v, key)?;
+    Uuid::parse_str(&s)
+        .map_err(|e| ErrorDownlink::FormatPaket(format!("kolom '{key}' bukan UUID valid: {e}")))
+}
