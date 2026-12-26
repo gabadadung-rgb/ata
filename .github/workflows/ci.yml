@@ -136,16 +136,22 @@ jobs:
       - name: Jalankan uji integrasi HTTPS ata-server dengan peran ata_app
         env:
           ATA_APP_TEST_PW: ${{ format('app-ci-{0}-{1}', github.run_id, github.run_attempt) }}
+          ATA_MAINT_TEST_PW: ${{ format('maint-ci-{0}-{1}', github.run_id, github.run_attempt) }}
         run: |
           set -euo pipefail
           psql -v ON_ERROR_STOP=1 -h "${PGHOST}" -p "${PGPORT}" -U "${PGUSER}" -d "${PGDATABASE}" \
             -c "ALTER ROLE ata_app WITH LOGIN PASSWORD '${ATA_APP_TEST_PW}';"
+          psql -v ON_ERROR_STOP=1 -h "${PGHOST}" -p "${PGPORT}" -U "${PGUSER}" -d "${PGDATABASE}" \
+            -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ata_maint_worker') THEN CREATE ROLE ata_maint_worker LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '${ATA_MAINT_TEST_PW}'; END IF; END \$\$;" \
+            -c "GRANT ata_maint TO ata_maint_worker;"
           export ATA_TEST_ADMIN_URL="postgres://${PGUSER}:${PGPASSWORD}@${PGHOST}:${PGPORT}/${PGDATABASE}"
           export ATA_TEST_APP_URL="postgres://ata_app:${ATA_APP_TEST_PW}@${PGHOST}:${PGPORT}/${PGDATABASE}"
+          export ATA_TEST_MAINT_URL="postgres://ata_maint_worker:${ATA_MAINT_TEST_PW}@${PGHOST}:${PGPORT}/${PGDATABASE}"
           cargo test -p ata-server --test terima_perintah_pg --features pg-tests -- --nocapture
           cargo test -p ata-server --test daftar_perangkat_pg --features pg-tests -- --nocapture
           cargo test -p ata-server --test impor_csv_pg --features pg-tests -- --nocapture
           cargo test -p ata-server --test unduh_data_pg --features pg-tests -- --nocapture
+          cargo test -p ata-server --test partisi_pg --features pg-tests -- --nocapture
 
   android-debug:
     name: Build Android debug (arm64-v8a)

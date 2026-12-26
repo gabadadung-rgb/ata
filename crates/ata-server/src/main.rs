@@ -2,11 +2,15 @@
 //!
 //! Variabel lingkungan yang dibutuhkan:
 //! - `ATA_DATABASE_URL`: URL koneksi PostgreSQL (wajib memakai peran `ata_app`)
+//! - `ATA_MAINT_DATABASE_URL`: URL koneksi PostgreSQL akun `ata_maint_worker` (wajib, kecuali `ATA_DISABLE_PARTITION_SCHEDULER=1` khusus dev/tes)
 //! - `ATA_TLS_CERT_PATH`: path file sertifikat TLS PEM
 //! - `ATA_TLS_KEY_PATH`: path file kunci privat TLS PEM
 //! - `ATA_BIND_ADDR`: alamat listen (bawaan `127.0.0.1:8443`)
 
 use ata_server::handler::buat_router;
+use ata_server::partisi::{
+    KonfigPartisi, baca_konfig_partisi, jalankan_penjadwal_partisi, pastikan_partisi_rutin,
+};
 use ata_server::store::StorePg;
 use axum_server::tls_rustls::RustlsConfig;
 use deadpool_postgres::{Config, Runtime};
@@ -14,6 +18,7 @@ use std::env;
 use std::net::SocketAddr;
 use std::process::ExitCode;
 use std::sync::Arc;
+use tokio::sync::watch;
 use tokio_postgres::NoTls;
 
 #[tokio::main]
@@ -28,6 +33,11 @@ async fn main() -> ExitCode {
 async fn jalankan() -> Result<(), String> {
     let db_url = env::var("ATA_DATABASE_URL")
         .map_err(|_| "variabel ATA_DATABASE_URL wajib diisi".to_owned())?;
+    let maint_url = env::var("ATA_MAINT_DATABASE_URL").ok();
+    let disable_sched = env::var("ATA_DISABLE_PARTITION_SCHEDULER").ok();
+    let konfig_partisi = baca_konfig_partisi(maint_url.as_deref(), disable_sched.as_deref())
+        .map_err(|e| e.to_string())?;
+
     let cert_path = env::var("ATA_TLS_CERT_PATH")
         .map_err(|_| "variabel ATA_TLS_CERT_PATH wajib diisi".to_owned())?;
     let key_path = env::var("ATA_TLS_KEY_PATH")
@@ -36,6 +46,30 @@ async fn jalankan() -> Result<(), String> {
     let addr: SocketAddr = bind_raw
         .parse()
         .map_err(|e| format!("ATA_BIND_ADDR '{bind_raw}' tidak valid: {e}"))?;
+
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+
+    // Pastikan partisi rutin tersedia SEBELUM server menerima kiriman HTTP.
+    match konfig_partisi {
+        KonfigPartisi::Aktif(url) => {
+            let mut maint_cfg = Config::new();
+            maint_cfg.url = Some(url);
+            let maint_pool = maint_cfg
+                .create_pool(Some(Runtime::Tokio1), NoTls)
+                .map_err(|e| format!("gagal membuat pool pemeliharaan partisi: {e}"))?;
+
+            pastikan_partisi_rutin(&maint_pool)
+                .await
+                .map_err(|e| format!("gagal menyiapkan partisi awal saat startup: {e}"))?;
+            println!("ata-server: partisi awal siap, penjadwal partisi aktif (tiap 6 jam)");
+            tokio::spawn(jalankan_penjadwal_partisi(maint_pool, shutdown_rx));
+        }
+        KonfigPartisi::NonaktifDevTes => {
+            eprintln!(
+                "PERINGATAN: penjadwal partisi otomatis dimatikan (ATA_DISABLE_PARTITION_SCHEDULER=1); hanya untuk dev/tes!"
+            );
+        }
+    }
 
     let mut cfg = Config::new();
     cfg.url = Some(db_url);
@@ -54,6 +88,7 @@ async fn jalankan() -> Result<(), String> {
     let shutdown_handle = handle.clone();
     tokio::spawn(async move {
         if tokio::signal::ctrl_c().await.is_ok() {
+            let _ = shutdown_tx.send(true);
             shutdown_handle.graceful_shutdown(Some(std::time::Duration::from_secs(10)));
         }
     });

@@ -7,5 +7,6 @@ pub mod csv_import;
 pub mod downlink;
 pub mod enroll;
 pub mod handler;
+pub mod partisi;
 pub mod proto_api;
 pub mod store;

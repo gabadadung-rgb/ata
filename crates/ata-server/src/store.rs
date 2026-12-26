@@ -19,6 +19,7 @@ use crate::enroll::{
     BalasanDaftarPerangkat, DaftarPerangkatMasuk, KodeDaftarBaru, StatusPerangkat,
     buat_kode_daftar_acak, validasi_masa_berlaku_detik, verifikasi_bukti_kunci,
 };
+use crate::partisi::{SQL_LOCK_TIMEOUT, apakah_lock_timeout};
 use crate::proto_api::{
     BalasanPerintah, PerintahMasuk, cek_id_16, format_qty_milli, format_tanggal_bisnis,
 };
@@ -43,6 +44,8 @@ use uuid::Uuid;
 pub enum ErrorStore {
     /// Permintaan rusak secara struktural (header Protobuf tidak terbaca, dll.).
     MasukanTidakValid(String),
+    /// Gangguan sementara (mis. `lock_timeout` saat membuat partisi); aman dikirim ulang.
+    Sementara(String),
     /// Kesalahan pool atau query PostgreSQL.
     Database(String),
 }
@@ -51,6 +54,7 @@ impl fmt::Display for ErrorStore {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::MasukanTidakValid(pesan) => write!(f, "masukan tidak valid: {pesan}"),
+            Self::Sementara(pesan) => write!(f, "sementara tidak tersedia: {pesan}"),
             Self::Database(pesan) => write!(f, "kesalahan database: {pesan}"),
         }
     }
@@ -139,6 +143,79 @@ impl StorePg {
             cek_id_16(&header.command_id, "command_id").map_err(ErrorStore::MasukanTidakValid)?;
         let (actor_user_id, _) = cek_id_16(&header.actor_user_id, "actor_user_id")
             .map_err(ErrorStore::MasukanTidakValid)?;
+
+        let tgl_bisnis =
+            format_tanggal_bisnis(header.business_date).map_err(ErrorStore::MasukanTidakValid)?;
+
+        // Pra-cek ringan (tanpa kunci berat pada tabel induk):
+        // - Perangkat wajib terdaftar, cocok store_id, dan berstatus 'active' sebelum
+        //   boleh memicu pembuatan partisi bulan lama (mencegah penyalahgunaan).
+        // - Partisi hanya dibuat di transaksi pendek terpisah bila belum ada.
+        let perlu_buat_partisi = {
+            let mut cek_client =
+                self.pool.get().await.map_err(|e| {
+                    ErrorStore::Database(format!("gagal mengambil koneksi pool: {e}"))
+                })?;
+            let cek_tx = cek_client.transaction().await.map_err(|e| {
+                ErrorStore::Database(format!("gagal membuka transaksi pra-cek: {e}"))
+            })?;
+            cek_tx
+                .execute(
+                    "SELECT set_config('app.tenant_id', $1, true)",
+                    &[&tenant_id.to_string()],
+                )
+                .await
+                .map_err(|e| ErrorStore::Database(format!("gagal mengatur app.tenant_id: {e}")))?;
+
+            let cek_dev = cek_tx
+                .query_opt(
+                    "SELECT store_id, status, last_seq \
+                     FROM device \
+                     WHERE tenant_id = $1 AND device_id = $2",
+                    &[&tenant_id, &device_id],
+                )
+                .await
+                .map_err(|e| ErrorStore::Database(format!("gagal memeriksa device: {e}")))?;
+
+            let Some(drow) = cek_dev else {
+                return Ok(BalasanPerintah::device_rejected(
+                    0,
+                    "perangkat tidak terdaftar untuk tenant ini",
+                ));
+            };
+            let db_store_id: Uuid = drow.get(0);
+            let status: String = drow.get(1);
+            let db_last_seq: i64 = drow.get(2);
+            let last_seq_awal = u64::try_from(db_last_seq).map_err(|_| {
+                ErrorStore::Database(format!("last_seq negatif di DB: {db_last_seq}"))
+            })?;
+
+            if db_store_id != store_id {
+                return Ok(BalasanPerintah::device_rejected(
+                    last_seq_awal,
+                    "store_id perintah tidak cocok dengan perangkat",
+                ));
+            }
+            if status != "active" {
+                return Ok(BalasanPerintah::device_rejected(
+                    last_seq_awal,
+                    format!("status perangkat adalah '{status}'"),
+                ));
+            }
+
+            let lengkap = partisi_bulanan_lengkap(&cek_tx, &tgl_bisnis)
+                .await
+                .map_err(ErrorStore::Database)?;
+            cek_tx.commit().await.map_err(|e| {
+                ErrorStore::Database(format!("gagal commit transaksi pra-cek: {e}"))
+            })?;
+            !lengkap
+        };
+
+        if perlu_buat_partisi {
+            self.pastikan_partisi_bulan_terpisah(tenant_id, &tgl_bisnis)
+                .await?;
+        }
 
         let mut client = self
             .pool
@@ -358,8 +435,6 @@ impl StorePg {
         .map_err(|e| ErrorStore::Database(format!("gagal menulis command_log: {e}")))?;
 
         // 6) Terapkan perintah ke tabel domain sesuai jenis MVP.
-        let tgl_bisnis =
-            format_tanggal_bisnis(header.business_date).map_err(ErrorStore::MasukanTidakValid)?;
         let jenis = CommandType::try_from(header.command_type).map_err(|_| {
             ErrorStore::MasukanTidakValid(format!(
                 "command_type tidak dikenal: {}",
@@ -1291,6 +1366,37 @@ impl StorePg {
             ));
         }
 
+        // Cek partisi bulan business_date di sini; jika belum ada, tutup transaksi cek
+        // dan buat partisi dalam transaksi pendek terpisah (menghindari kunci panjang).
+        let lengkap = partisi_bulanan_lengkap(&tx, business_date)
+            .await
+            .map_err(ErrorImporCsv::Database)?;
+        tx.commit()
+            .await
+            .map_err(|e| ErrorImporCsv::Database(format!("gagal commit pra-cek impor: {e}")))?;
+        drop(client);
+
+        if !lengkap {
+            self.pastikan_partisi_bulan_terpisah(tenant_id, business_date)
+                .await
+                .map_err(|e| ErrorImporCsv::Database(e.to_string()))?;
+        }
+
+        let mut client =
+            self.pool.get().await.map_err(|e| {
+                ErrorImporCsv::Database(format!("gagal mengambil koneksi pool: {e}"))
+            })?;
+        let tx = client
+            .transaction()
+            .await
+            .map_err(|e| ErrorImporCsv::Database(format!("gagal membuka transaksi: {e}")))?;
+        tx.execute(
+            "SELECT set_config('app.tenant_id', $1, true)",
+            &[&tenant_id.to_string()],
+        )
+        .await
+        .map_err(|e| ErrorImporCsv::Database(format!("gagal mengatur app.tenant_id: {e}")))?;
+
         let mut hasil = HasilImporCsv {
             total_baris: baris.len(),
             produk_baru: 0,
@@ -2094,4 +2200,93 @@ impl StorePg {
         bungkus_paket_online(&paket)
             .map_err(|e| ErrorDownlink::FormatPaket(format!("gagal membungkus paket: {e}")))
     }
+
+    /// Memastikan 6 partisi bulanan untuk `tanggal_iso` (`YYYY-MM-DD`) tersedia
+    /// di dalam **transaksi pendek terpisah** dengan `SET LOCAL lock_timeout = '5s'`.
+    ///
+    /// Bila terjadi `lock_timeout` (`SQLSTATE 55P03`), mengembalikan `ErrorStore::Sementara`
+    /// agar klien mengirim ulang nanti — tidak dikarantina dan tidak memajukan `last_seq`.
+    async fn pastikan_partisi_bulan_terpisah(
+        &self,
+        tenant_id: Uuid,
+        tanggal_iso: &str,
+    ) -> Result<(), ErrorStore> {
+        let mut client = self
+            .pool
+            .get()
+            .await
+            .map_err(|e| ErrorStore::Database(format!("gagal mengambil koneksi pool: {e}")))?;
+        let tx = client
+            .transaction()
+            .await
+            .map_err(|e| ErrorStore::Database(format!("gagal membuka transaksi partisi: {e}")))?;
+
+        tx.execute(
+            "SELECT set_config('app.tenant_id', $1, true)",
+            &[&tenant_id.to_string()],
+        )
+        .await
+        .map_err(|e| ErrorStore::Database(format!("gagal mengatur app.tenant_id: {e}")))?;
+        tx.batch_execute(SQL_LOCK_TIMEOUT)
+            .await
+            .map_err(|e| ErrorStore::Database(format!("gagal mengatur lock_timeout: {e}")))?;
+
+        if let Err(err) = tx
+            .execute(
+                "SELECT ata_ensure_business_date_partition($1::text::date)",
+                &[&tanggal_iso],
+            )
+            .await
+        {
+            if apakah_lock_timeout(&err) {
+                return Err(ErrorStore::Sementara(
+                    "pembuatan partisi sedang menunggu kunci tabel (lock_timeout); silakan kirim ulang".to_owned(),
+                ));
+            }
+            return Err(ErrorStore::Database(format!(
+                "gagal membuat partisi bulan untuk business_date '{tanggal_iso}': {err}"
+            )));
+        }
+
+        tx.commit()
+            .await
+            .map_err(|e| ErrorStore::Database(format!("gagal commit transaksi partisi: {e}")))?;
+        Ok(())
+    }
+}
+
+/// Memeriksa secara ringan (tanpa kunci berat) apakah 6 partisi bulanan buku besar
+/// untuk `tanggal_iso` (`YYYY-MM-DD`) sudah terpasang pada tabel induknya.
+async fn partisi_bulanan_lengkap(tx: &Transaction<'_>, tanggal_iso: &str) -> Result<bool, String> {
+    let suffix = if tanggal_iso.len() >= 7 {
+        format!("{}_{}", &tanggal_iso[0..4], &tanggal_iso[5..7])
+    } else {
+        return Err(format!("format tanggal ISO tidak valid: {tanggal_iso}"));
+    };
+    let nama_partisi = [
+        format!("sale_{suffix}"),
+        format!("sale_line_{suffix}"),
+        format!("payment_{suffix}"),
+        format!("payment_event_{suffix}"),
+        format!("stock_movement_{suffix}"),
+        format!("chain_checkpoint_{suffix}"),
+    ];
+    let refs: Vec<&str> = nama_partisi.iter().map(String::as_str).collect();
+
+    let row = tx
+        .query_one(
+            "SELECT count(*)::bigint AS jumlah \
+             FROM pg_inherits i \
+             JOIN pg_class c ON c.oid = i.inhrelid \
+             JOIN pg_namespace n ON n.oid = c.relnamespace \
+             WHERE n.nspname = 'public' \
+               AND c.relname = ANY($1)",
+            &[&refs],
+        )
+        .await
+        .map_err(|e| format!("gagal memeriksa keberadaan partisi bulanan: {e}"))?;
+    let jumlah: i64 = row
+        .try_get("jumlah")
+        .map_err(|e| format!("kolom jumlah partisi tidak terbaca: {e}"))?;
+    Ok(jumlah == 6)
 }

@@ -44,5 +44,9 @@ required-features = ["pg-tests"]
 name = "unduh_data_pg"
 required-features = ["pg-tests"]
 
+[[test]]
+name = "partisi_pg"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true
