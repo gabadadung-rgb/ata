@@ -54,11 +54,11 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 
 ## BUG-0007: Penjagaan anti-bocor harga beli belum diuji pada endpoint sinkronisasi katalog kasir
 - **Gejala:** `StorePg::ambil_katalog_kasir` sudah memisahkan harga beli secara struktural (`ItemKatalogKasir`), tetapi endpoint unduh katalog ke HP kasir belum ada (dijadwalkan di tugas `4.1`).
-- **Lokasi:** `crates/ata-server/src/store.rs` (`ambil_katalog_kasir`).
-- **Dampak:** **Sedang**; risiko kebocoran baru muncul jika implementasi tugas `4.1` kelak tidak memakai `ItemKatalogKasir` atau menulis query sendiri yang menyentuh `stock_balance.avg_cost`/`stock_movement.unit_cost`.
-- **Pilihan perbaikan:** (A) Wajibkan tugas `4.1` memakai `ambil_katalog_kasir` dan tambah tes otomatis payload JSON/Protobuf kasir tidak mengandung `unit_cost`/`avg_cost`.
-- **Keputusan pemilik:** Menunggu keputusan pemilik (wajib ditutup di tugas `4.1`).
-- **Status:** Terbuka (temuan adversarial tugas `3.4`, wajib ditutup di `4.1`).
+- **Lokasi:** `crates/ata-server/src/store.rs` (`ambil_katalog_kasir`, `ambil_paket_unduh`), `crates/ata-core/proto/unduh.proto`, `server/migrations/0006_sync_downlink.sql`, `crates/ata-server/tests/unduh_data_pg.rs`.
+- **Dampak:** **Sedang** (sebelum ditutup).
+- **Pilihan perbaikan:** (A) Wajibkan tugas `4.1` memakai jalur tanpa kolom harga beli dan tambah tes otomatis payload Protobuf/JSON kasir tidak mengandung `unit_cost`/`avg_cost`.
+- **Keputusan pemilik:** Disetujui di `RFC-0011` / `ADR-0020` (tugas `4.1`).
+- **Status:** **Ditutup di tugas `4.1`** (`sync_change_log` punya `CHECK` menolak key `unit_cost`/`avg_cost`/`opening_unit_cost`, `unduh.proto` dan `PerubahanAmanKasir` tidak punya field harga beli, dan dibuktikan lewat tes `bug0007_anti_bocor_harga_beli_dan_constraint_db`).
 
 ## BUG-0008: Balapan paralel barcode sama (SKU beda) atau ubah harga bersamaan mengembalikan error database mentah
 - **Gejala:** Jika dua impor paralel memasukkan barcode sama untuk SKU berbeda atau mengubah harga produk yang sama pada saat bersamaan, transaksi yang kalah tetap di-rollback secara atomik, tetapi error yang dikembalikan berupa `ErrorImporCsv::Database` (constraint `23505`/`23P01`), bukan `KonflikBaris`.
@@ -77,12 +77,20 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Status:** Terbuka (temuan adversarial tugas `3.4`).
 
 ## BUG-0010: `ambil_katalog_kasir` belum berpaginasi dan impor 50.000 baris belum diuji beban
-- **Gejala:** `ambil_katalog_kasir` mengembalikan seluruh produk toko dalam satu `Vec`, dan belum ada uji beban untuk impor 50.000 baris sekaligus.
-- **Lokasi:** `crates/ata-server/src/store.rs` (`ambil_katalog_kasir`, `impor_produk_csv`).
-- **Dampak:** **Sedang** pada toko dengan katalog sangat besar (>10.000 SKU); dapat memperlambat sinkronisasi atau menahan transaksi lebih lama.
+- **Gejala:** Sebelumnya `ambil_katalog_kasir` mengembalikan seluruh produk toko dalam satu `Vec`, dan belum ada uji beban untuk impor 50.000 baris sekaligus.
+- **Lokasi:** `crates/ata-server/src/store.rs` (`ambil_katalog_kasir`, `ambil_katalog_kasir_halaman`, `ambil_paket_unduh`, `impor_produk_csv`).
+- **Dampak:** **Sedang** pada toko dengan katalog sangat besar (>10.000 SKU).
 - **Pilihan perbaikan:** (A) Tambah paginasi kursor pada tugas `4.1` dan ukur performa impor 50.000 baris sebelum pilot (`5.6`).
-- **Keputusan pemilik:** Menunggu keputusan pemilik (wajib ditutup di `4.1` / `5.6`).
-- **Status:** Terbuka (temuan adversarial tugas `3.4`).
+- **Keputusan pemilik:** Paginasi ditutup di `4.1` (`ADR-0020`); uji beban 50.000 baris dijadwalkan pada `5.6`.
+- **Status:** **Sebagian ditutup di tugas `4.1`** (`GET /v1/sync/downlink` berpaginasi `cursor` default 200 / maks 1.000 / maks 1 MiB dan `ambil_katalog_kasir_halaman` sudah tersedia dan diuji). Sisa: uji beban 50.000 baris ditunda ke `5.6`.
+
+## BUG-0011: `GET /v1/sync/downlink` belum mengautentikasi perangkat dengan kunci publik / mTLS
+- **Gejala:** Sama seperti `POST /v1/commands` (`BUG-0002`), endpoint `GET /v1/sync/downlink` masih membaca `tenant_id` dan `store_id` dari query parameter tanpa memverifikasi mTLS atau tanda tangan Ed25519 perangkat per permintaan HTTP.
+- **Lokasi:** `crates/ata-server/src/handler.rs` (`unduh_data_kasir`).
+- **Dampak:** **Tinggi** jika dibuka ke internet publik; aman selama pengembangan lokal/CI.
+- **Pilihan perbaikan:** (A) Pasang autentikasi perangkat mTLS / tanda tangan Ed25519 bersama `BUG-0002` pada tugas `5.5`. (B) Pasang lebih awal sebelum `5.5`.
+- **Keputusan pemilik:** Menunggu keputusan pemilik (usulan: ditutup bersama `BUG-0002` di tugas `5.5` sebelum pilot).
+- **Status:** Terbuka (temuan adversarial tugas `4.1`, wajib ditutup sebelum pilot / `5.5`).
 
 ---
 

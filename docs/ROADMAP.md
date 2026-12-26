@@ -51,7 +51,7 @@ Perintah 2.2–2.5: "Buat layar ini saja. UI tidak boleh menghitung apa pun." Ce
 - [x] **3.4 Impor CSV** *(lihat `Rancangan_Ata_revisi.md` bagian 4.4, `Rancangan_Ata_akuntansi.md` bagian 7, dan `ADR-0019`; harga beli tidak dikirim ke HP kasir)*. Cek: baris rusak ditolak dengan nomor barisnya.
 
 ## Fase 4: Sinkronisasi
-- [ ] **4.1 Unduh data** ke kasir (teknis 2.5).
+- [x] **4.1 Unduh data** ke kasir (teknis 2.5, `RFC-0011`, `ADR-0020`).
 - [ ] **4.2 Kirim antrean**, ulang otomatis, tanya status. Layar Status sinkron.
 - [ ] **4.3 Uji gangguan.** Perintah: "Tes internet putus, balasan hilang, kiriman acak, dan server dipulihkan dari backup." Cek: jumlah dan total rupiah di kasir sama dengan server.
 - [ ] **4.4 Karantina.** Alat operator untuk melewati satu perintah rusak. Cek: perintah sesudahnya jalan lagi.
