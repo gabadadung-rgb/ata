@@ -54,7 +54,7 @@ Perintah 2.2–2.5: "Buat layar ini saja. UI tidak boleh menghitung apa pun." Ce
 - [x] **4.1 Unduh data** ke kasir (teknis 2.5, `RFC-0011`, `ADR-0020`).
 - [ ] **4.2 Kirim antrean**, ulang otomatis, tanya status. Layar Status sinkron.
 - [ ] **4.3 Uji gangguan.** Perintah: "Tes internet putus, balasan hilang, kiriman acak, dan server dipulihkan dari backup." Cek: jumlah dan total rupiah di kasir sama dengan server.
-- [ ] **4.4 Karantina.** Alat operator untuk melewati satu perintah rusak. Cek: perintah sesudahnya jalan lagi.
+- [ ] **4.4 Karantina.** Alat operator untuk melewati satu perintah rusak. Cek: perintah sesudahnya jalan lagi. *(Catatan `BUG-0014` / migrasi `0008`: layar atau alat untuk melihat dan menyelesaikan tanda periksa `session_review_flag` belum ada; wajib dibangun bersama alat operator sebelum pilot / `5.5`.)*
 
 ## Fase 4B: Otak akuntansi
 - [ ] **4B.1 Buku besar.** Perintah: "Terapkan skema akuntansi bagian 6 sebagai migrasi, dengan bagan akun awal dan pembuatan periode." Cek: jurnal timpang, ganda, atau ke periode tertutup ditolak.

@@ -52,5 +52,9 @@ required-features = ["pg-tests"]
 name = "karantina_permanen_pg"
 required-features = ["pg-tests"]
 
+[[test]]
+name = "validasi_sesi_pg"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true
