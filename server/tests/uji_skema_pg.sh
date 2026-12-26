@@ -28,7 +28,7 @@ else
 fi
 
 psql_admin() {
-  "${PSQL_BASE[@]}" -v ON_ERROR_STOP=1 -U "${PGUSER}" -d "${PGDATABASE}" "$@"
+  "${PSQL_BASE[@]}" -v ON_ERROR_STOP=1 -U "${PGUSER}" -d "${PGDATABASE}"
 }
 
 psql_admin_raw() {
