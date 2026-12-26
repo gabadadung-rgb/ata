@@ -124,8 +124,12 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Dampak:** **Tinggi**; berisiko merusak catatan tutup kasir (angka hitung uang/selisih tertimpa) atau memungkinkan transaksi dicatat ke sesi perangkat lain / sesi yang sudah ditutup.
 - **Pilihan perbaikan:** (A) Validasi `device_id` dan `closed_at IS NULL` pada `proses_session_close` serta kepemilikan `device_id` (dan status buka) pada `proses_sale_complete`; jika tidak cocok, tolak atau karantina sesuai kebijakan sinkronisasi offline. (B) Tolak hanya pada `proses_session_close` dan catat peringatan pemeriksaan manusia untuk penjualan offline terlambat yang masuk setelah sesi ditutup.
 - **Keputusan pemilik:** Disetujui dengan **1A** (`SALE_COMPLETE` dan `CASH_MOVE` pada sesi sudah ditutup tetap diterima dengan tanda periksa), **2B** (migrasi baru `0008_session_review_flag.sql` dengan RLS `FORCE` dan `ata_app` hanya `SELECT`/`INSERT`), **3A** (`business_date` berbeda dari `cash_session` dikarantina `BUSINESS_DATE_MISMATCH`), **4A** (dikerjakan di branch `fix/bug-0014-validasi-sesi-kasir`, terpisah dari `BUG-0015`).
-- **Status:** Sedang dikerjakan di branch `fix/bug-0014-validasi-sesi-kasir`.
+- **Status:** Ditutup (diperbaiki pada branch `fix/bug-0014-validasi-sesi-kasir`, di-merge ke `main` lewat pull request).
 - **Catatan alat tanda periksa:** Layar atau alat operator untuk melihat dan menyelesaikan isi tabel `session_review_flag` **belum ada**; dijadwalkan bersama alat operator karantina (`4.4`) dan wajib selesai sebelum pilot (`5.5`).
+- **Belum diuji:**
+  - `SESSION_CLOSE` dengan `header.business_date` berbeda dari `cash_session.business_date` lewat HTTP (baru diuji lewat unit test `validasi_sesi_transaksi_dan_tutup_bug0014`, sedangkan yang diuji lewat HTTP adalah `SALE_COMPLETE` dan `CASH_MOVE`).
+  - Skenario perangkat berstatus `draining` secara khusus di `validasi_sesi_pg.rs` (sudah diuji sebelumnya di `daftar_perangkat_pg.rs`).
+  - Skenario paralel `SESSION_CLOSE` + `SALE_COMPLETE` serentak dari dua perangkat berbeda ke `session_id` sama (yang diuji adalah dua `SESSION_CLOSE` serentak).
 
 ## BUG-0015: Angka total penjualan tidak dicocokkan ulang oleh server terhadap rincian baris dan pembayaran
 - **Gejala:** `proses_sale_complete` langsung menyimpan `body.total`, `body.paid`, dan `body.change_due` ke tabel `sale` dan payload `outbox` tanpa memverifikasi kecocokan `body.total` dengan jumlah baris barang (`body.lines` memakai aturan pembulatan setengah ke atas `ata-core`), maupun kecocokan dengan jumlah pembayaran (`body.payments`) dan `paid - change_due = total`. *(Belum diuji.)*
