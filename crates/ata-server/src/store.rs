@@ -1587,93 +1587,6 @@ async fn proses_checkpoint(
     ))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn allowlist_constraint_permanen_dan_tidak_dikenal() {
-        assert_eq!(
-            klasifikasi_constraint_permanen("23505", "payment_ref_pkey"),
-            Some("DUPLICATE_PROVIDER_REF")
-        );
-        assert_eq!(
-            klasifikasi_constraint_permanen("23505", "sale_2026_12_pkey"),
-            Some("DUPLICATE_DOMAIN_KEY")
-        );
-        assert_eq!(
-            klasifikasi_constraint_permanen(
-                "23505",
-                "sale_2026_12_tenant_id_business_date_receipt_no_key"
-            ),
-            Some("DUPLICATE_DOMAIN_KEY")
-        );
-        assert_eq!(
-            klasifikasi_constraint_permanen("23503", "sale_tenant_id_session_id_fkey"),
-            Some("FK_SESSION_NOT_FOUND")
-        );
-        assert_eq!(
-            klasifikasi_constraint_permanen("23514", "sale_line_qty_check"),
-            Some("CHECK_SALE_QTY_INVALID")
-        );
-
-        // Constraint di luar allowlist WAJIB ditolak (masuk golongan TidakDikenal).
-        assert_eq!(
-            klasifikasi_constraint_permanen("23505", "command_log_pkey"),
-            None
-        );
-        assert_eq!(
-            klasifikasi_constraint_permanen("23505", "outbox_pkey"),
-            None
-        );
-        assert_eq!(
-            klasifikasi_constraint_permanen("23503", "sale_tenant_id_device_id_fkey"),
-            None
-        );
-        assert_eq!(
-            klasifikasi_constraint_permanen("23514", "sale_sale_type_check"),
-            None
-        );
-        assert_eq!(
-            klasifikasi_constraint_permanen("23514", "constraint_asing_masa_depan"),
-            None
-        );
-    }
-
-    #[test]
-    fn validasi_tanggal_kalender_gregorian() {
-        assert!(tanggal_kalender_valid(20240229));
-        assert!(!tanggal_kalender_valid(20260229));
-        assert!(!tanggal_kalender_valid(20260230));
-        assert!(tanggal_kalender_valid(20261231));
-        assert!(!tanggal_kalender_valid(20260431));
-    }
-
-    #[test]
-    fn cocok_constraint_partisi_bulanan_ketat() {
-        assert!(cocok_constraint_partisi_bulanan(
-            "sale_pkey",
-            "sale",
-            "pkey"
-        ));
-        assert!(cocok_constraint_partisi_bulanan(
-            "sale_2026_12_pkey",
-            "sale",
-            "pkey"
-        ));
-        assert!(!cocok_constraint_partisi_bulanan(
-            "sale_2026_13_pkey",
-            "sale",
-            "pkey"
-        ));
-        assert!(!cocok_constraint_partisi_bulanan(
-            "sale_line_2026_12_pkey",
-            "sale",
-            "pkey"
-        ));
-    }
-}
-
 /// Kesalahan saat mengimpor katalog produk CSV atau membaca katalog kasir.
 #[derive(Debug)]
 pub enum ErrorImporCsv {
@@ -2718,4 +2631,91 @@ async fn partisi_bulanan_lengkap(tx: &Transaction<'_>, tanggal_iso: &str) -> Res
         .try_get("jumlah")
         .map_err(|e| format!("kolom jumlah partisi tidak terbaca: {e}"))?;
     Ok(jumlah == 6)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allowlist_constraint_permanen_dan_tidak_dikenal() {
+        assert_eq!(
+            klasifikasi_constraint_permanen("23505", "payment_ref_pkey"),
+            Some("DUPLICATE_PROVIDER_REF")
+        );
+        assert_eq!(
+            klasifikasi_constraint_permanen("23505", "sale_2026_12_pkey"),
+            Some("DUPLICATE_DOMAIN_KEY")
+        );
+        assert_eq!(
+            klasifikasi_constraint_permanen(
+                "23505",
+                "sale_2026_12_tenant_id_business_date_receipt_no_key"
+            ),
+            Some("DUPLICATE_DOMAIN_KEY")
+        );
+        assert_eq!(
+            klasifikasi_constraint_permanen("23503", "sale_tenant_id_session_id_fkey"),
+            Some("FK_SESSION_NOT_FOUND")
+        );
+        assert_eq!(
+            klasifikasi_constraint_permanen("23514", "sale_line_qty_check"),
+            Some("CHECK_SALE_QTY_INVALID")
+        );
+
+        // Constraint di luar allowlist WAJIB ditolak (masuk golongan TidakDikenal).
+        assert_eq!(
+            klasifikasi_constraint_permanen("23505", "command_log_pkey"),
+            None
+        );
+        assert_eq!(
+            klasifikasi_constraint_permanen("23505", "outbox_pkey"),
+            None
+        );
+        assert_eq!(
+            klasifikasi_constraint_permanen("23503", "sale_tenant_id_device_id_fkey"),
+            None
+        );
+        assert_eq!(
+            klasifikasi_constraint_permanen("23514", "sale_sale_type_check"),
+            None
+        );
+        assert_eq!(
+            klasifikasi_constraint_permanen("23514", "constraint_asing_masa_depan"),
+            None
+        );
+    }
+
+    #[test]
+    fn validasi_tanggal_kalender_gregorian() {
+        assert!(tanggal_kalender_valid(20240229));
+        assert!(!tanggal_kalender_valid(20260229));
+        assert!(!tanggal_kalender_valid(20260230));
+        assert!(tanggal_kalender_valid(20261231));
+        assert!(!tanggal_kalender_valid(20260431));
+    }
+
+    #[test]
+    fn cocok_constraint_partisi_bulanan_ketat() {
+        assert!(cocok_constraint_partisi_bulanan(
+            "sale_pkey",
+            "sale",
+            "pkey"
+        ));
+        assert!(cocok_constraint_partisi_bulanan(
+            "sale_2026_12_pkey",
+            "sale",
+            "pkey"
+        ));
+        assert!(!cocok_constraint_partisi_bulanan(
+            "sale_2026_13_pkey",
+            "sale",
+            "pkey"
+        ));
+        assert!(!cocok_constraint_partisi_bulanan(
+            "sale_line_2026_12_pkey",
+            "sale",
+            "pkey"
+        ));
+    }
 }
