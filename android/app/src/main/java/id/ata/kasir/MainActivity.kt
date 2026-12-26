@@ -171,8 +171,25 @@ class MainActivity : ComponentActivity() {
                                         onBatalkanKeranjang = { cartId, revision ->
                                             scope.launch { viewModel.batalkanKeranjang(cartId, revision) }
                                         },
+                                        onBayar = {
+                                            scope.launch { viewModel.bukaBayar() }
+                                        },
                                         onLogout = {
                                             scope.launch { viewModel.logout() }
+                                        },
+                                        modifier = Modifier.padding(innerPadding),
+                                    )
+
+                                    FfiScreen.BAYAR -> LayarBayar(
+                                        state = s.viewState,
+                                        sibuk = s.sibuk,
+                                        pesanError = s.pesanError,
+                                        versiCore = versi,
+                                        onBayarTunai = { cartId, revision, uang ->
+                                            scope.launch { viewModel.bayarTunai(cartId, revision, uang) }
+                                        },
+                                        onKembaliKeJual = {
+                                            scope.launch { viewModel.kembaliKeJual() }
                                         },
                                         modifier = Modifier.padding(innerPadding),
                                     )

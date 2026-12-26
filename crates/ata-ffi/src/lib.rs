@@ -13,8 +13,9 @@ use ata_core::penjualan::StatusKeranjang;
 use ata_core::sesi::Peran;
 use ata_core::ui::{
     Action, AlertCode, AlertItem, AlertLevel, CartLineView, CartView, CashierView, HeldCartSummary,
-    MesinKasir, PembuatId, Screen, SearchItemView, SearchView, SessionView, SumberJam, SyncView,
-    UiError, UiErrorCode, UserSummary, ViewState,
+    MesinKasir, PaymentView, PembuatId, PrintJobView, ReceiptLineView, Screen, SearchItemView,
+    SearchView, SessionView, StatusCetak, SumberJam, SyncView, UiError, UiErrorCode, UserSummary,
+    ViewState,
 };
 
 uniffi::setup_scaffolding!();
@@ -186,7 +187,7 @@ impl fmt::Display for FfiUiError {
 
 impl std::error::Error for FfiUiError {}
 
-/// Aksi UI tahap tugas `2.2`–`2.3` (Masuk, Buka kasir, Jual, dan kelola keranjang).
+/// Aksi UI tahap tugas `2.2`–`2.4` (Masuk, Buka kasir, Jual, keranjang, dan Bayar tunai).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum FfiAction {
     Login {
@@ -231,6 +232,11 @@ pub enum FfiAction {
     DropCart {
         cart_id: Vec<u8>,
         revision: i64,
+    },
+    PayCash {
+        cart_id: Vec<u8>,
+        revision: i64,
+        paid: i64,
     },
 }
 
@@ -335,6 +341,49 @@ pub struct FfiSyncView {
     pub last_sync_at_ms: Option<i64>,
 }
 
+/// Satu baris barang pada struk penjualan yang sudah disimpan.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiReceiptLineView {
+    pub line_no: i64,
+    pub product_id: Vec<u8>,
+    pub name: String,
+    pub qty_milli: i64,
+    pub unit_price: i64,
+    pub discount: i64,
+    pub tax: i64,
+    pub line_total: i64,
+}
+
+/// Hasil pembayaran tunai terakhir beserta rincian struk.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiPaymentView {
+    pub sale_id: Vec<u8>,
+    pub receipt_no: String,
+    pub created_at_ms: i64,
+    pub total: i64,
+    pub paid: i64,
+    pub change_due: i64,
+    pub already_paid: bool,
+    pub lines: Vec<FfiReceiptLineView>,
+}
+
+/// Status pekerjaan cetak struk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiStatusCetak {
+    Waiting,
+    Done,
+    Failed,
+}
+
+/// Satu pekerjaan cetak struk dalam antrean.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiPrintJobView {
+    pub job_id: Vec<u8>,
+    pub sale_id: Vec<u8>,
+    pub receipt_no: String,
+    pub state: FfiStatusCetak,
+}
+
 /// Keadaan layar yang dikembalikan `ata-core` ke UI platform.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiViewState {
@@ -347,9 +396,11 @@ pub struct FfiViewState {
     pub session: Option<FfiSessionView>,
     pub cart: Option<FfiCartView>,
     pub held_carts: Vec<FfiHeldCartSummary>,
+    pub payment: Option<FfiPaymentView>,
     pub search: FfiSearchView,
     pub sync: FfiSyncView,
     pub alerts: Vec<FfiAlertItem>,
+    pub print_queue: Vec<FfiPrintJobView>,
 }
 
 /// Pembungkus UniFFI untuk [`MesinKasir`].
@@ -454,6 +505,15 @@ impl FfiMesinKasir {
                 cart_id: parse_id_16(&cart_id, "cart_id_harus_16_byte")?,
                 revision,
             },
+            FfiAction::PayCash {
+                cart_id,
+                revision,
+                paid,
+            } => Action::PayCash {
+                cart_id: parse_id_16(&cart_id, "cart_id_harus_16_byte")?,
+                revision,
+                paid,
+            },
         };
 
         self.mesin
@@ -508,9 +568,54 @@ fn peta_view_state(s: ViewState) -> FfiViewState {
         session: s.session.map(peta_session),
         cart: s.cart.map(peta_cart),
         held_carts: s.held_carts.into_iter().map(peta_held_cart).collect(),
+        payment: s.payment.map(peta_payment),
         search: peta_search(s.search),
         sync: peta_sync(s.sync),
         alerts: s.alerts.into_iter().map(peta_alert).collect(),
+        print_queue: s.print_queue.into_iter().map(peta_print_job).collect(),
+    }
+}
+
+fn peta_receipt_line(l: ReceiptLineView) -> FfiReceiptLineView {
+    FfiReceiptLineView {
+        line_no: l.line_no,
+        product_id: l.product_id.to_vec(),
+        name: l.name,
+        qty_milli: l.qty_milli,
+        unit_price: l.unit_price,
+        discount: l.discount,
+        tax: l.tax,
+        line_total: l.line_total,
+    }
+}
+
+fn peta_payment(p: PaymentView) -> FfiPaymentView {
+    FfiPaymentView {
+        sale_id: p.sale_id.to_vec(),
+        receipt_no: p.receipt_no,
+        created_at_ms: p.created_at_ms,
+        total: p.total,
+        paid: p.paid,
+        change_due: p.change_due,
+        already_paid: p.already_paid,
+        lines: p.lines.into_iter().map(peta_receipt_line).collect(),
+    }
+}
+
+const fn peta_status_cetak(s: StatusCetak) -> FfiStatusCetak {
+    match s {
+        StatusCetak::Waiting => FfiStatusCetak::Waiting,
+        StatusCetak::Done => FfiStatusCetak::Done,
+        StatusCetak::Failed => FfiStatusCetak::Failed,
+    }
+}
+
+fn peta_print_job(j: PrintJobView) -> FfiPrintJobView {
+    FfiPrintJobView {
+        job_id: j.job_id.to_vec(),
+        sale_id: j.sale_id.to_vec(),
+        receipt_no: j.receipt_no,
+        state: peta_status_cetak(j.state),
     }
 }
 
