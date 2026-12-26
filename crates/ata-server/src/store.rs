@@ -953,9 +953,25 @@ async fn terapkan_perintah_domain(
             };
             proses_sale_complete(tx, &ks, perintah).await?
         }
-        CommandType::CashMove => proses_cash_move(tx, k.tenant_id, &perintah.body).await?,
+        CommandType::CashMove => {
+            let km = KonteksCashMove {
+                tenant_id: k.tenant_id,
+                device_id: k.device_id,
+                device_seq: k.device_seq,
+                tgl_bisnis: k.tgl_bisnis,
+            };
+            proses_cash_move(tx, &km, &perintah.body).await?
+        }
         CommandType::SessionClose => {
-            proses_session_close(tx, k.tenant_id, k.occurred_at_ms, &perintah.body).await?
+            proses_session_close(
+                tx,
+                k.tenant_id,
+                k.device_id,
+                k.tgl_bisnis,
+                k.occurred_at_ms,
+                &perintah.body,
+            )
+            .await?
         }
         CommandType::Checkpoint => {
             proses_checkpoint(tx, k.tenant_id, k.device_id, k.tgl_bisnis, &perintah.body).await?
@@ -1060,7 +1076,10 @@ fn klasifikasi_constraint_permanen(code: &str, nama: &str) -> Option<&'static st
             if nama == "payment_ref_pkey" {
                 return Some("DUPLICATE_PROVIDER_REF");
             }
-            if matches!(nama, "cash_session_pkey" | "cash_movement_pkey") {
+            if matches!(
+                nama,
+                "cash_session_pkey" | "cash_movement_pkey" | "session_review_flag_pkey"
+            ) {
                 return Some("DUPLICATE_DOMAIN_KEY");
             }
             if cocok_constraint_partisi_bulanan(nama, "sale", "pkey")
@@ -1082,7 +1101,8 @@ fn klasifikasi_constraint_permanen(code: &str, nama: &str) -> Option<&'static st
         "23503" => match nama {
             "sale_tenant_id_session_id_fkey"
             | "payment_tenant_id_session_id_fkey"
-            | "cash_movement_tenant_id_session_id_fkey" => Some("FK_SESSION_NOT_FOUND"),
+            | "cash_movement_tenant_id_session_id_fkey"
+            | "session_review_flag_tenant_id_session_id_fkey" => Some("FK_SESSION_NOT_FOUND"),
             "sale_line_tenant_id_product_id_fkey" => Some("FK_PRODUCT_NOT_FOUND"),
             _ => None,
         },
@@ -1188,6 +1208,159 @@ async fn proses_session_open(
     ))
 }
 
+/// Snapshot baris `cash_session` yang sudah dikunci dengan `FOR UPDATE`.
+struct InfoSesi {
+    device_id: Uuid,
+    business_date: String,
+    sudah_ditutup: bool,
+}
+
+/// Hasil validasi `cash_session` untuk `SALE_COMPLETE` dan `CASH_MOVE`.
+#[derive(Debug, PartialEq, Eq)]
+enum HasilCekSesiTransaksi {
+    /// Sesi masih terbuka dan cocok: simpan tanpa tanda periksa.
+    Terbuka,
+    /// Sesi sudah ditutup: tetap simpan transaksi sah beserta tanda periksa.
+    SudahDitutup,
+}
+
+/// Mengunci baris `cash_session` dengan `FOR UPDATE`.
+/// Urutan kunci baku (anti-deadlock): `device` -> `cash_session` -> `stock_balance`.
+async fn kunci_sesi(
+    tx: &Transaction<'_>,
+    tenant_id: Uuid,
+    session_id: Uuid,
+    alasan_tidak_ada: &'static str,
+) -> Result<InfoSesi, ErrorDomain> {
+    let baris = tx
+        .query_opt(
+            "SELECT device_id, business_date::text, (closed_at IS NOT NULL) \
+             FROM cash_session \
+             WHERE tenant_id = $1 AND session_id = $2 \
+             FOR UPDATE",
+            &[&tenant_id, &session_id],
+        )
+        .await
+        .map_err(|e| klasifikasi_error_pg("gagal mengunci cash_session", &e))?;
+
+    let Some(row) = baris else {
+        return Err(ErrorDomain::Permanen(alasan_tidak_ada.to_owned()));
+    };
+
+    Ok(InfoSesi {
+        device_id: row.get(0),
+        business_date: row.get(1),
+        sudah_ditutup: row.get(2),
+    })
+}
+
+/// Validasi kepemilikan perangkat, `business_date`, dan status buka/tutup sesi
+/// untuk perintah transaksi (`SALE_COMPLETE` dan `CASH_MOVE`).
+fn validasi_sesi_transaksi(
+    sesi: &InfoSesi,
+    device_id: Uuid,
+    tgl_bisnis: &str,
+) -> Result<HasilCekSesiTransaksi, ErrorDomain> {
+    if sesi.device_id != device_id {
+        return Err(ErrorDomain::Permanen(
+            "SESSION_DEVICE_MISMATCH: session_id dimiliki perangkat lain".to_owned(),
+        ));
+    }
+    if sesi.business_date != tgl_bisnis {
+        return Err(ErrorDomain::Permanen(format!(
+            "BUSINESS_DATE_MISMATCH: business_date {tgl_bisnis} berbeda dari cash_session ({})",
+            sesi.business_date
+        )));
+    }
+    if sesi.sudah_ditutup {
+        Ok(HasilCekSesiTransaksi::SudahDitutup)
+    } else {
+        Ok(HasilCekSesiTransaksi::Terbuka)
+    }
+}
+
+/// Validasi kepemilikan perangkat, `business_date`, dan status belum ditutup
+/// untuk perintah `SESSION_CLOSE`.
+fn validasi_sesi_tutup(
+    sesi: &InfoSesi,
+    device_id: Uuid,
+    tgl_bisnis: &str,
+) -> Result<(), ErrorDomain> {
+    if sesi.device_id != device_id {
+        return Err(ErrorDomain::Permanen(
+            "SESSION_DEVICE_MISMATCH: session_id dimiliki perangkat lain".to_owned(),
+        ));
+    }
+    if sesi.business_date != tgl_bisnis {
+        return Err(ErrorDomain::Permanen(format!(
+            "BUSINESS_DATE_MISMATCH: business_date {tgl_bisnis} berbeda dari cash_session ({})",
+            sesi.business_date
+        )));
+    }
+    if sesi.sudah_ditutup {
+        return Err(ErrorDomain::Permanen(
+            "SESSION_ALREADY_CLOSED: session_id sudah ditutup sebelumnya".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+struct KonteksTandaPeriksa<'a> {
+    tenant_id: Uuid,
+    device_id: Uuid,
+    device_seq: i64,
+    session_id: Uuid,
+    sale_id: Option<Uuid>,
+    movement_id: Option<Uuid>,
+    tgl_bisnis: &'a str,
+    amount: i64,
+    reason: &'static str,
+}
+
+/// Mencatat tanda periksa dalam transaksi yang sama dengan transaksi penjualan/kas.
+/// `session_closed_at` disalin langsung dari `cash_session.closed_at` (presisi penuh).
+async fn tulis_tanda_periksa_sesi(
+    tx: &Transaction<'_>,
+    p: &KonteksTandaPeriksa<'_>,
+) -> Result<(), ErrorDomain> {
+    let terdampak = tx
+        .execute(
+            "INSERT INTO session_review_flag \
+             (tenant_id, device_id, device_seq, session_id, sale_id, movement_id, \
+              business_date, amount, reason, session_closed_at) \
+             SELECT $1, $2, $3, $4, $5, $6, $7::text::date, $8, $9, cs.closed_at \
+             FROM cash_session cs \
+             WHERE cs.tenant_id = $1 AND cs.session_id = $4 AND cs.closed_at IS NOT NULL",
+            &[
+                &p.tenant_id,
+                &p.device_id,
+                &p.device_seq,
+                &p.session_id,
+                &p.sale_id,
+                &p.movement_id,
+                &p.tgl_bisnis,
+                &p.amount,
+                &p.reason,
+            ],
+        )
+        .await
+        .map_err(|e| klasifikasi_error_pg("gagal menulis session_review_flag", &e))?;
+
+    if terdampak != 1 {
+        return Err(ErrorDomain::TidakDikenal(
+            "gagal mencatat session_review_flag: cash_session tertutup tidak ditemukan".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+struct KonteksCashMove<'a> {
+    tenant_id: Uuid,
+    device_id: Uuid,
+    device_seq: i64,
+    tgl_bisnis: &'a str,
+}
+
 struct KonteksSale<'a> {
     tenant_id: Uuid,
     store_id: Uuid,
@@ -1215,6 +1388,15 @@ async fn proses_sale_complete(
     let (sale_id, _) = cek_id_16(&body.sale_id, "sale_id").map_err(ErrorDomain::Permanen)?;
     let (session_id, _) =
         cek_id_16(&body.session_id, "session_id").map_err(ErrorDomain::Permanen)?;
+
+    let sesi = kunci_sesi(
+        tx,
+        tenant_id,
+        session_id,
+        "FK_SESSION_NOT_FOUND: session_id untuk SALE_COMPLETE tidak ditemukan",
+    )
+    .await?;
+    let status_sesi = validasi_sesi_transaksi(&sesi, device_id, tgl_bisnis)?;
 
     let prev_hash = perintah.prev_hash.as_slice();
     let hash = perintah.hash.as_slice();
@@ -1392,6 +1574,25 @@ async fn proses_sale_complete(
         .map_err(|e| klasifikasi_error_pg("gagal memperbarui stock_balance", &e))?;
     }
 
+    let perlu_periksa = status_sesi == HasilCekSesiTransaksi::SudahDitutup;
+    if perlu_periksa {
+        tulis_tanda_periksa_sesi(
+            tx,
+            &KonteksTandaPeriksa {
+                tenant_id,
+                device_id,
+                device_seq,
+                session_id,
+                sale_id: Some(sale_id),
+                movement_id: None,
+                tgl_bisnis,
+                amount: body.total,
+                reason: "SESSION_ALREADY_CLOSED",
+            },
+        )
+        .await?;
+    }
+
     Ok((
         "sale_completed",
         json!({
@@ -1402,21 +1603,35 @@ async fn proses_sale_complete(
             "total": body.total,
             "paid": body.paid,
             "change_due": body.change_due,
+            "needs_review": perlu_periksa,
         }),
     ))
 }
 
 async fn proses_cash_move(
     tx: &Transaction<'_>,
-    tenant_id: Uuid,
+    km: &KonteksCashMove<'_>,
     body_bytes: &[u8],
 ) -> Result<(&'static str, Value), ErrorDomain> {
+    let tenant_id = km.tenant_id;
+    let device_id = km.device_id;
+    let device_seq = km.device_seq;
+    let tgl_bisnis = km.tgl_bisnis;
     let body = CashMoveBody::decode(body_bytes)
         .map_err(|e| ErrorDomain::Permanen(format!("decode CashMoveBody gagal: {e}")))?;
     let (movement_id, _) =
         cek_id_16(&body.movement_id, "movement_id").map_err(ErrorDomain::Permanen)?;
     let (session_id, _) =
         cek_id_16(&body.session_id, "session_id").map_err(ErrorDomain::Permanen)?;
+
+    let sesi = kunci_sesi(
+        tx,
+        tenant_id,
+        session_id,
+        "FK_SESSION_NOT_FOUND: session_id untuk CASH_MOVE tidak ditemukan",
+    )
+    .await?;
+    let status_sesi = validasi_sesi_transaksi(&sesi, device_id, tgl_bisnis)?;
 
     let kategori = match CashMoveCategory::try_from(body.category) {
         Ok(CashMoveCategory::ListrikAir) => "listrik_air",
@@ -1449,6 +1664,25 @@ async fn proses_cash_move(
     .await
     .map_err(|e| klasifikasi_error_pg("gagal menulis cash_movement", &e))?;
 
+    let perlu_periksa = status_sesi == HasilCekSesiTransaksi::SudahDitutup;
+    if perlu_periksa {
+        tulis_tanda_periksa_sesi(
+            tx,
+            &KonteksTandaPeriksa {
+                tenant_id,
+                device_id,
+                device_seq,
+                session_id,
+                sale_id: None,
+                movement_id: Some(movement_id),
+                tgl_bisnis,
+                amount: body.amount,
+                reason: "SESSION_ALREADY_CLOSED",
+            },
+        )
+        .await?;
+    }
+
     Ok((
         "cash_moved",
         json!({
@@ -1457,6 +1691,7 @@ async fn proses_cash_move(
             "amount": body.amount,
             "category": kategori,
             "reason": body.reason,
+            "needs_review": perlu_periksa,
         }),
     ))
 }
@@ -1464,6 +1699,8 @@ async fn proses_cash_move(
 async fn proses_session_close(
     tx: &Transaction<'_>,
     tenant_id: Uuid,
+    device_id: Uuid,
+    tgl_bisnis: &str,
     occurred_at_ms: i64,
     body_bytes: &[u8],
 ) -> Result<(&'static str, Value), ErrorDomain> {
@@ -1472,19 +1709,30 @@ async fn proses_session_close(
     let (session_id, _) =
         cek_id_16(&body.session_id, "session_id").map_err(ErrorDomain::Permanen)?;
 
+    let sesi = kunci_sesi(
+        tx,
+        tenant_id,
+        session_id,
+        "SESSION_NOT_FOUND: session_id untuk SESSION_CLOSE tidak ditemukan",
+    )
+    .await?;
+    validasi_sesi_tutup(&sesi, device_id, tgl_bisnis)?;
+
     let terdampak = tx
         .execute(
             "UPDATE cash_session \
              SET closed_at = to_timestamp(($3::bigint)::numeric / 1000), \
                  counted_cash = $4, \
                  difference = $5 \
-             WHERE tenant_id = $1 AND session_id = $2",
+             WHERE tenant_id = $1 AND session_id = $2 \
+               AND device_id = $6 AND closed_at IS NULL",
             &[
                 &tenant_id,
                 &session_id,
                 &occurred_at_ms,
                 &body.counted_cash,
                 &body.difference,
+                &device_id,
             ],
         )
         .await
@@ -1492,7 +1740,7 @@ async fn proses_session_close(
 
     if terdampak != 1 {
         return Err(ErrorDomain::Permanen(
-            "SESSION_NOT_FOUND: session_id untuk SESSION_CLOSE tidak ditemukan".to_owned(),
+            "SESSION_ALREADY_CLOSED: session_id gagal ditutup karena sudah tertutup atau bukan milik perangkat".to_owned(),
         ));
     }
 
@@ -2717,5 +2965,71 @@ mod tests {
             "sale",
             "pkey"
         ));
+    }
+
+    #[test]
+    fn validasi_sesi_transaksi_dan_tutup_bug0014() {
+        let dev_a = Uuid::now_v7();
+        let dev_b = Uuid::now_v7();
+        let terbuka = InfoSesi {
+            device_id: dev_a,
+            business_date: "2026-12-26".to_owned(),
+            sudah_ditutup: false,
+        };
+        let tertutup = InfoSesi {
+            device_id: dev_a,
+            business_date: "2026-12-26".to_owned(),
+            sudah_ditutup: true,
+        };
+
+        // Sesi terbuka cocok -> Terbuka & boleh ditutup.
+        assert!(matches!(
+            validasi_sesi_transaksi(&terbuka, dev_a, "2026-12-26"),
+            Ok(HasilCekSesiTransaksi::Terbuka)
+        ));
+        assert!(validasi_sesi_tutup(&terbuka, dev_a, "2026-12-26").is_ok());
+
+        // Sesi tertutup -> transaksi diterima dengan tanda periksa; tutup ulang ditolak.
+        assert!(matches!(
+            validasi_sesi_transaksi(&tertutup, dev_a, "2026-12-26"),
+            Ok(HasilCekSesiTransaksi::SudahDitutup)
+        ));
+        assert!(matches!(
+            validasi_sesi_tutup(&tertutup, dev_a, "2026-12-26"),
+            Err(ErrorDomain::Permanen(ref p)) if p.contains("SESSION_ALREADY_CLOSED")
+        ));
+
+        // Perangkat lain -> kedua jalur ditolak SESSION_DEVICE_MISMATCH.
+        assert!(matches!(
+            validasi_sesi_transaksi(&terbuka, dev_b, "2026-12-26"),
+            Err(ErrorDomain::Permanen(ref p)) if p.contains("SESSION_DEVICE_MISMATCH")
+        ));
+        assert!(matches!(
+            validasi_sesi_tutup(&terbuka, dev_b, "2026-12-26"),
+            Err(ErrorDomain::Permanen(ref p)) if p.contains("SESSION_DEVICE_MISMATCH")
+        ));
+
+        // Beda business_date -> kedua jalur ditolak BUSINESS_DATE_MISMATCH (Keputusan 3A).
+        assert!(matches!(
+            validasi_sesi_transaksi(&terbuka, dev_a, "2026-12-27"),
+            Err(ErrorDomain::Permanen(ref p)) if p.contains("BUSINESS_DATE_MISMATCH")
+        ));
+        assert!(matches!(
+            validasi_sesi_tutup(&terbuka, dev_a, "2026-12-27"),
+            Err(ErrorDomain::Permanen(ref p)) if p.contains("BUSINESS_DATE_MISMATCH")
+        ));
+
+        // Allowlist constraint session_review_flag.
+        assert_eq!(
+            klasifikasi_constraint_permanen("23505", "session_review_flag_pkey"),
+            Some("DUPLICATE_DOMAIN_KEY")
+        );
+        assert_eq!(
+            klasifikasi_constraint_permanen(
+                "23503",
+                "session_review_flag_tenant_id_session_id_fkey"
+            ),
+            Some("FK_SESSION_NOT_FOUND")
+        );
     }
 }
