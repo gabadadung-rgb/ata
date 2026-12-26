@@ -176,10 +176,7 @@ fn terapkan_paket_online_dan_idempoten() {
 
     // Terapkan ulang paket yang sama harus idempoten (tidak error, tidak menggandakan).
     let hasil2 = terapkan_paket_unduh(db.conn_mut(), &amplop, SumberPaket::Online, None).unwrap();
-    assert_eq!(
-        hasil2,
-        HasilTerapUnduh::TidakAdaPerubahan { sync_cursor: 5 }
-    );
+    assert_eq!(hasil2, HasilTerapUnduh::SudahDiterapkan { sync_cursor: 5 });
     assert_eq!(baca_cursor(&db).unwrap(), 5);
 }
 

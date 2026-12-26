@@ -326,6 +326,11 @@ pub fn terapkan_paket_unduh(
                 sync_cursor: sync_cursor_lokal,
             });
         }
+        if paket.from_cursor < sync_cursor_lokal {
+            return Ok(HasilTerapUnduh::SudahDiterapkan {
+                sync_cursor: sync_cursor_lokal,
+            });
+        }
         return Err(ErrorUnduh::PaketTidakKonsisten(
             "paket memuat perubahan tetapi next_cursor sama dengan cursor lokal".to_owned(),
         ));
