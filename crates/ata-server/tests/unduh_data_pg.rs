@@ -17,7 +17,7 @@ use std::env;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ata_core::db::{Database, KunciDb};
+use ata_core::db::{Database, KunciDb, buka_db};
 use ata_core::sinkron_turun::proto::DownlinkEnvelope;
 use ata_core::sinkron_turun::{
     HasilTerapUnduh, SumberPaket, terapkan_paket_unduh, terapkan_paket_unduh_bytes,
@@ -33,7 +33,6 @@ use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 use deadpool_postgres::{Config, Runtime};
 use prost::Message;
 use reqwest::StatusCode;
-use rusqlite::params;
 use tempfile::tempdir;
 use tokio::net::TcpListener;
 use tokio_postgres::NoTls;
@@ -117,19 +116,29 @@ async fn siapkan_konteks() -> KonteksUji {
     }
 }
 
+fn ke_hex(bytes: &[u8]) -> String {
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut s, "{b:02x}");
+    }
+    s
+}
+
 fn siapkan_db_lokal(tenant_id: Uuid, store_id: Uuid) -> (tempfile::TempDir, Database) {
     let dir = tempdir().unwrap();
     let path = dir.path().join("kasir_sync.db");
-    let db = Database::buka_atau_buat(&path, &KunciDb::dari_bytes([0x55u8; 32])).unwrap();
+    let db = buka_db(&path, &KunciDb::dari_bytes([0x55u8; 32])).unwrap();
     let dev_id = Uuid::now_v7();
-    db.conn()
-        .execute(
-            "INSERT INTO device_state \
-               (one, tenant_id, store_id, device_id, device_code, next_seq, head_hash, sent_seq, durable_seq, sync_cursor, store_code) \
-             VALUES (1, ?1, ?2, ?3, 'K01', 1, X'00', 0, 0, 0, 'TA1')",
-            params![tenant_id.as_bytes().as_slice(), store_id.as_bytes().as_slice(), dev_id.as_bytes().as_slice()],
-        )
-        .unwrap();
+    let t_hex = ke_hex(tenant_id.as_bytes());
+    let s_hex = ke_hex(store_id.as_bytes());
+    let d_hex = ke_hex(dev_id.as_bytes());
+    let sql = format!(
+        "INSERT INTO device_state \
+           (one, tenant_id, store_id, device_id, device_code, next_seq, head_hash, sent_seq, durable_seq, sync_cursor, store_code) \
+         VALUES (1, X'{t_hex}', X'{s_hex}', X'{d_hex}', 'K01', 1, X'00', 0, 0, 0, 'TA1');"
+    );
+    db.conn().execute_batch(&sql).unwrap();
     (dir, db)
 }
 

@@ -3,7 +3,7 @@
 //! Acuan: `docs/rfc/RFC-0011-unduh-data-kasir.md`, `docs/adr/ADR-0020-unduh-data-kasir.md`,
 //! dan `docs/adr/ADR-0018-kewajiban-tes-adversarial.md`.
 
-use ata_core::db::{Database, KunciDb};
+use ata_core::db::{Database, KunciDb, buka_db};
 use ata_core::sinkron_turun::proto::downlink_change::Entity;
 use ata_core::sinkron_turun::proto::{
     BarcodeChange, ChangeOperation, DownlinkChange, DownlinkEnvelope, DownlinkPacket, PriceChange,
@@ -46,7 +46,7 @@ fn siapkan_db() -> (tempfile::TempDir, Database) {
     let dir = tempdir().unwrap();
     let path = dir.path().join("kasir.db");
     let kunci = KunciDb::dari_bytes([0x42u8; 32]);
-    let db = Database::buka_atau_buat(&path, &kunci).unwrap();
+    let db = buka_db(&path, &kunci).unwrap();
     db.conn()
         .execute(
             "INSERT INTO device_state \
