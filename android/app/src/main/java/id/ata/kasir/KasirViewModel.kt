@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import uniffi.ata_ffi.FfiAction
 import uniffi.ata_ffi.FfiMesinKasir
+import uniffi.ata_ffi.FfiScreen
 import uniffi.ata_ffi.FfiUiException
 import uniffi.ata_ffi.FfiUiErrorCode
 import uniffi.ata_ffi.FfiViewState
@@ -56,6 +57,14 @@ class KasirViewModel(
 
     private val _state = MutableStateFlow<UiKasirState>(UiKasirState.Memuat)
     val state: StateFlow<UiKasirState> = _state.asStateFlow()
+
+    private val _temaAktif = MutableStateFlow(PenyimpanTema.muat(context))
+    val temaAktif: StateFlow<TemaAta> = _temaAktif.asStateFlow()
+
+    fun pilihTema(tema: TemaAta) {
+        PenyimpanTema.simpan(context, tema)
+        _temaAktif.value = tema
+    }
 
     suspend fun inisialisasiJikaPerlu() {
         if (sudahMulai) return
@@ -192,6 +201,71 @@ class KasirViewModel(
         kirimAksi(FfiAction.Scan(barcode = bersih), "Gagal memindai barcode.")
     }
 
+    /**
+     * Dipakai oleh satu kotak terpadu "Scan barcode atau cari barang...".
+     *
+     * Mencoba `Scan` terlebih dahulu; jika bukan barcode yang cocok (`PRODUCT_NOT_FOUND`),
+     * langsung menampilkan hasil `Search` berdasarkan nama/SKU tanpa mengganggu kasir.
+     */
+    suspend fun pindaiAtauCari(teks: String): Boolean {
+        val bersih = teks.trim()
+        if (bersih.isEmpty()) return false
+        val saatIni = _state.value as? UiKasirState.Siap ?: return false
+        val instance = mesin ?: return false
+        if (saatIni.sibuk) return false
+
+        _state.value = saatIni.copy(sibuk = true, pesanError = null)
+        val hasilScan = withContext(dispatcherIo) {
+            try {
+                Result.success(instance.dispatch(FfiAction.Scan(barcode = bersih)))
+            } catch (e: FfiUiException) {
+                Result.failure(e)
+            }
+        }
+
+        val errScan = hasilScan.exceptionOrNull()
+        if (hasilScan.isSuccess) {
+            val viewState = hasilScan.getOrNull() ?: return false
+            _state.value = saatIni.copy(
+                viewState = viewState,
+                sibuk = false,
+                pesanError = null,
+            )
+            return true
+        }
+
+        if (errScan is FfiUiException.Kode && errScan.code == FfiUiErrorCode.PRODUCT_NOT_FOUND) {
+            val hasilCari = withContext(dispatcherIo) {
+                try {
+                    Result.success(instance.dispatch(FfiAction.Search(query = bersih, page = 0u)))
+                } catch (e: FfiUiException) {
+                    Result.failure(e)
+                }
+            }
+            hasilCari.onSuccess { viewState ->
+                _state.value = saatIni.copy(
+                    viewState = viewState,
+                    sibuk = false,
+                    pesanError = null,
+                )
+            }.onFailure { err ->
+                val pesan = if (err is FfiUiException) terjemahkanError(err) else "Gagal mencari barang."
+                _state.value = saatIni.copy(
+                    sibuk = false,
+                    pesanError = pesan,
+                )
+            }
+            return false
+        }
+
+        val pesan = if (errScan is FfiUiException) terjemahkanError(errScan) else "Gagal memindai barcode."
+        _state.value = saatIni.copy(
+            sibuk = false,
+            pesanError = pesan,
+        )
+        return false
+    }
+
     suspend fun cariProduk(query: String, page: UInt) {
         val saatIni = _state.value as? UiKasirState.Siap ?: return
         val instance = mesin ?: return
@@ -253,6 +327,40 @@ class KasirViewModel(
         kirimAksi(
             FfiAction.DropCart(cartId = cartId, revision = revision),
             "Gagal membatalkan keranjang.",
+        )
+    }
+
+    suspend fun bukaBayar() {
+        kirimAksi(
+            FfiAction.Navigate(screen = FfiScreen.BAYAR),
+            "Gagal membuka layar pembayaran.",
+        )
+    }
+
+    suspend fun kembaliKeJual() {
+        kirimAksi(
+            FfiAction.Navigate(screen = FfiScreen.JUAL),
+            "Gagal kembali ke layar Jual.",
+        )
+    }
+
+    suspend fun bayarTunai(cartId: ByteArray, revision: Long, teksUangDiterima: String) {
+        val saatIni = _state.value as? UiKasirState.Siap ?: return
+        val bersih = teksUangDiterima.trim()
+        val uangDiterima = bersih.toLongOrNull()
+        if (bersih.isEmpty() || uangDiterima == null || uangDiterima < 0L) {
+            _state.value = saatIni.copy(
+                pesanError = "Masukkan uang diterima berupa angka bulat rupiah.",
+            )
+            return
+        }
+        kirimAksi(
+            FfiAction.PayCash(
+                cartId = cartId,
+                revision = revision,
+                paid = uangDiterima,
+            ),
+            "Gagal memproses pembayaran tunai.",
         )
     }
 
@@ -337,6 +445,7 @@ class KasirViewModel(
                 FfiUiErrorCode.PRODUCT_NOT_FOUND -> "Barang atau barcode tidak ditemukan."
                 FfiUiErrorCode.PRODUCT_INACTIVE -> "Barang sedang tidak aktif."
                 FfiUiErrorCode.PRICE_NOT_FOUND -> "Harga aktif barang belum tersedia."
+                FfiUiErrorCode.INSUFFICIENT_PAYMENT -> "Uang yang diterima kurang dari total tagihan."
                 FfiUiErrorCode.ARITHMETIC_OVERFLOW -> "Nilai melebihi batas perhitungan aman."
                 FfiUiErrorCode.INVALID_INPUT -> "Masukan tidak valid. Periksa kembali nilai yang diisi."
                 FfiUiErrorCode.DEVICE_NOT_READY -> "Data perangkat belum siap."

@@ -3,16 +3,25 @@ package id.ata.kasir
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -33,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -47,7 +57,10 @@ import uniffi.ata_ffi.FfiViewState
 private const val SATU_BARANG_MILLI: Long = 1_000L
 
 /**
- * Layar Jual (tugas 2.3): pindai barcode, cari barang, keranjang, dan tahan/lanjut/batal.
+ * Layar Jual (tugas 2.3–2.4) dengan:
+ * - Satu kotak pencarian & scan barcode terpadu + tombol Kamera di sebelahnya.
+ * - Area keranjang dominan dengan stepper jumlah lembut dan angka rata (`tnum`).
+ * - Tata letak terbagi (split) responsif untuk HP maupun tablet.
  *
  * UI tidak menghitung subtotal, diskon, pajak, atau total; seluruh angka dibaca dari `ata-core`.
  */
@@ -59,6 +72,7 @@ internal fun LayarJual(
     versiCore: String,
     onMuatDaftarAwal: () -> Unit,
     onPindaiBarcode: (String) -> Unit,
+    onPindaiAtauCari: (String, (Boolean) -> Unit) -> Unit,
     onCariProduk: (String, UInt) -> Unit,
     onTambahProduk: (ByteArray) -> Unit,
     onUbahJumlah: (Long, Long, Long) -> Unit,
@@ -66,10 +80,11 @@ internal fun LayarJual(
     onTahanKeranjang: (ByteArray, Long) -> Unit,
     onLanjutkanKeranjang: (ByteArray, Long) -> Unit,
     onBatalkanKeranjang: (ByteArray, Long) -> Unit,
+    onBayar: () -> Unit,
+    onBukaPilihTema: () -> Unit,
     onLogout: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var teksBarcode by remember { mutableStateOf("") }
     var teksCari by remember(state.search.query) { mutableStateOf(state.search.query) }
     var bukaKamera by remember { mutableStateOf(false) }
 
@@ -79,364 +94,717 @@ internal fun LayarJual(
         }
     }
 
+    LaunchedEffect(teksCari) {
+        kotlinx.coroutines.delay(120L)
+        if (teksCari != state.search.query) {
+            onCariProduk(teksCari, 0u)
+        }
+    }
+
     if (bukaKamera) {
         DialogPemindaiKamera(
             onBarcodeTerbaca = { kode ->
                 bukaKamera = false
-                teksBarcode = ""
+                teksCari = ""
                 onPindaiBarcode(kode)
             },
             onTutup = { bukaKamera = false },
         )
     }
 
-    Column(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
     ) {
-        HeaderMerek(
-            online = state.sync.online,
-            storeCode = state.storeCode,
-            deviceCode = state.deviceCode,
-        )
+        val layarLebar = maxWidth >= 600.dp
 
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            HeaderJualRingkas(
+                state = state,
+                sibuk = sibuk,
+                onBukaPilihTema = onBukaPilihTema,
+                onLogout = onLogout,
+            )
+
+            if (pesanError != null) {
+                BannerError(pesanError)
+            }
+
+            if (layarLebar) {
+                // Tata letak 2 kolom berdampingan untuk tablet/layar lebar.
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(0.40f)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        BilahPencarianTerpadu(
+                            teksCari = teksCari,
+                            onUbahCari = { teksCari = it },
+                            onSubmit = { kode ->
+                                onPindaiAtauCari(kode) { berhasilScan ->
+                                    if (berhasilScan) teksCari = ""
+                                }
+                            },
+                            onBukaKamera = { bukaKamera = true },
+                            state = state,
+                            sibuk = sibuk,
+                            onCariProduk = onCariProduk,
+                            onTambahProduk = { productId ->
+                                onTambahProduk(productId)
+                            },
+                            modeTablet = true,
+                            modifier = Modifier.weight(1f),
+                        )
+
+                        if (state.heldCarts.isNotEmpty()) {
+                            BagianKeranjangDitahan(
+                                heldCarts = state.heldCarts,
+                                sibuk = sibuk,
+                                onLanjutkan = onLanjutkanKeranjang,
+                                onBatalkan = onBatalkanKeranjang,
+                            )
+                        }
+                    }
+
+                    PanelKeranjangDominan(
+                        cart = state.cart,
+                        sibuk = sibuk,
+                        onUbahJumlah = onUbahJumlah,
+                        onHapusBaris = onHapusBaris,
+                        onTahanKeranjang = onTahanKeranjang,
+                        onBatalkanKeranjang = onBatalkanKeranjang,
+                        onBayar = onBayar,
+                        modifier = Modifier
+                            .weight(0.60f)
+                            .fillMaxHeight(),
+                    )
+                }
+            } else {
+                // Tata letak atas-bawah terbagi untuk HP:
+                // Atas sangat ringkas (1 kotak cari/scan + chip cepat), tengah dominan (keranjang).
+                BilahPencarianTerpadu(
+                    teksCari = teksCari,
+                    onUbahCari = { teksCari = it },
+                    onSubmit = { kode ->
+                        onPindaiAtauCari(kode) { berhasilScan ->
+                            if (berhasilScan) teksCari = ""
+                        }
+                    },
+                    onBukaKamera = { bukaKamera = true },
+                    state = state,
+                    sibuk = sibuk,
+                    onCariProduk = onCariProduk,
+                    onTambahProduk = { productId ->
+                        teksCari = ""
+                        onTambahProduk(productId)
+                    },
+                    modeTablet = false,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                if (state.heldCarts.isNotEmpty()) {
+                    BagianKeranjangDitahan(
+                        heldCarts = state.heldCarts,
+                        sibuk = sibuk,
+                        onLanjutkan = onLanjutkanKeranjang,
+                        onBatalkan = onBatalkanKeranjang,
+                    )
+                }
+
+                PanelKeranjangDominan(
+                    cart = state.cart,
+                    sibuk = sibuk,
+                    onUbahJumlah = onUbahJumlah,
+                    onHapusBaris = onHapusBaris,
+                    onTahanKeranjang = onTahanKeranjang,
+                    onBatalkanKeranjang = onBatalkanKeranjang,
+                    onBayar = onBayar,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                FooterKeamanan(versiCore)
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeaderJualRingkas(
+    state: FfiViewState,
+    sibuk: Boolean,
+    onBukaPilihTema: () -> Unit,
+    onLogout: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(AtaColors.Accent),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "A",
+                    color = AtaColors.White,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = state.storeCode.ifBlank { "Ata Kasir" },
+                        color = AtaColors.Ink,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.2).sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    PillStatus(
+                        teks = if (state.sync.online) "Online" else "Offline",
+                        warnaBg = AtaColors.SurfaceSubtle,
+                        warnaBorder = AtaColors.Border,
+                        warnaTeks = AtaColors.Muted,
+                        warnaTitik = if (state.sync.online) AtaColors.Accent else AtaColors.OfflineDot,
+                    )
+                }
+                Text(
+                    text = "${state.cashier?.name ?: "-"} · Belum kirim: ${state.sync.unsentCount}",
+                    color = AtaColors.Muted,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(6.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            TombolTemaKecil(onClick = onBukaPilihTema)
+            OutlinedButton(
+                onClick = onLogout,
+                enabled = !sibuk,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, AtaColors.Border),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                modifier = Modifier.height(34.dp),
+            ) {
+                Text(text = "Keluar", color = AtaColors.Ink, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TombolTemaKecil(onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .height(34.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(AtaColors.White)
+            .border(BorderStroke(1.dp, AtaColors.Border), RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(12.dp)
+                .clip(CircleShape)
+                .background(AtaColors.Accent),
+        )
+        Text(
+            text = "Tema",
+            color = AtaColors.Ink,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+        )
+    }
+}
+
+/**
+ * Satu kotak terpadu untuk scan barcode (scanner fisik / ketik kode + Enter)
+ * maupun pencarian nama/SKU barang secara instan.
+ */
+@Composable
+private fun BilahPencarianTerpadu(
+    teksCari: String,
+    onUbahCari: (String) -> Unit,
+    onSubmit: (String) -> Unit,
+    onBukaKamera: () -> Unit,
+    state: FfiViewState,
+    sibuk: Boolean,
+    onCariProduk: (String, UInt) -> Unit,
+    onTambahProduk: (ByteArray) -> Unit,
+    modeTablet: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val sedangMencari = teksCari.trim().isNotEmpty()
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "Jual",
-                    color = AtaColors.Ink,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.5).sp,
-                )
-                Text(
-                    text = "Kasir: ${state.cashier?.name ?: "-"}",
-                    color = AtaColors.Muted,
-                    fontSize = 13.sp,
-                )
-            }
-            PillStatus(
-                teks = "Belum terkirim: ${state.sync.unsentCount}",
-                warnaBg = AtaColors.SurfaceSubtle,
-                warnaBorder = AtaColors.Border,
-                warnaTeks = AtaColors.Ink,
-            )
-        }
-
-        if (pesanError != null) {
-            BannerError(pesanError)
-        }
-
-        // 1. Bagian pindai barcode (ketik manual / scanner USB-Bluetooth / kamera offline)
-        KartuUtama {
-            LabelBagian("PINDAI BARCODE")
-            OutlinedTextField(
-                value = teksBarcode,
-                onValueChange = { teksBarcode = it },
-                placeholder = {
-                    Text(
-                        text = "Scan atau ketik kode barcode",
-                        color = AtaColors.SubtleText,
-                    )
-                },
-                singleLine = true,
-                enabled = !sibuk,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(
-                    onSearch = {
-                        val kode = teksBarcode.trim()
-                        if (kode.isNotEmpty() && !sibuk) {
-                            teksBarcode = ""
-                            onPindaiBarcode(kode)
-                        }
-                    },
-                ),
-                shape = RoundedCornerShape(12.dp),
-                colors = warnaFieldMatte(),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Button(
-                    onClick = {
-                        val kode = teksBarcode.trim()
-                        if (kode.isNotEmpty()) {
-                            teksBarcode = ""
-                            onPindaiBarcode(kode)
-                        }
-                    },
-                    enabled = !sibuk && teksBarcode.trim().isNotEmpty(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = AtaColors.Charcoal,
-                        contentColor = AtaColors.White,
-                        disabledContainerColor = AtaColors.DisabledBg,
-                        disabledContentColor = AtaColors.DisabledText,
-                    ),
-                    elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(46.dp),
-                ) {
-                    Text(text = "Pindai", fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                }
-                OutlinedButton(
-                    onClick = { bukaKamera = true },
-                    enabled = !sibuk,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, AtaColors.BorderStrong),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = AtaColors.Ink,
-                        disabledContentColor = AtaColors.DisabledText,
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(46.dp),
-                ) {
-                    Text(text = "Kamera", fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                }
-            }
-        }
-
-        // 2. Bagian keranjang aktif
-        BagianKeranjang(
-            cart = state.cart,
-            sibuk = sibuk,
-            onUbahJumlah = onUbahJumlah,
-            onHapusBaris = onHapusBaris,
-            onTahanKeranjang = onTahanKeranjang,
-            onBatalkanKeranjang = onBatalkanKeranjang,
-        )
-
-        // 3. Bagian keranjang ditahan (held_carts)
-        if (state.heldCarts.isNotEmpty()) {
-            BagianKeranjangDitahan(
-                heldCarts = state.heldCarts,
-                sibuk = sibuk,
-                onLanjutkan = onLanjutkanKeranjang,
-                onBatalkan = onBatalkanKeranjang,
-            )
-        }
-
-        // 4. Bagian cari barang (nama atau SKU) otomatis saat mengetik + berhalaman
-        KartuUtama {
-            LabelBagian("CARI BARANG")
-            LaunchedEffect(teksCari) {
-                kotlinx.coroutines.delay(120L)
-                if (teksCari != state.search.query) {
-                    onCariProduk(teksCari, 0u)
-                }
-            }
             OutlinedTextField(
                 value = teksCari,
-                onValueChange = { teksCari = it },
+                onValueChange = onUbahCari,
                 placeholder = {
                     Text(
-                        text = "Ketik nama atau SKU barang...",
+                        text = "Scan barcode atau cari barang...",
                         color = AtaColors.SubtleText,
+                        fontSize = 13.sp,
                     )
                 },
                 trailingIcon = {
                     if (teksCari.isNotEmpty()) {
                         OutlinedButton(
-                            onClick = { teksCari = "" },
+                            onClick = { onUbahCari("") },
                             shape = RoundedCornerShape(8.dp),
                             border = BorderStroke(1.dp, AtaColors.Border),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                             modifier = Modifier
                                 .padding(end = 6.dp)
-                                .height(32.dp),
+                                .height(28.dp),
                         ) {
                             Text(text = "Hapus", color = AtaColors.Muted, fontSize = 11.sp)
                         }
                     }
                 },
                 singleLine = true,
+                enabled = !sibuk,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(
-                    onSearch = { onCariProduk(teksCari, 0u) },
+                    onSearch = {
+                        val bersih = teksCari.trim()
+                        if (bersih.isNotEmpty() && !sibuk) onSubmit(bersih)
+                    },
                 ),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = warnaFieldMatte(),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.weight(1f),
             )
-
-            if (state.search.items.isEmpty()) {
-                Text(
-                    text = "Tidak ada barang yang cocok.",
-                    color = AtaColors.Muted,
-                    fontSize = 13.sp,
-                )
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    state.search.items.forEach { item ->
-                        BarisHasilCari(
-                            item = item,
-                            sibuk = sibuk,
-                            onTambah = { onTambahProduk(item.productId) },
-                        )
-                    }
-                }
-            }
-
-            val halamanSekarang = state.search.page
-            if (halamanSekarang > 0u || state.search.hasNext) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+            Surface(
+                modifier = Modifier
+                    .height(54.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(enabled = !sibuk, onClick = onBukaKamera),
+                shape = RoundedCornerShape(14.dp),
+                color = AtaColors.AccentSoft,
+                border = BorderStroke(1.dp, AtaColors.AccentBorder),
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 14.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    OutlinedButton(
-                        onClick = {
-                            if (halamanSekarang > 0u) {
-                                onCariProduk(state.search.query, halamanSekarang - 1u)
-                            }
-                        },
-                        enabled = !sibuk && halamanSekarang > 0u,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, AtaColors.BorderStrong),
-                    ) {
-                        Text(text = "Sebelumnya", color = AtaColors.Ink, fontSize = 13.sp)
-                    }
                     Text(
-                        text = "Hal. ${halamanSekarang + 1u}",
-                        color = AtaColors.Muted,
-                        fontSize = 12.sp,
+                        text = "Kamera",
+                        color = AtaColors.AccentText,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
                     )
-                    OutlinedButton(
-                        onClick = { onCariProduk(state.search.query, halamanSekarang + 1u) },
-                        enabled = !sibuk && state.search.hasNext,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, AtaColors.BorderStrong),
-                    ) {
-                        Text(text = "Berikutnya", color = AtaColors.Ink, fontSize = 13.sp)
-                    }
                 }
             }
         }
 
-        TombolSekunder(
-            teks = "Keluar (Logout)",
-            enabled = !sibuk,
-            onClick = onLogout,
-        )
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 4.dp, bottom = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            FooterKeamanan(versiCore)
+        if (modeTablet) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                shape = RoundedCornerShape(16.dp),
+                color = AtaColors.White,
+                border = BorderStroke(1.dp, AtaColors.Border),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    LabelBagian(if (sedangMencari) "HASIL PENCARIAN" else "DAFTAR BARANG")
+                    if (state.search.items.isEmpty()) {
+                        Text(
+                            text = "Barang tidak ditemukan.",
+                            color = AtaColors.Muted,
+                            fontSize = 12.sp,
+                        )
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            state.search.items.forEach { item ->
+                                BarisHasilCari(
+                                    item = item,
+                                    sibuk = sibuk,
+                                    onTambah = { onTambahProduk(item.productId) },
+                                )
+                            }
+                        }
+                    }
+                    KontrolHalamanCari(state = state, sibuk = sibuk, onCariProduk = onCariProduk)
+                }
+            }
+        } else if (sedangMencari) {
+            // Saat kasir mengetik di HP, tampilkan dropdown hasil ringkas tepat di bawah kotak.
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = AtaColors.White,
+                border = BorderStroke(1.dp, AtaColors.Border),
+            ) {
+                if (state.search.items.isEmpty()) {
+                    Text(
+                        text = "Barang tidak ditemukan.",
+                        color = AtaColors.Muted,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 180.dp)
+                            .verticalScroll(rememberScrollState())
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        state.search.items.forEach { item ->
+                            BarisHasilCari(
+                                item = item,
+                                sibuk = sibuk,
+                                onTambah = { onTambahProduk(item.productId) },
+                            )
+                        }
+                        KontrolHalamanCari(state = state, sibuk = sibuk, onCariProduk = onCariProduk)
+                    }
+                }
+            }
+        } else if (state.search.items.isNotEmpty()) {
+            // Saat kotak kosong di HP, tampilkan chip barang cepat yang bisa digeser ke samping.
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                state.search.items.take(8).forEach { item ->
+                    val hargaTeks = item.price?.let { "Rp ${formatAngkaRibuan(it)}" } ?: "-"
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(AtaColors.White)
+                            .border(BorderStroke(1.dp, AtaColors.Border), RoundedCornerShape(999.dp))
+                            .clickable(enabled = !sibuk && item.price != null) {
+                                onTambahProduk(item.productId)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = item.name.substringBefore(" (").take(14),
+                            color = AtaColors.Ink,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            text = hargaTeks,
+                            color = AtaColors.AccentText,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                        )
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun BagianKeranjang(
+private fun KontrolHalamanCari(
+    state: FfiViewState,
+    sibuk: Boolean,
+    onCariProduk: (String, UInt) -> Unit,
+) {
+    val halamanSekarang = state.search.page
+    if (halamanSekarang == 0u && !state.search.hasNext) return
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        OutlinedButton(
+            onClick = {
+                if (halamanSekarang > 0u) {
+                    onCariProduk(state.search.query, halamanSekarang - 1u)
+                }
+            },
+            enabled = !sibuk && halamanSekarang > 0u,
+            shape = RoundedCornerShape(8.dp),
+            border = BorderStroke(1.dp, AtaColors.BorderStrong),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+            modifier = Modifier.height(30.dp),
+        ) {
+            Text(text = "Prev", color = AtaColors.Ink, fontSize = 11.sp)
+        }
+        Text(
+            text = "Hal. ${halamanSekarang + 1u}",
+            color = AtaColors.Muted,
+            fontSize = 11.sp,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+        )
+        OutlinedButton(
+            onClick = { onCariProduk(state.search.query, halamanSekarang + 1u) },
+            enabled = !sibuk && state.search.hasNext,
+            shape = RoundedCornerShape(8.dp),
+            border = BorderStroke(1.dp, AtaColors.BorderStrong),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+            modifier = Modifier.height(30.dp),
+        ) {
+            Text(text = "Next", color = AtaColors.Ink, fontSize = 11.sp)
+        }
+    }
+}
+
+@Composable
+private fun PanelKeranjangDominan(
     cart: FfiCartView?,
     sibuk: Boolean,
     onUbahJumlah: (Long, Long, Long) -> Unit,
     onHapusBaris: (Long, Long) -> Unit,
     onTahanKeranjang: (ByteArray, Long) -> Unit,
     onBatalkanKeranjang: (ByteArray, Long) -> Unit,
+    onBayar: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    KartuUtama {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(18.dp),
+        color = AtaColors.White,
+        border = BorderStroke(1.dp, AtaColors.Border),
+        shadowElevation = 0.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            LabelBagian("KERANJANG")
-            if (cart != null) {
-                Text(
-                    text = "${cart.lines.size} baris",
-                    color = AtaColors.Muted,
-                    fontSize = 12.sp,
-                )
-            }
-        }
-
-        if (cart == null || cart.lines.isEmpty()) {
-            Text(
-                text = "Keranjang masih kosong. Pindai barcode atau pilih barang dari daftar.",
-                color = AtaColors.Muted,
-                fontSize = 13.sp,
-            )
-            return@KartuUtama
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            cart.lines.forEachIndexed { idx, line ->
-                if (idx > 0) HorizontalDivider(color = AtaColors.Border)
-                BarisKeranjang(
-                    line = line,
-                    revision = cart.revision,
-                    sibuk = sibuk,
-                    onUbahJumlah = onUbahJumlah,
-                    onHapusBaris = onHapusBaris,
-                )
-            }
-        }
-
-        HorizontalDivider(color = AtaColors.Border)
-
-        // Seluruh angka di bawah dibaca langsung dari `ata-core` tanpa dihitung ulang di UI.
-        BarisRingkasan("Subtotal", "Rp ${formatAngkaRibuan(cart.subtotal)}")
-        if (cart.totalDiscount > 0L) {
-            BarisRingkasan("Diskon", "- Rp ${formatAngkaRibuan(cart.totalDiscount)}")
-        }
-        if (cart.tax > 0L) {
-            BarisRingkasan("Pajak", "Rp ${formatAngkaRibuan(cart.tax)}")
-        }
-        BarisRingkasan(
-            label = "Total",
-            nilai = "Rp ${formatAngkaRibuan(cart.total)}",
-            tebal = true,
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            OutlinedButton(
-                onClick = { onTahanKeranjang(cart.cartId, cart.revision) },
-                enabled = !sibuk,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, AtaColors.BorderStrong),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "Keranjang",
+                        color = AtaColors.Ink,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.2).sp,
+                    )
+                    if (cart != null && cart.lines.isNotEmpty()) {
+                        PillStatus(
+                            teks = "${cart.lines.size} item",
+                            warnaBg = AtaColors.AccentSoft,
+                            warnaBorder = AtaColors.AccentBorder,
+                            warnaTeks = AtaColors.AccentText,
+                        )
+                    }
+                }
+                if (cart != null && cart.lines.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(
+                            onClick = { onTahanKeranjang(cart.cartId, cart.revision) },
+                            enabled = !sibuk,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, AtaColors.Border),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier.height(30.dp),
+                        ) {
+                            Text(text = "Tahan", color = AtaColors.Ink, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .height(30.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(enabled = !sibuk) {
+                                    onBatalkanKeranjang(cart.cartId, cart.revision)
+                                },
+                            shape = RoundedCornerShape(8.dp),
+                            color = AtaColors.ErrorBg,
+                            border = BorderStroke(1.dp, AtaColors.ErrorBorder),
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(text = "Batal", color = AtaColors.ErrorText, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = AtaColors.Border)
+
+            if (cart == null || cart.lines.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = "Keranjang masih kosong",
+                        color = AtaColors.Ink,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Scan barcode atau ketik nama barang di atas.",
+                        color = AtaColors.Muted,
+                        fontSize = 13.sp,
+                    )
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    cart.lines.forEachIndexed { idx, line ->
+                        if (idx > 0) HorizontalDivider(color = AtaColors.Border)
+                        BarisKeranjang(
+                            line = line,
+                            revision = cart.revision,
+                            sibuk = sibuk,
+                            onUbahJumlah = onUbahJumlah,
+                            onHapusBaris = onHapusBaris,
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = AtaColors.Border)
+
+            // Seluruh angka dibaca langsung dari `ata-core` tanpa dihitung ulang di UI.
+            if (cart != null && cart.lines.isNotEmpty() && (cart.totalDiscount > 0L || cart.tax > 0L)) {
+                BarisRingkasan("Subtotal", "Rp ${formatAngkaRibuan(cart.subtotal)}")
+                if (cart.totalDiscount > 0L) {
+                    BarisRingkasan("Diskon", "- Rp ${formatAngkaRibuan(cart.totalDiscount)}")
+                }
+                if (cart.tax > 0L) {
+                    BarisRingkasan("Pajak", "Rp ${formatAngkaRibuan(cart.tax)}")
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column {
+                    Text(
+                        text = "Total belanja",
+                        color = AtaColors.Muted,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    if (cart != null && cart.lines.isNotEmpty()) {
+                        Text(
+                            text = "${cart.lines.size} baris barang",
+                            color = AtaColors.SubtleText,
+                            fontSize = 11.sp,
+                        )
+                    }
+                }
                 Text(
-                    text = "Tahan",
+                    text = "Rp ${formatAngkaRibuan(cart?.total ?: 0L)}",
                     color = AtaColors.Ink,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.5).sp,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
                 )
             }
-            OutlinedButton(
-                onClick = { onBatalkanKeranjang(cart.cartId, cart.revision) },
-                enabled = !sibuk,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, AtaColors.ErrorBorder),
+
+            Button(
+                onClick = onBayar,
+                enabled = !sibuk && cart != null && cart.lines.isNotEmpty(),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = AtaColors.Accent,
+                    contentColor = AtaColors.White,
+                    disabledContainerColor = AtaColors.DisabledBg,
+                    disabledContentColor = AtaColors.DisabledText,
+                ),
+                elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp),
                 modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp),
+                    .fillMaxWidth()
+                    .height(52.dp),
             ) {
+                val labelTombol = if (cart != null && cart.lines.isNotEmpty()) {
+                    "Bayar Sekarang  ·  Rp ${formatAngkaRibuan(cart.total)}"
+                } else {
+                    "Bayar Sekarang"
+                }
                 Text(
-                    text = "Batalkan",
-                    color = AtaColors.ErrorText,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
+                    text = labelTombol,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
                 )
             }
         }
@@ -451,89 +819,82 @@ private fun BarisKeranjang(
     onUbahJumlah: (Long, Long, Long) -> Unit,
     onHapusBaris: (Long, Long) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = line.name,
-                    color = AtaColors.Ink,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = "Rp ${formatAngkaRibuan(line.unitPrice)}",
-                    color = AtaColors.Muted,
-                    fontSize = 12.sp,
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "Rp ${formatAngkaRibuan(line.lineTotal)}",
+                text = line.name,
                 color = AtaColors.Ink,
                 fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "Rp ${formatAngkaRibuan(line.unitPrice)}",
+                color = AtaColors.Muted,
+                fontSize = 12.sp,
+                style = TextStyle(fontFeatureSettings = "tnum"),
             )
         }
 
+        // Stepper jumlah lembut (- 1 +).
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(AtaColors.SurfaceSubtle)
+                .padding(3.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedButton(
-                    onClick = {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(AtaColors.White)
+                    .clickable(enabled = !sibuk) {
                         if (line.qtyMilli > SATU_BARANG_MILLI) {
                             onUbahJumlah(line.lineNo, line.qtyMilli - SATU_BARANG_MILLI, revision)
                         } else {
                             onHapusBaris(line.lineNo, revision)
                         }
                     },
-                    enabled = !sibuk,
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, AtaColors.BorderStrong),
-                    modifier = Modifier.height(36.dp),
-                ) {
-                    Text(text = "−", color = AtaColors.Ink, fontSize = 16.sp)
-                }
-                Text(
-                    text = formatQtyMilli(line.qtyMilli),
-                    color = AtaColors.Ink,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-                OutlinedButton(
-                    onClick = {
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(text = "−", color = AtaColors.Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            }
+            Text(
+                text = formatQtyMilli(line.qtyMilli),
+                color = AtaColors.Ink,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                modifier = Modifier.padding(horizontal = 6.dp),
+            )
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(AtaColors.White)
+                    .clickable(enabled = !sibuk) {
                         onUbahJumlah(line.lineNo, line.qtyMilli + SATU_BARANG_MILLI, revision)
                     },
-                    enabled = !sibuk,
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, AtaColors.BorderStrong),
-                    modifier = Modifier.height(36.dp),
-                ) {
-                    Text(text = "+", color = AtaColors.Ink, fontSize = 16.sp)
-                }
-            }
-
-            OutlinedButton(
-                onClick = { onHapusBaris(line.lineNo, revision) },
-                enabled = !sibuk,
-                shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, AtaColors.ErrorBorder),
-                modifier = Modifier.height(36.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                Text(text = "Hapus", color = AtaColors.ErrorText, fontSize = 12.sp)
+                Text(text = "+", color = AtaColors.Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
             }
         }
+
+        Text(
+            text = "Rp ${formatAngkaRibuan(line.lineTotal)}",
+            color = AtaColors.Ink,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+        )
     }
 }
 
@@ -544,59 +905,57 @@ private fun BagianKeranjangDitahan(
     onLanjutkan: (ByteArray, Long) -> Unit,
     onBatalkan: (ByteArray, Long) -> Unit,
 ) {
-    KartuUtama {
-        LabelBagian("KERANJANG DITAHAN (${heldCarts.size})")
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = AtaColors.SurfaceSubtle,
+        border = BorderStroke(1.dp, AtaColors.Border),
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            LabelBagian("DITAHAN (${heldCarts.size})")
             heldCarts.forEachIndexed { idx, held ->
-                Surface(
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    color = AtaColors.SurfaceSubtle,
-                    border = BorderStroke(1.dp, AtaColors.Border),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Tahanan #${idx + 1} · ${held.lineCount} baris",
-                                color = AtaColors.Ink,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Text(
-                                text = "Rp ${formatAngkaRibuan(held.total)}",
-                                color = AtaColors.Muted,
-                                fontSize = 12.sp,
-                            )
+                    Text(
+                        text = "#${idx + 1} · ${held.lineCount} item · Rp ${formatAngkaRibuan(held.total)}",
+                        color = AtaColors.Ink,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Button(
+                            onClick = { onLanjutkan(held.cartId, held.revision) },
+                            enabled = !sibuk,
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = AtaColors.Accent,
+                                contentColor = AtaColors.White,
+                            ),
+                            elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp),
+                            modifier = Modifier.height(30.dp),
+                        ) {
+                            Text(text = "Lanjut", fontSize = 11.sp)
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Button(
-                                onClick = { onLanjutkan(held.cartId, held.revision) },
-                                enabled = !sibuk,
-                                shape = RoundedCornerShape(8.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = AtaColors.Charcoal,
-                                    contentColor = AtaColors.White,
-                                ),
-                                elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp),
-                                modifier = Modifier.height(36.dp),
-                            ) {
-                                Text(text = "Lanjutkan", fontSize = 12.sp)
-                            }
-                            OutlinedButton(
-                                onClick = { onBatalkan(held.cartId, held.revision) },
-                                enabled = !sibuk,
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, AtaColors.ErrorBorder),
-                                modifier = Modifier.height(36.dp),
-                            ) {
-                                Text(text = "Hapus", color = AtaColors.ErrorText, fontSize = 12.sp)
-                            }
+                        OutlinedButton(
+                            onClick = { onBatalkan(held.cartId, held.revision) },
+                            enabled = !sibuk,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, AtaColors.ErrorBorder),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.height(30.dp),
+                        ) {
+                            Text(text = "Hapus", color = AtaColors.ErrorText, fontSize = 11.sp)
                         }
                     }
                 }
@@ -617,7 +976,8 @@ private fun BarisHasilCari(
             .clip(RoundedCornerShape(12.dp))
             .background(AtaColors.SurfaceInput)
             .border(BorderStroke(1.dp, AtaColors.Border), RoundedCornerShape(12.dp))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .clickable(enabled = !sibuk && item.price != null, onClick = onTambah)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -625,33 +985,33 @@ private fun BarisHasilCari(
             Text(
                 text = item.name,
                 color = AtaColors.Ink,
-                fontSize = 14.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             val teksHarga = item.price?.let { "Rp ${formatAngkaRibuan(it)}" } ?: "Belum ada harga"
             Text(
-                text = "${item.sku}  ·  $teksHarga",
+                text = "${item.sku} · $teksHarga",
                 color = AtaColors.Muted,
-                fontSize = 12.sp,
+                fontSize = 11.sp,
+                style = TextStyle(fontFeatureSettings = "tnum"),
             )
         }
         Spacer(modifier = Modifier.width(8.dp))
-        Button(
-            onClick = onTambah,
-            enabled = !sibuk && item.price != null,
-            shape = RoundedCornerShape(10.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = AtaColors.Charcoal,
-                contentColor = AtaColors.White,
-                disabledContainerColor = AtaColors.DisabledBg,
-                disabledContentColor = AtaColors.DisabledText,
-            ),
-            elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp),
-            modifier = Modifier.height(38.dp),
+        Box(
+            modifier = Modifier
+                .size(30.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(if (item.price != null) AtaColors.AccentSoft else AtaColors.DisabledBg),
+            contentAlignment = Alignment.Center,
         ) {
-            Text(text = "Tambah", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Text(
+                text = "+",
+                color = if (item.price != null) AtaColors.AccentText else AtaColors.DisabledText,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
         }
     }
 }
@@ -670,7 +1030,7 @@ private fun LabelBagian(teks: String) {
 /**
  * Hanya pemformatan teks jumlah barang dari perseribu (`1000` -> `1`, `1500` -> `1,5`).
  */
-private fun formatQtyMilli(qtyMilli: Long): String {
+internal fun formatQtyMilli(qtyMilli: Long): String {
     val utuh = qtyMilli / 1_000L
     val sisa = (qtyMilli % 1_000L).let { if (it < 0L) -it else it }
     if (sisa == 0L) return utuh.toString()
