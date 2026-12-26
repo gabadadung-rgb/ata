@@ -45,7 +45,7 @@ git commit -m "dokumen rancangan"
 Perintah 2.2–2.5: "Buat layar ini saja. UI tidak boleh menghitung apa pun." Cek: coba sendiri di HP dengan mode pesawat; tutup paksa aplikasi, keranjang tetap ada.
 
 ## Fase 3: Server
-- [ ] **3.1 Skema.** Perintah: "Jalankan PostgreSQL 18 di Docker, terapkan skema rancangan bagian 10, buat peran aplikasi dan partisi (10.1)." Cek: tes membuktikan tenant A tidak bisa membaca data tenant B.
+- [x] **3.1 Skema.** Perintah: "Jalankan PostgreSQL 19 di Docker (menggantikan PostgreSQL 18 pada rancangan; lihat `ADR-0014`), terapkan skema rancangan bagian 10, buat peran aplikasi dan partisi (10.1)." Cek: tes membuktikan tenant A tidak bisa membaca data tenant B.
 - [ ] **3.2 Terima perintah.** Perintah: "API Rust HTTPS sesuai 10.2 dan teknis 2.4." Cek: kirim ganda tercatat sekali; nomor melompat dibalas GAP; hash salah ditahan.
 - [ ] **3.3 Daftar perangkat** *(catatan: rujukan `rancangan 4.3` belum ada di `Rancangan_Ata_revisi.md`, wajib dirinci dulu sebelum mulai)*. Cek: kode daftar tidak bisa dipakai dua kali.
 - [ ] **3.4 Impor CSV** *(catatan: rujukan `rancangan 4.4` belum ada di `Rancangan_Ata_revisi.md`, wajib dirinci dulu sebelum mulai; wajib memuat harga beli stok awal sesuai akuntansi bagian 7 dan tidak dikirim ke HP kasir)*. Cek: baris rusak ditolak dengan nomor barisnya.

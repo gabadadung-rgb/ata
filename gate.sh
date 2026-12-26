@@ -5,6 +5,7 @@
 # Mode:
 #   ./gate.sh cepat   -> cek format dan paket Rust yang berubah (untuk sebelum commit)
 #   ./gate.sh penuh   -> semua cek wajib: fmt, clippy, tes, cargo deny, gitleaks, pesan commit
+#   ./gate.sh pg      -> terapkan migrasi & uji skema PostgreSQL 19 (lokal Docker atau CI)
 #   ./gate.sh android -> build libata_ffi.so (arm64-v8a), binding Kotlin, dan APK debug
 #   ./gate.sh malam   -> tes berat terjadwal malam hari (mati mendadak SIGKILL 1.000 kali)
 set -euo pipefail
@@ -13,7 +14,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
 pemakaian() {
-  echo "Pemakaian: ./gate.sh [cepat|penuh|android|malam]" >&2
+  echo "Pemakaian: ./gate.sh [cepat|penuh|pg|android|malam]" >&2
   exit 1
 }
 
@@ -164,6 +165,16 @@ jalankan_android() {
   echo "==> GATE ANDROID HIJAU (${apk})"
 }
 
+jalankan_pg() {
+  echo "==> [pg 1/2] Menerapkan migrasi PostgreSQL 19..."
+  "${ROOT}/server/terapkan_migrasi.sh"
+
+  echo "==> [pg 2/2] Menjalankan tes skema, peran, RLS, dan partisi PostgreSQL 19..."
+  "${ROOT}/server/tests/uji_skema_pg.sh"
+
+  echo "==> GATE PG HIJAU"
+}
+
 jalankan_malam() {
   wajib_ada cargo
 
@@ -183,6 +194,9 @@ case "$1" in
     ;;
   penuh)
     jalankan_penuh
+    ;;
+  pg)
+    jalankan_pg
     ;;
   android)
     jalankan_android
