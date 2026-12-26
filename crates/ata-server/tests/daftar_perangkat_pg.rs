@@ -223,7 +223,7 @@ fn buat_request_enroll(tenant_id: Uuid, enrollment_code: &str) -> DaftarPerangka
     let sig = pair.sign(&pesan);
 
     DaftarPerangkatRequest {
-        tenant_id,
+        tenant_id: tenant_id.to_string(),
         enrollment_code: enrollment_code.to_owned(),
         public_key: encode_hex(&public_key),
         proof_signature: encode_hex(sig.as_ref()),
@@ -318,9 +318,10 @@ async fn kode_daftar_sekali_pakai_dan_kasus_keamanan() {
         .expect("gagal kirim enroll sah");
     assert_eq!(resp_ok.status(), StatusCode::CREATED);
     let balasan: BalasanDaftarPerangkat = resp_ok.json().await.expect("balasan enroll valid");
-    assert_eq!(balasan.store_id, fx_a.store_id);
+    assert_eq!(balasan.store_id, fx_a.store_id.to_string());
     assert_eq!(balasan.device_code, "KSR-01");
     assert_eq!(balasan.status, StatusPerangkat::Active);
+    let device_id = Uuid::parse_str(&balasan.device_id).expect("device_id harus UUID valid");
 
     // 7) Cek wajib ROADMAP: kode daftar TIDAK bisa dipakai dua kali (berurutan).
     let req_ulang = buat_request_enroll(fx_a.tenant_id, &kode.enrollment_code);
@@ -338,7 +339,7 @@ async fn kode_daftar_sekali_pakai_dan_kasus_keamanan() {
         .execute(
             "UPDATE device SET status = 'draining', drain_until = now() + interval '1 hour' \
              WHERE tenant_id = $1 AND device_id = $2",
-            &[&fx_a.tenant_id, &balasan.device_id],
+            &[&fx_a.tenant_id, &device_id],
         )
         .await
         .expect("gagal ubah status ke draining");
@@ -347,7 +348,7 @@ async fn kode_daftar_sekali_pakai_dan_kasus_keamanan() {
         format_version: VERSI_FORMAT_V1,
         tenant_id: fx_a.tenant_id.as_bytes().to_vec(),
         store_id: fx_a.store_id.as_bytes().to_vec(),
-        device_id: balasan.device_id.as_bytes().to_vec(),
+        device_id: device_id.as_bytes().to_vec(),
         device_seq: 1,
         command_id: Uuid::now_v7().as_bytes().to_vec(),
         command_type: CommandType::SessionOpen as i32,
@@ -360,7 +361,7 @@ async fn kode_daftar_sekali_pakai_dan_kasus_keamanan() {
         session_id: Uuid::now_v7().as_bytes().to_vec(),
         opening_cash_rp: 100_000,
     };
-    let prev = hash_awal(fx_a.tenant_id.as_bytes(), balasan.device_id.as_bytes());
+    let prev = hash_awal(fx_a.tenant_id.as_bytes(), device_id.as_bytes());
     let cmd = buat_perintah(prev, header.encode_to_vec(), body.encode_to_vec());
     let cmd_req = KirimPerintahRequest {
         header: encode_hex(&cmd.header),

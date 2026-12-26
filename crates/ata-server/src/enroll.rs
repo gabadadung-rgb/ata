@@ -71,7 +71,7 @@ impl StatusPerangkat {
 /// Permintaan JSON yang diterima `POST /v1/devices/enroll`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DaftarPerangkatRequest {
-    pub tenant_id: Uuid,
+    pub tenant_id: String,
     pub enrollment_code: String,
     pub public_key: String,
     pub proof_signature: String,
@@ -89,6 +89,8 @@ pub struct DaftarPerangkatMasuk {
 impl DaftarPerangkatMasuk {
     /// Memvalidasi field permintaan dan menghitung hash kode daftar.
     pub fn dari_request(req: &DaftarPerangkatRequest) -> Result<Self, String> {
+        let tenant_id = Uuid::parse_str(req.tenant_id.trim())
+            .map_err(|_| "format tenant_id bukan UUID valid".to_owned())?;
         let kode_bytes = decode_kode_daftar(&req.enrollment_code)?;
         let code_hash = hash_kode_daftar(&kode_bytes);
 
@@ -115,7 +117,7 @@ impl DaftarPerangkatMasuk {
             })?;
 
         Ok(Self {
-            tenant_id: req.tenant_id,
+            tenant_id,
             code_hash,
             public_key,
             proof_signature,
@@ -126,8 +128,8 @@ impl DaftarPerangkatMasuk {
 /// Balasan JSON saat pendaftaran perangkat berhasil.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BalasanDaftarPerangkat {
-    pub device_id: Uuid,
-    pub store_id: Uuid,
+    pub device_id: String,
+    pub store_id: String,
     pub device_code: String,
     pub status: StatusPerangkat,
 }
@@ -243,7 +245,7 @@ mod tests {
         let sig = pair.sign(&pesan);
 
         let req = DaftarPerangkatRequest {
-            tenant_id,
+            tenant_id: tenant_id.to_string(),
             enrollment_code: kode,
             public_key: encode_hex(&public_key),
             proof_signature: encode_hex(sig.as_ref()),
@@ -264,7 +266,7 @@ mod tests {
     #[test]
     fn tolak_panjang_masukan_salah() {
         let req = DaftarPerangkatRequest {
-            tenant_id: Uuid::now_v7(),
+            tenant_id: Uuid::now_v7().to_string(),
             enrollment_code: "abcd".to_owned(),
             public_key: "00".repeat(32),
             proof_signature: "00".repeat(64),
@@ -272,12 +274,20 @@ mod tests {
         assert!(DaftarPerangkatMasuk::dari_request(&req).is_err());
 
         let req_kunci_salah = DaftarPerangkatRequest {
-            tenant_id: Uuid::now_v7(),
+            tenant_id: Uuid::now_v7().to_string(),
             enrollment_code: "11".repeat(16),
             public_key: "22".repeat(16),
             proof_signature: "33".repeat(64),
         };
         assert!(DaftarPerangkatMasuk::dari_request(&req_kunci_salah).is_err());
+
+        let req_uuid_salah = DaftarPerangkatRequest {
+            tenant_id: "bukan-uuid".to_owned(),
+            enrollment_code: "11".repeat(16),
+            public_key: "22".repeat(32),
+            proof_signature: "33".repeat(64),
+        };
+        assert!(DaftarPerangkatMasuk::dari_request(&req_uuid_salah).is_err());
     }
 
     #[test]

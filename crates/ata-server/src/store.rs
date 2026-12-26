@@ -660,8 +660,8 @@ impl StorePg {
         })?;
 
         Ok(BalasanDaftarPerangkat {
-            device_id,
-            store_id,
+            device_id: device_id.to_string(),
+            store_id: store_id.to_string(),
             device_code,
             status: StatusPerangkat::Active,
         })
