@@ -17,7 +17,6 @@ use aws_lc_rs::rand as aws_rand;
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 use axum_server::tls_rustls::RustlsConfig;
 use deadpool_postgres::{Config, Runtime};
-use prost::Message;
 use reqwest::StatusCode;
 use std::env;
 use std::net::SocketAddr;
@@ -359,10 +358,10 @@ async fn kode_daftar_sekali_pakai_dan_kasus_keamanan() {
     };
     let body = SessionOpenBody {
         session_id: Uuid::now_v7().as_bytes().to_vec(),
-        opening_cash_rp: 100_000,
+        opening_cash: 100_000,
     };
     let prev = hash_awal(fx_a.tenant_id.as_bytes(), device_id.as_bytes());
-    let cmd = buat_perintah(prev, header.encode_to_vec(), body.encode_to_vec());
+    let cmd = buat_perintah(&header, &body, prev).expect("gagal membuat perintah uji");
     let cmd_req = KirimPerintahRequest {
         header: encode_hex(&cmd.header),
         body: encode_hex(&cmd.body),
