@@ -48,5 +48,9 @@ required-features = ["pg-tests"]
 name = "partisi_pg"
 required-features = ["pg-tests"]
 
+[[test]]
+name = "karantina_permanen_pg"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true
