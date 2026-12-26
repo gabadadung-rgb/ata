@@ -13,16 +13,17 @@ Tugas `3.2` membangun API Rust HTTPS untuk menerima perintah dari kasir dan menc
    - Memakai ulang `ata-core::perintah` untuk decode Protobuf dan verifikasi rantai hash BLAKE3.
    - Menggunakan aturan lint workspace (`unsafe_code = "forbid"`, larangan `unwrap`/`expect`/`panic`/`todo`/`unimplemented`).
 2. **Dependensi baru yang dikunci (`=`):**
-   - `tokio = "=1.53.0"` (runtime async sesuai rancangan bagian 1)
+   - `tokio = "=1.53.3"` (runtime async LTS sesuai rancangan bagian 1; dinaikkan dari `1.53.0` untuk menutup advisory `RUSTSEC-2026-0386`)
    - `axum = "=0.8.9"` (router & handler HTTP/HTTPS)
    - `axum-server = "=0.9.2"` fitur `tls-rustls` (HTTPS TLS dengan `aws-lc-rs`)
    - `rustls = "=0.23.48"` (menutup advisory keamanan `RUSTSEC-2026-0346` dan selaras rekomendasi PQC Rust Foundation)
    - `tokio-postgres = "=0.7.18"` (klien PostgreSQL async eksplisit)
    - `deadpool-postgres = "=0.14.2"` (pool koneksi async)
-   - `uuid = "=1.26.0"` (konversi UUID 16 byte ↔ PostgreSQL `uuid`)
+   - `uuid = "=1.26.0"` fitur `v7` (konversi UUID 16 byte ↔ PostgreSQL `uuid` dan pembuatan UUIDv7)
    - `serde = "=1.0.230"` & `serde_json = "=1.0.157"` (sudah ada di `Cargo.lock`)
    - `prost = "=0.14.6"` (sudah dipakai `ata-core`)
    - Dev-dependencies khusus tes: `reqwest = "=0.13.3"` dan `rcgen = "=0.14.10"`
+   - Pengecualian `deny.toml` (`[bans].skip`, disetujui pemilik): `fallible-iterator@0.2.0` dan `wasi@0.11.1+wasi-snapshot-preview1` (duplikasi perantara).
 3. **Pilihan A pada seluruh keputusan desain:**
    - Bungkus HTTP `POST /v1/commands`: JSON dengan field byte hex (`header`, `body`, `prev_hash`, `hash`).
    - Nilai `durable_seq`: `0` sampai mekanisme backup/replikasi pusat aktif dan teruji (tugas `5.5`).
