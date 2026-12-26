@@ -36,12 +36,13 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      - name: Pasang protobuf-compiler (protoc)
+      - name: Pasang protobuf-compiler (protoc) dan shellcheck
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq protobuf-compiler
+          sudo apt-get install -y -qq protobuf-compiler shellcheck
           protoc --version
+          shellcheck --version
 
       - name: Gunakan cache build Rust
         uses: Swatinem/rust-cache@v2
@@ -75,6 +76,8 @@ jobs:
           printf '%s\n%s\n' "$PR_TITLE" "$PR_BODY" | ./scripts/cek-pesan-commit.sh --stdin "Judul dan deskripsi Pull Request"
 
       - name: Jalankan gate penuh
+        env:
+          ATA_MIGRATION_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
         run: ./gate.sh penuh
 
   skema-pg19:

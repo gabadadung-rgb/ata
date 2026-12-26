@@ -85,31 +85,42 @@ jalankan_penuh() {
   wajib_ada cargo-clippy
   wajib_ada cargo-deny
   wajib_ada gitleaks
+  wajib_ada shellcheck
 
-  echo "==> [1/7] Mengecek format kode (cargo fmt)..."
+  echo "==> [1/10] Mengecek format kode (cargo fmt)..."
   cargo fmt --all -- --check
 
-  echo "==> [2/7] Mengecek aturan kode & larangan jalan pintas (cargo clippy)..."
+  echo "==> [2/10] Mengecek aturan kode & larangan jalan pintas (cargo clippy)..."
   cargo clippy --workspace --all-targets -- -D warnings
 
-  echo "==> [3/7] Menjalankan semua tes unit & integrasi..."
+  echo "==> [3/10] Menjalankan semua tes unit & integrasi..."
   cargo test --workspace --all-targets
 
-  echo "==> [4/7] Menjalankan semua doctest..."
+  echo "==> [4/10] Menjalankan semua doctest..."
   cargo test --workspace --doc
 
-  echo "==> [5/7] Mengecek keamanan, lisensi, sumber, dan duplikasi paket (cargo deny)..."
+  echo "==> [5/10] Mengecek keamanan, lisensi, sumber, dan duplikasi paket (cargo deny)..."
   cargo deny check
 
-  echo "==> [6/7] Memindai kebocoran rahasia (gitleaks)..."
+  echo "==> [6/10] Memindai kebocoran rahasia (gitleaks)..."
   gitleaks git --redact --verbose .
   if ! git diff --cached --quiet; then
-    echo "==> [6b/7] Memindai perubahan yang sudah di-stage (gitleaks --staged)..."
+    echo "==> [6b/10] Memindai perubahan yang sudah di-stage (gitleaks --staged)..."
     gitleaks git --staged --redact --verbose .
   fi
 
-  echo "==> [7/7] Memeriksa pesan commit terhadap larangan co-author..."
+  echo "==> [7/10] Memeriksa pesan commit terhadap larangan co-author..."
   "${ROOT}/scripts/cek-pesan-commit.sh" --range HEAD
+
+  echo "==> [8/10] Memeriksa larangan #[allow], #[ignore], @Ignore, dan float di ata-core..."
+  "${ROOT}/scripts/cek-aturan-kode.sh"
+
+  echo "==> [9/10] Memeriksa agar file migrasi database lama tidak diedit atau dihapus..."
+  "${ROOT}/scripts/cek-migrasi-lama.sh"
+
+  echo "==> [10/10] Memeriksa skrip shell dengan shellcheck..."
+  local skrip_sh=("${ROOT}/gate.sh" "${ROOT}/server/terapkan_migrasi.sh" "${ROOT}/server/tests/uji_skema_pg.sh" "${ROOT}"/scripts/*.sh)
+  shellcheck "${skrip_sh[@]}"
 
   echo "==> GATE PENUH HIJAU"
 }
