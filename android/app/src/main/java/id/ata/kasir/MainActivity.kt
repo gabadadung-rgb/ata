@@ -137,6 +137,46 @@ class MainActivity : ComponentActivity() {
                                         modifier = Modifier.padding(innerPadding),
                                     )
 
+                                    FfiScreen.JUAL -> LayarJual(
+                                        state = s.viewState,
+                                        sibuk = s.sibuk,
+                                        pesanError = s.pesanError,
+                                        versiCore = versi,
+                                        onMuatDaftarAwal = {
+                                            scope.launch { viewModel.cariProduk("", 0u) }
+                                        },
+                                        onPindaiBarcode = { kode ->
+                                            scope.launch { viewModel.pindaiBarcode(kode) }
+                                        },
+                                        onCariProduk = { query, page ->
+                                            scope.launch { viewModel.cariProduk(query, page) }
+                                        },
+                                        onTambahProduk = { productId ->
+                                            scope.launch { viewModel.tambahProduk(productId) }
+                                        },
+                                        onUbahJumlah = { lineNo, qtyMilli, revision ->
+                                            scope.launch {
+                                                viewModel.ubahJumlahBaris(lineNo, qtyMilli, revision)
+                                            }
+                                        },
+                                        onHapusBaris = { lineNo, revision ->
+                                            scope.launch { viewModel.hapusBaris(lineNo, revision) }
+                                        },
+                                        onTahanKeranjang = { cartId, revision ->
+                                            scope.launch { viewModel.tahanKeranjang(cartId, revision) }
+                                        },
+                                        onLanjutkanKeranjang = { cartId, revision ->
+                                            scope.launch { viewModel.lanjutkanKeranjang(cartId, revision) }
+                                        },
+                                        onBatalkanKeranjang = { cartId, revision ->
+                                            scope.launch { viewModel.batalkanKeranjang(cartId, revision) }
+                                        },
+                                        onLogout = {
+                                            scope.launch { viewModel.logout() }
+                                        },
+                                        modifier = Modifier.padding(innerPadding),
+                                    )
+
                                     else -> LayarSesiTerbuka(
                                         state = s.viewState,
                                         sibuk = s.sibuk,
@@ -158,7 +198,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun HeaderMerek(
+internal fun HeaderMerek(
     online: Boolean,
     storeCode: String? = null,
     deviceCode: String? = null,
@@ -230,7 +270,7 @@ private fun HeaderMerek(
 }
 
 @Composable
-private fun PillStatus(
+internal fun PillStatus(
     teks: String,
     warnaBg: androidx.compose.ui.graphics.Color,
     warnaBorder: androidx.compose.ui.graphics.Color,
@@ -264,7 +304,7 @@ private fun PillStatus(
 }
 
 @Composable
-private fun KartuUtama(
+internal fun KartuUtama(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
@@ -285,7 +325,7 @@ private fun KartuUtama(
 }
 
 @Composable
-private fun BannerError(pesan: String) {
+internal fun BannerError(pesan: String) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(10.dp),
@@ -346,7 +386,7 @@ private fun TombolUtama(
 }
 
 @Composable
-private fun TombolSekunder(
+internal fun TombolSekunder(
     teks: String,
     enabled: Boolean,
     onClick: () -> Unit,
@@ -373,7 +413,7 @@ private fun TombolSekunder(
 }
 
 @Composable
-private fun FooterKeamanan(versiCore: String) {
+internal fun FooterKeamanan(versiCore: String) {
     Text(
         text = "Penyimpanan lokal terenkripsi  ·  ata-core $versiCore",
         color = AtaColors.SubtleText,
@@ -889,7 +929,7 @@ private fun LayarSesiTerbuka(
 }
 
 @Composable
-private fun BarisRingkasan(
+internal fun BarisRingkasan(
     label: String,
     nilai: String,
     tebal: Boolean = false,
@@ -915,7 +955,7 @@ private fun BarisRingkasan(
 }
 
 @Composable
-private fun warnaFieldMatte() = OutlinedTextFieldDefaults.colors(
+internal fun warnaFieldMatte() = OutlinedTextFieldDefaults.colors(
     focusedBorderColor = AtaColors.Charcoal,
     unfocusedBorderColor = AtaColors.Border,
     disabledBorderColor = AtaColors.Border,
@@ -945,7 +985,7 @@ private fun formatTanggalBisnis(nilai: UInt?): String {
 /**
  * Hanya pemformatan teks ribuan tanpa perhitungan uang apa pun.
  */
-private fun formatAngkaRibuan(nilai: Long): String {
+internal fun formatAngkaRibuan(nilai: Long): String {
     val negatif = nilai < 0L
     val teks = if (negatif) nilai.toString().removePrefix("-") else nilai.toString()
     val sb = StringBuilder()

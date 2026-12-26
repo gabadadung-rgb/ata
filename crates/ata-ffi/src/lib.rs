@@ -9,10 +9,12 @@ use std::path::Path;
 use std::sync::Arc;
 
 use ata_core::db::KunciDb;
+use ata_core::penjualan::StatusKeranjang;
 use ata_core::sesi::Peran;
 use ata_core::ui::{
-    Action, AlertCode, AlertItem, AlertLevel, CashierView, MesinKasir, PembuatId, Screen,
-    SessionView, SumberJam, SyncView, UiError, UiErrorCode, UserSummary, ViewState,
+    Action, AlertCode, AlertItem, AlertLevel, CartLineView, CartView, CashierView, HeldCartSummary,
+    MesinKasir, PembuatId, Screen, SearchItemView, SearchView, SessionView, SumberJam, SyncView,
+    UiError, UiErrorCode, UserSummary, ViewState,
 };
 
 uniffi::setup_scaffolding!();
@@ -184,13 +186,118 @@ impl fmt::Display for FfiUiError {
 
 impl std::error::Error for FfiUiError {}
 
-/// Aksi UI tahap tugas `2.2` (Masuk, Keluar, Buka kasir, Navigasi).
+/// Aksi UI tahap tugas `2.2`–`2.3` (Masuk, Buka kasir, Jual, dan kelola keranjang).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum FfiAction {
-    Login { user_id: Vec<u8>, pin: String },
+    Login {
+        user_id: Vec<u8>,
+        pin: String,
+    },
     Logout,
-    OpenSession { opening_cash: i64 },
-    Navigate { screen: FfiScreen },
+    OpenSession {
+        opening_cash: i64,
+    },
+    Navigate {
+        screen: FfiScreen,
+    },
+    Scan {
+        barcode: String,
+    },
+    Search {
+        query: String,
+        page: u32,
+    },
+    AddItem {
+        product_id: Vec<u8>,
+        qty_milli: i64,
+    },
+    SetQty {
+        line_no: i64,
+        qty_milli: i64,
+        revision: i64,
+    },
+    RemoveLine {
+        line_no: i64,
+        revision: i64,
+    },
+    HoldCart {
+        cart_id: Vec<u8>,
+        revision: i64,
+    },
+    ResumeCart {
+        cart_id: Vec<u8>,
+        revision: i64,
+    },
+    DropCart {
+        cart_id: Vec<u8>,
+        revision: i64,
+    },
+}
+
+/// Status keranjang yang diekspor ke UI platform.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiStatusKeranjang {
+    Open,
+    Held,
+    Paid,
+    Dropped,
+}
+
+/// Satu baris barang di dalam [`FfiCartView`].
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiCartLineView {
+    pub line_no: i64,
+    pub product_id: Vec<u8>,
+    pub name: String,
+    pub qty_milli: i64,
+    pub unit_price: i64,
+    pub discount: i64,
+    pub gross_amount: i64,
+    pub line_total: i64,
+}
+
+/// Keadaan keranjang aktif yang seluruh nilainya sudah dihitung oleh `ata-core`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiCartView {
+    pub cart_id: Vec<u8>,
+    pub sale_id: Vec<u8>,
+    pub revision: i64,
+    pub state: FfiStatusKeranjang,
+    pub lines: Vec<FfiCartLineView>,
+    pub subtotal: i64,
+    pub discount_line: i64,
+    pub discount_cart: i64,
+    pub total_discount: i64,
+    pub tax: i64,
+    pub total: i64,
+}
+
+/// Ringkasan keranjang yang sedang ditahan (`held`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiHeldCartSummary {
+    pub cart_id: Vec<u8>,
+    pub revision: i64,
+    pub line_count: u32,
+    pub total: i64,
+}
+
+/// Satu item hasil pencarian produk.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiSearchItemView {
+    pub product_id: Vec<u8>,
+    pub sku: String,
+    pub name: String,
+    pub price: Option<i64>,
+}
+
+/// Satu halaman hasil pencarian produk.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiSearchView {
+    pub query: String,
+    pub page: u32,
+    pub page_size: u32,
+    pub has_next: bool,
+    pub items: Vec<FfiSearchItemView>,
 }
 
 /// Ringkasan pengguna aktif untuk layar Masuk (tanpa `pin_hash`).
@@ -238,6 +345,9 @@ pub struct FfiViewState {
     pub users: Vec<FfiUserSummary>,
     pub cashier: Option<FfiCashierView>,
     pub session: Option<FfiSessionView>,
+    pub cart: Option<FfiCartView>,
+    pub held_carts: Vec<FfiHeldCartSummary>,
+    pub search: FfiSearchView,
     pub sync: FfiSyncView,
     pub alerts: Vec<FfiAlertItem>,
 }
@@ -306,18 +416,44 @@ impl FfiMesinKasir {
     /// Mengembalikan [`FfiUiError`] bila masukan tidak valid atau aturan `ata-core` menolak aksi.
     pub fn dispatch(&self, action: FfiAction) -> Result<FfiViewState, FfiUiError> {
         let core_action = match action {
-            FfiAction::Login { user_id, pin } => {
-                let uid = <[u8; 16]>::try_from(user_id.as_slice()).map_err(|_| {
-                    FfiUiError::dari(
-                        FfiUiErrorCode::InvalidInput,
-                        Some("user_id_harus_16_byte".to_owned()),
-                    )
-                })?;
-                Action::Login { user_id: uid, pin }
-            }
+            FfiAction::Login { user_id, pin } => Action::Login {
+                user_id: parse_id_16(&user_id, "user_id_harus_16_byte")?,
+                pin,
+            },
             FfiAction::Logout => Action::Logout,
             FfiAction::OpenSession { opening_cash } => Action::OpenSession { opening_cash },
             FfiAction::Navigate { screen } => Action::Navigate(peta_screen_ke_core(screen)),
+            FfiAction::Scan { barcode } => Action::Scan { barcode },
+            FfiAction::Search { query, page } => Action::Search { query, page },
+            FfiAction::AddItem {
+                product_id,
+                qty_milli,
+            } => Action::AddItem {
+                product_id: parse_id_16(&product_id, "product_id_harus_16_byte")?,
+                qty_milli,
+            },
+            FfiAction::SetQty {
+                line_no,
+                qty_milli,
+                revision,
+            } => Action::SetQty {
+                line_no,
+                qty_milli,
+                revision,
+            },
+            FfiAction::RemoveLine { line_no, revision } => Action::RemoveLine { line_no, revision },
+            FfiAction::HoldCart { cart_id, revision } => Action::HoldCart {
+                cart_id: parse_id_16(&cart_id, "cart_id_harus_16_byte")?,
+                revision,
+            },
+            FfiAction::ResumeCart { cart_id, revision } => Action::ResumeCart {
+                cart_id: parse_id_16(&cart_id, "cart_id_harus_16_byte")?,
+                revision,
+            },
+            FfiAction::DropCart { cart_id, revision } => Action::DropCart {
+                cart_id: parse_id_16(&cart_id, "cart_id_harus_16_byte")?,
+                revision,
+            },
         };
 
         self.mesin
@@ -325,6 +461,11 @@ impl FfiMesinKasir {
             .map(peta_view_state)
             .map_err(peta_error)
     }
+}
+
+fn parse_id_16(bytes: &[u8], kode_detail: &'static str) -> Result<[u8; 16], FfiUiError> {
+    <[u8; 16]>::try_from(bytes)
+        .map_err(|_| FfiUiError::dari(FfiUiErrorCode::InvalidInput, Some(kode_detail.to_owned())))
 }
 
 #[cfg(feature = "dev-seed")]
@@ -365,8 +506,77 @@ fn peta_view_state(s: ViewState) -> FfiViewState {
         users: s.users.into_iter().map(peta_user).collect(),
         cashier: s.cashier.map(peta_cashier),
         session: s.session.map(peta_session),
+        cart: s.cart.map(peta_cart),
+        held_carts: s.held_carts.into_iter().map(peta_held_cart).collect(),
+        search: peta_search(s.search),
         sync: peta_sync(s.sync),
         alerts: s.alerts.into_iter().map(peta_alert).collect(),
+    }
+}
+
+const fn peta_status_keranjang(s: StatusKeranjang) -> FfiStatusKeranjang {
+    match s {
+        StatusKeranjang::Open => FfiStatusKeranjang::Open,
+        StatusKeranjang::Held => FfiStatusKeranjang::Held,
+        StatusKeranjang::Paid => FfiStatusKeranjang::Paid,
+        StatusKeranjang::Dropped => FfiStatusKeranjang::Dropped,
+    }
+}
+
+fn peta_cart_line(l: CartLineView) -> FfiCartLineView {
+    FfiCartLineView {
+        line_no: l.line_no,
+        product_id: l.product_id.to_vec(),
+        name: l.name,
+        qty_milli: l.qty_milli,
+        unit_price: l.unit_price,
+        discount: l.discount,
+        gross_amount: l.gross_amount,
+        line_total: l.line_total,
+    }
+}
+
+fn peta_cart(c: CartView) -> FfiCartView {
+    FfiCartView {
+        cart_id: c.cart_id.to_vec(),
+        sale_id: c.sale_id.to_vec(),
+        revision: c.revision,
+        state: peta_status_keranjang(c.state),
+        lines: c.lines.into_iter().map(peta_cart_line).collect(),
+        subtotal: c.subtotal,
+        discount_line: c.discount_line,
+        discount_cart: c.discount_cart,
+        total_discount: c.total_discount,
+        tax: c.tax,
+        total: c.total,
+    }
+}
+
+fn peta_held_cart(h: HeldCartSummary) -> FfiHeldCartSummary {
+    FfiHeldCartSummary {
+        cart_id: h.cart_id.to_vec(),
+        revision: h.revision,
+        line_count: h.line_count,
+        total: h.total,
+    }
+}
+
+fn peta_search_item(item: SearchItemView) -> FfiSearchItemView {
+    FfiSearchItemView {
+        product_id: item.product_id.to_vec(),
+        sku: item.sku,
+        name: item.name,
+        price: item.price,
+    }
+}
+
+fn peta_search(s: SearchView) -> FfiSearchView {
+    FfiSearchView {
+        query: s.query,
+        page: s.page,
+        page_size: s.page_size,
+        has_next: s.has_next,
+        items: s.items.into_iter().map(peta_search_item).collect(),
     }
 }
 
