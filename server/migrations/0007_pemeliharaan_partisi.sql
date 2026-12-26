@@ -48,10 +48,10 @@ BEGIN
   END IF;
 
   EXECUTE format(
-    'CREATE TABLE IF NOT EXISTS %I PARTITION OF %I FOR VALUES FROM (%L) TO (%L)',
+    'CREATE TABLE IF NOT EXISTS public.%I PARTITION OF public.%I FOR VALUES FROM (%L) TO (%L)',
     v_name, p_table, v_start, v_end
   );
-  EXECUTE format('REVOKE ALL ON TABLE %I FROM PUBLIC, ata_app, ata_outbox, ata_maint', v_name);
+  EXECUTE format('REVOKE ALL ON TABLE public.%I FROM PUBLIC, ata_app, ata_outbox, ata_maint', v_name);
 END;
 $$;
 
@@ -72,10 +72,10 @@ BEGIN
   END IF;
 
   EXECUTE format(
-    'CREATE TABLE IF NOT EXISTS %I PARTITION OF %I FOR VALUES FROM (%L) TO (%L)',
+    'CREATE TABLE IF NOT EXISTS public.%I PARTITION OF public.%I FOR VALUES FROM (%L) TO (%L)',
     v_name, p_table, v_start, v_end
   );
-  EXECUTE format('REVOKE ALL ON TABLE %I FROM PUBLIC, ata_app, ata_outbox, ata_maint', v_name);
+  EXECUTE format('REVOKE ALL ON TABLE public.%I FROM PUBLIC, ata_app, ata_outbox, ata_maint', v_name);
 END;
 $$;
 
@@ -96,10 +96,10 @@ BEGIN
   END IF;
 
   EXECUTE format(
-    'CREATE TABLE IF NOT EXISTS %I PARTITION OF %I FOR VALUES FROM (%L) TO (%L)',
+    'CREATE TABLE IF NOT EXISTS public.%I PARTITION OF public.%I FOR VALUES FROM (%L) TO (%L)',
     v_name, p_table, v_start, v_end
   );
-  EXECUTE format('REVOKE ALL ON TABLE %I FROM PUBLIC, ata_app, ata_outbox, ata_maint', v_name);
+  EXECUTE format('REVOKE ALL ON TABLE public.%I FROM PUBLIC, ata_app, ata_outbox, ata_maint', v_name);
 END;
 $$;
 
