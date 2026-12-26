@@ -13,9 +13,9 @@ use ata_core::penjualan::StatusKeranjang;
 use ata_core::sesi::Peran;
 use ata_core::ui::{
     Action, AlertCode, AlertItem, AlertLevel, CartLineView, CartView, CashierView, HeldCartSummary,
-    MesinKasir, PaymentView, PembuatId, PrintJobView, ReceiptLineView, Screen, SearchItemView,
-    SearchView, SessionView, StatusCetak, SumberJam, SyncView, UiError, UiErrorCode, UserSummary,
-    ViewState,
+    LastCloseView, MesinKasir, PaymentView, PembuatId, PrintJobView, ReceiptLineView, Screen,
+    SearchItemView, SearchView, SessionView, StatusCetak, SumberJam, SyncView, UiError,
+    UiErrorCode, UserSummary, ViewState,
 };
 
 uniffi::setup_scaffolding!();
@@ -187,7 +187,7 @@ impl fmt::Display for FfiUiError {
 
 impl std::error::Error for FfiUiError {}
 
-/// Aksi UI tahap tugas `2.2`–`2.4` (Masuk, Buka kasir, Jual, keranjang, dan Bayar tunai).
+/// Aksi UI tahap tugas `2.2`–`2.5` (Masuk, Buka kasir, Jual, keranjang, Bayar tunai, dan Tutup kasir).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum FfiAction {
     Login {
@@ -237,6 +237,10 @@ pub enum FfiAction {
         cart_id: Vec<u8>,
         revision: i64,
         paid: i64,
+    },
+    CloseSession {
+        counted_cash: i64,
+        deposited_cash: i64,
     },
 }
 
@@ -333,6 +337,16 @@ pub struct FfiSessionView {
     pub expected_cash: i64,
 }
 
+/// Ringkasan hasil tutup kasir terakhir (seluruh nilai dihitung oleh `ata-core`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiLastCloseView {
+    pub session_id: Vec<u8>,
+    pub expected_cash: i64,
+    pub counted_cash: i64,
+    pub difference: i64,
+    pub deposited_cash: i64,
+}
+
 /// Status sinkronisasi saat ini.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiSyncView {
@@ -394,6 +408,7 @@ pub struct FfiViewState {
     pub users: Vec<FfiUserSummary>,
     pub cashier: Option<FfiCashierView>,
     pub session: Option<FfiSessionView>,
+    pub last_close: Option<FfiLastCloseView>,
     pub cart: Option<FfiCartView>,
     pub held_carts: Vec<FfiHeldCartSummary>,
     pub payment: Option<FfiPaymentView>,
@@ -514,6 +529,13 @@ impl FfiMesinKasir {
                 revision,
                 paid,
             },
+            FfiAction::CloseSession {
+                counted_cash,
+                deposited_cash,
+            } => Action::CloseSession {
+                counted_cash,
+                deposited_cash,
+            },
         };
 
         self.mesin
@@ -566,6 +588,7 @@ fn peta_view_state(s: ViewState) -> FfiViewState {
         users: s.users.into_iter().map(peta_user).collect(),
         cashier: s.cashier.map(peta_cashier),
         session: s.session.map(peta_session),
+        last_close: s.last_close.map(peta_last_close),
         cart: s.cart.map(peta_cart),
         held_carts: s.held_carts.into_iter().map(peta_held_cart).collect(),
         payment: s.payment.map(peta_payment),
@@ -740,6 +763,16 @@ fn peta_session(s: SessionView) -> FfiSessionView {
         business_date: s.business_date,
         opening_cash: s.opening_cash,
         expected_cash: s.expected_cash,
+    }
+}
+
+fn peta_last_close(c: LastCloseView) -> FfiLastCloseView {
+    FfiLastCloseView {
+        session_id: c.session_id.to_vec(),
+        expected_cash: c.expected_cash,
+        counted_cash: c.counted_cash,
+        difference: c.difference,
+        deposited_cash: c.deposited_cash,
     }
 }
 
