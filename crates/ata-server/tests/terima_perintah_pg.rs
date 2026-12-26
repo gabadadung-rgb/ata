@@ -219,11 +219,7 @@ async fn siapkan_fixture(admin: &tokio_postgres::Client, suffix: &str) -> Fixtur
         .expect("gagal insert product");
     // Pastikan partisi hari ini tersedia untuk command_log, outbox, dan buku besar.
     client_tx
-        .batch_execute(
-            "SELECT ata_buat_partisi_bulan(CURRENT_DATE); \
-             SELECT ata_buat_partisi_minggu_command_log(now()); \
-             SELECT ata_buat_partisi_hari_outbox(now());",
-        )
+        .batch_execute("SELECT ata_ensure_partitions((now() AT TIME ZONE 'UTC')::date);")
         .await
         .expect("gagal memastikan partisi tersedia");
     client_tx
@@ -238,13 +234,6 @@ async fn siapkan_fixture(admin: &tokio_postgres::Client, suffix: &str) -> Fixtur
         user_id,
         product_id,
     }
-}
-
-fn tanggal_bisnis_hari_ini() -> u32 {
-    // Ambil YYYYMMDD dari jam UTC saat ini memakai perhitungan sederhana melalui chrono?
-    // Tidak perlu crate baru: pakai nilai tetap yang selalu punya partisi?
-    // Kita akan meminta CURRENT_DATE dari PostgreSQL di fungsi tes agar selalu cocok!
-    20261226
 }
 
 async fn ambil_tanggal_bisnis_db(admin: &tokio_postgres::Client) -> u32 {

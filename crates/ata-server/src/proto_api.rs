@@ -153,14 +153,12 @@ pub fn encode_hex(bytes: &[u8]) -> String {
 /// Mengubah string heksadesimal (huruf besar atau kecil) menjadi `Vec<u8>`.
 pub fn decode_hex(input: &str) -> Result<Vec<u8>, String> {
     let bytes = input.as_bytes();
-    if bytes.len() % 2 != 0 {
+    let (pasangan_semua, sisa) = bytes.as_chunks::<2>();
+    if !sisa.is_empty() {
         return Err("panjang teks hex harus genap".to_owned());
     }
-    let mut hasil = Vec::with_capacity(bytes.len() / 2);
-    for pasangan in bytes.chunks_exact(2) {
-        let (Some(&b1), Some(&b2)) = (pasangan.first(), pasangan.get(1)) else {
-            return Err("pasangan hex tidak lengkap".to_owned());
-        };
+    let mut hasil = Vec::with_capacity(pasangan_semua.len());
+    for &[b1, b2] in pasangan_semua {
         let n1 = nilai_nibble(b1)?;
         let n2 = nilai_nibble(b2)?;
         hasil.push((n1 << 4) | n2);
