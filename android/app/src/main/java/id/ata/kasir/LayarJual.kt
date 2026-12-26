@@ -116,17 +116,22 @@ internal fun LayarJual(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(
+                horizontal = if (maxHeight < 500.dp) 12.dp else 14.dp,
+                vertical = if (maxHeight < 500.dp) 6.dp else 10.dp,
+            ),
     ) {
         val layarLebar = maxWidth >= 600.dp
+        val modePendek = maxHeight < 500.dp
 
         Column(
             modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(if (modePendek) 6.dp else 10.dp),
         ) {
             HeaderJualRingkas(
                 state = state,
                 sibuk = sibuk,
+                modePendek = modePendek,
                 onTutupKasir = onTutupKasir,
                 onBukaPilihTema = onBukaPilihTema,
                 onLogout = onLogout,
@@ -142,13 +147,13 @@ internal fun LayarJual(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (modePendek) 10.dp else 12.dp),
                 ) {
                     Column(
                         modifier = Modifier
                             .weight(0.40f)
                             .fillMaxHeight(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (modePendek) 6.dp else 10.dp),
                     ) {
                         BilahPencarianTerpadu(
                             teksCari = teksCari,
@@ -166,6 +171,7 @@ internal fun LayarJual(
                                 onTambahProduk(productId)
                             },
                             modeTablet = true,
+                            modePendek = modePendek,
                             modifier = Modifier.weight(1f),
                         )
 
@@ -182,6 +188,7 @@ internal fun LayarJual(
                     PanelKeranjangDominan(
                         cart = state.cart,
                         sibuk = sibuk,
+                        modePendek = modePendek,
                         onUbahJumlah = onUbahJumlah,
                         onHapusBaris = onHapusBaris,
                         onTahanKeranjang = onTahanKeranjang,
@@ -212,6 +219,7 @@ internal fun LayarJual(
                         onTambahProduk(productId)
                     },
                     modeTablet = false,
+                    modePendek = modePendek,
                     modifier = Modifier.fillMaxWidth(),
                 )
 
@@ -227,6 +235,7 @@ internal fun LayarJual(
                 PanelKeranjangDominan(
                     cart = state.cart,
                     sibuk = sibuk,
+                    modePendek = modePendek,
                     onUbahJumlah = onUbahJumlah,
                     onHapusBaris = onHapusBaris,
                     onTahanKeranjang = onTahanKeranjang,
@@ -238,11 +247,13 @@ internal fun LayarJual(
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-            ) {
-                FooterKeamanan(versiCore)
+            if (!modePendek) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    FooterKeamanan(versiCore)
+                }
             }
         }
     }
@@ -252,10 +263,14 @@ internal fun LayarJual(
 private fun HeaderJualRingkas(
     state: FfiViewState,
     sibuk: Boolean,
+    modePendek: Boolean,
     onTutupKasir: () -> Unit,
     onBukaPilihTema: () -> Unit,
     onLogout: () -> Unit,
 ) {
+    val ukuranLogo = if (modePendek) 30.dp else 34.dp
+    val tinggiTombol = if (modePendek) 30.dp else 34.dp
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -268,15 +283,15 @@ private fun HeaderJualRingkas(
         ) {
             Box(
                 modifier = Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .size(ukuranLogo)
+                    .clip(RoundedCornerShape(if (modePendek) 8.dp else 10.dp))
                     .background(AtaColors.Accent),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = "A",
                     color = AtaColors.White,
-                    fontSize = 16.sp,
+                    fontSize = if (modePendek) 14.sp else 16.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
             }
@@ -288,7 +303,7 @@ private fun HeaderJualRingkas(
                     Text(
                         text = state.storeCode.ifBlank { "Ata Kasir" },
                         color = AtaColors.Ink,
-                        fontSize = 15.sp,
+                        fontSize = if (modePendek) 14.sp else 15.sp,
                         fontWeight = FontWeight.SemiBold,
                         letterSpacing = (-0.2).sp,
                         maxLines = 1,
@@ -323,7 +338,7 @@ private fun HeaderJualRingkas(
                 shape = RoundedCornerShape(10.dp),
                 border = BorderStroke(1.dp, AtaColors.AccentBorder),
                 contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp),
-                modifier = Modifier.height(34.dp),
+                modifier = Modifier.height(tinggiTombol),
             ) {
                 Text(
                     text = "Tutup",
@@ -338,7 +353,7 @@ private fun HeaderJualRingkas(
                 shape = RoundedCornerShape(10.dp),
                 border = BorderStroke(1.dp, AtaColors.Border),
                 contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp),
-                modifier = Modifier.height(34.dp),
+                modifier = Modifier.height(tinggiTombol),
             ) {
                 Text(text = "Keluar", color = AtaColors.Ink, fontSize = 12.sp, fontWeight = FontWeight.Medium)
             }
@@ -389,13 +404,19 @@ private fun BilahPencarianTerpadu(
     onCariProduk: (String, UInt) -> Unit,
     onTambahProduk: (ByteArray) -> Unit,
     modeTablet: Boolean,
+    modePendek: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val sedangMencari = teksCari.trim().isNotEmpty()
+    val placeholderTeks = if (modePendek || modeTablet) {
+        "Scan / cari barang..."
+    } else {
+        "Scan barcode atau cari barang..."
+    }
 
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(if (modePendek) 6.dp else 8.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -407,9 +428,11 @@ private fun BilahPencarianTerpadu(
                 onValueChange = onUbahCari,
                 placeholder = {
                     Text(
-                        text = "Scan barcode atau cari barang...",
+                        text = placeholderTeks,
                         color = AtaColors.SubtleText,
                         fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 },
                 trailingIcon = {
@@ -442,7 +465,7 @@ private fun BilahPencarianTerpadu(
             )
             Surface(
                 modifier = Modifier
-                    .height(54.dp)
+                    .height(if (modePendek) 48.dp else 54.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .clickable(enabled = !sibuk, onClick = onBukaKamera),
                 shape = RoundedCornerShape(14.dp),
@@ -450,7 +473,7 @@ private fun BilahPencarianTerpadu(
                 border = BorderStroke(1.dp, AtaColors.AccentBorder),
             ) {
                 Box(
-                    modifier = Modifier.padding(horizontal = 14.dp),
+                    modifier = Modifier.padding(horizontal = if (modePendek) 11.dp else 14.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -632,6 +655,7 @@ private fun KontrolHalamanCari(
 private fun PanelKeranjangDominan(
     cart: FfiCartView?,
     sibuk: Boolean,
+    modePendek: Boolean = false,
     onUbahJumlah: (Long, Long, Long) -> Unit,
     onHapusBaris: (Long, Long) -> Unit,
     onTahanKeranjang: (ByteArray, Long) -> Unit,
@@ -649,8 +673,8 @@ private fun PanelKeranjangDominan(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(if (modePendek) 10.dp else 14.dp),
+            verticalArrangement = Arrangement.spacedBy(if (modePendek) 6.dp else 10.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -664,7 +688,7 @@ private fun PanelKeranjangDominan(
                     Text(
                         text = "Keranjang",
                         color = AtaColors.Ink,
-                        fontSize = 15.sp,
+                        fontSize = if (modePendek) 14.sp else 15.sp,
                         fontWeight = FontWeight.SemiBold,
                         letterSpacing = (-0.2).sp,
                     )
@@ -685,13 +709,13 @@ private fun PanelKeranjangDominan(
                             shape = RoundedCornerShape(8.dp),
                             border = BorderStroke(1.dp, AtaColors.Border),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                            modifier = Modifier.height(30.dp),
+                            modifier = Modifier.height(if (modePendek) 28.dp else 30.dp),
                         ) {
                             Text(text = "Tahan", color = AtaColors.Ink, fontSize = 11.sp, fontWeight = FontWeight.Medium)
                         }
                         Surface(
                             modifier = Modifier
-                                .height(30.dp)
+                                .height(if (modePendek) 28.dp else 30.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable(enabled = !sibuk) {
                                     onBatalkanKeranjang(cart.cartId, cart.revision)
@@ -740,7 +764,7 @@ private fun PanelKeranjangDominan(
                         .fillMaxWidth()
                         .weight(1f)
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (modePendek) 6.dp else 10.dp),
                 ) {
                     cart.lines.forEachIndexed { idx, line ->
                         if (idx > 0) HorizontalDivider(color = AtaColors.Border)
@@ -768,62 +792,117 @@ private fun PanelKeranjangDominan(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column {
-                    Text(
-                        text = "Total belanja",
-                        color = AtaColors.Muted,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    if (cart != null && cart.lines.isNotEmpty()) {
+            if (modePendek) {
+                // Mode layar mendatar/pendek: gabungkan Total dan tombol Bayar dalam satu baris
+                // agar ruang daftar barang di keranjang tetap lega dan terlihat utuh.
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "${cart.lines.size} baris barang",
-                            color = AtaColors.SubtleText,
+                            text = if (cart != null && cart.lines.isNotEmpty()) {
+                                "Total · ${cart.lines.size} baris"
+                            } else {
+                                "Total belanja"
+                            },
+                            color = AtaColors.Muted,
                             fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "Rp ${formatAngkaRibuan(cart?.total ?: 0L)}",
+                            color = AtaColors.Ink,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.4).sp,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Button(
+                        onClick = onBayar,
+                        enabled = !sibuk && cart != null && cart.lines.isNotEmpty(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = AtaColors.Accent,
+                            contentColor = AtaColors.White,
+                            disabledContainerColor = AtaColors.DisabledBg,
+                            disabledContentColor = AtaColors.DisabledText,
+                        ),
+                        elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp),
+                        modifier = Modifier.height(44.dp),
+                    ) {
+                        Text(
+                            text = "Bayar Sekarang",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
                         )
                     }
                 }
-                Text(
-                    text = "Rp ${formatAngkaRibuan(cart?.total ?: 0L)}",
-                    color = AtaColors.Ink,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.5).sp,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                )
-            }
-
-            Button(
-                onClick = onBayar,
-                enabled = !sibuk && cart != null && cart.lines.isNotEmpty(),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = AtaColors.Accent,
-                    contentColor = AtaColors.White,
-                    disabledContainerColor = AtaColors.DisabledBg,
-                    disabledContentColor = AtaColors.DisabledText,
-                ),
-                elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp),
-            ) {
-                val labelTombol = if (cart != null && cart.lines.isNotEmpty()) {
-                    "Bayar Sekarang  ·  Rp ${formatAngkaRibuan(cart.total)}"
-                } else {
-                    "Bayar Sekarang"
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column {
+                        Text(
+                            text = "Total belanja",
+                            color = AtaColors.Muted,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        if (cart != null && cart.lines.isNotEmpty()) {
+                            Text(
+                                text = "${cart.lines.size} baris barang",
+                                color = AtaColors.SubtleText,
+                                fontSize = 11.sp,
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Rp ${formatAngkaRibuan(cart?.total ?: 0L)}",
+                        color = AtaColors.Ink,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.5).sp,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                    )
                 }
-                Text(
-                    text = labelTombol,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                )
+
+                Button(
+                    onClick = onBayar,
+                    enabled = !sibuk && cart != null && cart.lines.isNotEmpty(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AtaColors.Accent,
+                        contentColor = AtaColors.White,
+                        disabledContainerColor = AtaColors.DisabledBg,
+                        disabledContentColor = AtaColors.DisabledText,
+                    ),
+                    elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
+                ) {
+                    val labelTombol = if (cart != null && cart.lines.isNotEmpty()) {
+                        "Bayar Sekarang  ·  Rp ${formatAngkaRibuan(cart.total)}"
+                    } else {
+                        "Bayar Sekarang"
+                    }
+                    Text(
+                        text = labelTombol,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                    )
+                }
             }
         }
     }
