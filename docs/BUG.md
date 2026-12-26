@@ -137,9 +137,13 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Dampak:** **Sedang**; perangkat yang rusak/buggy atau dimodifikasi dapat mengirim angka total yang tidak seimbang dengan rincian barang dan pembayaran, sehingga berisiko menimbulkan selisih pada buku besar/jurnal akuntansi (`4B`).
 - **Pilihan perbaikan:** (A) Hitung ulang nilai baris dan total memakai fungsi uang `ata-core` di server; jika tidak cocok, tahan/karantina perintah untuk diperiksa manusia (sesuai prinsip tidak mengubah riwayat transaksi secara otomatis). (B) Catat selisih sebagai peringatan/karantina tanpa menolak data penjualan offline agar tetap tersimpan bukti aslinya.
 - **Keputusan pemilik:** Disetujui dengan **2C** (data rusak/mustahil dikarantina; selisih angka akhir termasuk `paid < total` non-negatif tetap diterima `200 ACCEPTED` + tanda periksa), **3B** (migrasi baru `0009_cart_discount_dan_review_uang.sql` menambah `sale.cart_discount` dan tabel `sale_amount_review_flag` dengan RLS `FORCE`, `ata_app` hanya `SELECT`/`INSERT`), field baru `int64 cart_discount = 9;` pada `SaleCompleteBody` (`format_version` tetap `1`), dan branch terpisah `fix/bug-0015-validasi-total-penjualan`.
-- **Status:** Sedang dikerjakan di branch `fix/bug-0015-validasi-total-penjualan`.
+- **Status:** Ditutup (diperbaiki pada branch `fix/bug-0015-validasi-total-penjualan`, diajukan ke `main` lewat pull request).
 - **Urutan pemasangan:** Terapkan migrasi `0009_cart_discount_dan_review_uang.sql` dan rilis server terlebih dahulu, **baru** perbarui aplikasi kasir agar mulai mengirim `cart_discount = 9`.
 - **Catatan alat tanda periksa:** Layar atau alat operator untuk melihat dan menyelesaikan isi tabel `sale_amount_review_flag` **belum ada**; dijadwalkan bersama alat operator karantina (`4.4`) dan wajib selesai sebelum pilot (`5.5`).
+- **Belum diuji:**
+  - `PAYMENT_SUM_MISMATCH` dan `CHANGE_DUE_MISMATCH` lewat HTTP PG 19 (baru diuji di unit test `validasi_uang_penjualan_bug0015`; yang diuji lewat HTTP adalah `TOTAL_MISMATCH` dan `PAID_LESS_THAN_TOTAL`).
+  - `qty_milli <= 0`, `cart_discount < 0`, `paid < 0`, `line.tax < 0`, `body.lines` kosong, dan overflow `i64` lewat HTTP PG 19 (baru diuji lewat unit test; yang diuji lewat HTTP adalah `payment.amount < 0`).
+  - Pesan lama yang memiliki diskon keranjang sebelum patch (byte lama tanpa field `9`) belum disimulasikan langsung lewat HTTP — diharapkan masuk `200 ACCEPTED` + `TOTAL_MISMATCH`.
 
 ## BUG-0016: Kolom `paid` dan `change_due` belum tersimpan di tabel `sale` PostgreSQL
 - **Gejala:** `SaleCompleteBody` mengirim `paid` (field 7) dan `change_due` (field 8) dan server menulisnya ke payload `outbox`, tetapi tabel `sale` di PostgreSQL (`0001_skema_inti.sql`) tidak memiliki kolom `paid` dan `change_due`.
