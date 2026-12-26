@@ -183,6 +183,80 @@ class KasirViewModel(
     }
 
     suspend fun logout() {
+        kirimAksi(FfiAction.Logout, "Gagal keluar akun.")
+    }
+
+    suspend fun pindaiBarcode(kode: String) {
+        val bersih = kode.trim()
+        if (bersih.isEmpty()) return
+        kirimAksi(FfiAction.Scan(barcode = bersih), "Gagal memindai barcode.")
+    }
+
+    suspend fun cariProduk(query: String, page: UInt) {
+        val saatIni = _state.value as? UiKasirState.Siap ?: return
+        val instance = mesin ?: return
+        val hasil = withContext(dispatcherIo) {
+            try {
+                Result.success(instance.dispatch(FfiAction.Search(query = query, page = page)))
+            } catch (e: FfiUiException) {
+                Result.failure(e)
+            }
+        }
+        val terbaru = _state.value as? UiKasirState.Siap ?: saatIni
+        hasil.onSuccess { viewState ->
+            _state.value = terbaru.copy(
+                viewState = viewState,
+                pesanError = null,
+            )
+        }.onFailure { err ->
+            val pesan = if (err is FfiUiException) terjemahkanError(err) else "Gagal mencari barang."
+            _state.value = terbaru.copy(pesanError = pesan)
+        }
+    }
+
+    suspend fun tambahProduk(productId: ByteArray, qtyMilli: Long = 1_000L) {
+        kirimAksi(
+            FfiAction.AddItem(productId = productId, qtyMilli = qtyMilli),
+            "Gagal menambahkan barang ke keranjang.",
+        )
+    }
+
+    suspend fun ubahJumlahBaris(lineNo: Long, qtyMilli: Long, revision: Long) {
+        kirimAksi(
+            FfiAction.SetQty(lineNo = lineNo, qtyMilli = qtyMilli, revision = revision),
+            "Gagal mengubah jumlah barang.",
+        )
+    }
+
+    suspend fun hapusBaris(lineNo: Long, revision: Long) {
+        kirimAksi(
+            FfiAction.RemoveLine(lineNo = lineNo, revision = revision),
+            "Gagal menghapus barang dari keranjang.",
+        )
+    }
+
+    suspend fun tahanKeranjang(cartId: ByteArray, revision: Long) {
+        kirimAksi(
+            FfiAction.HoldCart(cartId = cartId, revision = revision),
+            "Gagal menahan keranjang.",
+        )
+    }
+
+    suspend fun lanjutkanKeranjang(cartId: ByteArray, revision: Long) {
+        kirimAksi(
+            FfiAction.ResumeCart(cartId = cartId, revision = revision),
+            "Gagal melanjutkan keranjang.",
+        )
+    }
+
+    suspend fun batalkanKeranjang(cartId: ByteArray, revision: Long) {
+        kirimAksi(
+            FfiAction.DropCart(cartId = cartId, revision = revision),
+            "Gagal membatalkan keranjang.",
+        )
+    }
+
+    private suspend fun kirimAksi(action: FfiAction, pesanGagalDefault: String) {
         val saatIni = _state.value as? UiKasirState.Siap ?: return
         val instance = mesin ?: return
         if (saatIni.sibuk) return
@@ -190,7 +264,7 @@ class KasirViewModel(
         _state.value = saatIni.copy(sibuk = true, pesanError = null)
         val hasil = withContext(dispatcherIo) {
             try {
-                Result.success(instance.dispatch(FfiAction.Logout))
+                Result.success(instance.dispatch(action))
             } catch (e: FfiUiException) {
                 Result.failure(e)
             }
@@ -203,7 +277,7 @@ class KasirViewModel(
                 pesanError = null,
             )
         }.onFailure { err ->
-            val pesan = if (err is FfiUiException) terjemahkanError(err) else "Gagal keluar akun."
+            val pesan = if (err is FfiUiException) terjemahkanError(err) else pesanGagalDefault
             _state.value = saatIni.copy(
                 sibuk = false,
                 pesanError = pesan,
@@ -255,6 +329,15 @@ class KasirViewModel(
                 FfiUiErrorCode.UNAUTHORIZED -> "Silakan masuk terlebih dahulu."
                 FfiUiErrorCode.SESSION_ALREADY_OPEN -> "Sesi kasir sudah terbuka."
                 FfiUiErrorCode.NO_OPEN_SESSION -> "Belum ada sesi kasir yang terbuka."
+                FfiUiErrorCode.STALE_CART -> "Keranjang sudah berubah. Silakan ulangi tindakan Anda."
+                FfiUiErrorCode.CART_NOT_FOUND -> "Keranjang tidak ditemukan."
+                FfiUiErrorCode.CART_NOT_OPEN -> "Keranjang sedang tidak aktif."
+                FfiUiErrorCode.CART_NOT_HELD -> "Keranjang tidak dalam status ditahan."
+                FfiUiErrorCode.CART_EMPTY -> "Keranjang masih kosong."
+                FfiUiErrorCode.PRODUCT_NOT_FOUND -> "Barang atau barcode tidak ditemukan."
+                FfiUiErrorCode.PRODUCT_INACTIVE -> "Barang sedang tidak aktif."
+                FfiUiErrorCode.PRICE_NOT_FOUND -> "Harga aktif barang belum tersedia."
+                FfiUiErrorCode.ARITHMETIC_OVERFLOW -> "Nilai melebihi batas perhitungan aman."
                 FfiUiErrorCode.INVALID_INPUT -> "Masukan tidak valid. Periksa kembali nilai yang diisi."
                 FfiUiErrorCode.DEVICE_NOT_READY -> "Data perangkat belum siap."
                 FfiUiErrorCode.DB_ERROR -> "Penyimpanan lokal bermasalah. Data Anda tidak diubah."

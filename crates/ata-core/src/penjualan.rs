@@ -356,29 +356,56 @@ pub fn tambah_barang(
         return Err(ErrorPenjualan::HargaTidakDitemukan);
     };
 
-    // Validasi nilai baris lebih awal agar overflow/harga negatif langsung tertangkap.
-    let _ = hitung_nilai_baris(
-        JumlahMilli::dari_i64(input.qty_milli),
-        Rupiah::dari_i64(unit_price),
-    )?;
+    // Jika produk yang sama dengan harga sama (dan tanpa diskon baris) sudah ada di keranjang,
+    // gabungkan kuantitinya ke baris tersebut alih-alih membuat baris duplikat.
+    let baris_lama: Option<(i64, i64)> = tx
+        .query_row(
+            "SELECT line_no, qty_milli FROM cart_line
+             WHERE cart_id = ?1 AND product_id = ?2 AND unit_price = ?3 AND discount = 0
+             ORDER BY line_no ASC
+             LIMIT 1",
+            (&input.cart_id[..], &input.product_id[..], unit_price),
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
 
-    let next_line_no: i64 = tx.query_row(
-        "SELECT COALESCE(MAX(line_no), 0) + 1 FROM cart_line WHERE cart_id = ?1",
-        [&input.cart_id[..]],
-        |r| r.get(0),
-    )?;
+    if let Some((line_no, qty_lama)) = baris_lama {
+        let qty_baru = qty_lama
+            .checked_add(input.qty_milli)
+            .ok_or(ErrorPenjualan::Uang(ErrorUang::Overflow))?;
+        let _ = hitung_nilai_baris(
+            JumlahMilli::dari_i64(qty_baru),
+            Rupiah::dari_i64(unit_price),
+        )?;
+        tx.execute(
+            "UPDATE cart_line SET qty_milli = ?1 WHERE cart_id = ?2 AND line_no = ?3",
+            (qty_baru, &input.cart_id[..], line_no),
+        )?;
+    } else {
+        // Validasi nilai baris lebih awal agar overflow/harga negatif langsung tertangkap.
+        let _ = hitung_nilai_baris(
+            JumlahMilli::dari_i64(input.qty_milli),
+            Rupiah::dari_i64(unit_price),
+        )?;
 
-    tx.execute(
-        "INSERT INTO cart_line (cart_id, line_no, product_id, qty_milli, unit_price, discount)
-         VALUES (?1, ?2, ?3, ?4, ?5, 0)",
-        (
-            &input.cart_id[..],
-            next_line_no,
-            &input.product_id[..],
-            input.qty_milli,
-            unit_price,
-        ),
-    )?;
+        let next_line_no: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(line_no), 0) + 1 FROM cart_line WHERE cart_id = ?1",
+            [&input.cart_id[..]],
+            |r| r.get(0),
+        )?;
+
+        tx.execute(
+            "INSERT INTO cart_line (cart_id, line_no, product_id, qty_milli, unit_price, discount)
+             VALUES (?1, ?2, ?3, ?4, ?5, 0)",
+            (
+                &input.cart_id[..],
+                next_line_no,
+                &input.product_id[..],
+                input.qty_milli,
+                unit_price,
+            ),
+        )?;
+    }
 
     naikkan_revisi(&tx, &input.cart_id, header.revision)?;
     let info = baca_keranjang_tx(&tx, &input.cart_id)?;
