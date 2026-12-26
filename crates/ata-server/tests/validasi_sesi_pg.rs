@@ -306,6 +306,7 @@ fn buat_sale_tunai(
         total,
         paid: total,
         change_due: 0,
+        cart_discount: 0,
         lines: vec![SaleLine {
             line_no: 1,
             product_id: fx.product_id.as_bytes().to_vec(),
@@ -354,6 +355,7 @@ fn buat_sale_qris(
         total,
         paid: total,
         change_due: 0,
+        cart_discount: 0,
         lines: vec![SaleLine {
             line_no: 1,
             product_id: fx.product_id.as_bytes().to_vec(),

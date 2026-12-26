@@ -326,6 +326,7 @@ async fn bug0013_provider_ref_ganda_savepoint_dan_antrean_jalan_lagi() {
             total: 20_000,
             paid: 20_000,
             change_due: 0,
+            cart_discount: 0,
         },
         p1.hash,
     )
@@ -366,6 +367,7 @@ async fn bug0013_provider_ref_ganda_savepoint_dan_antrean_jalan_lagi() {
             total: 40_000,
             paid: 40_000,
             change_due: 0,
+            cart_discount: 0,
         },
         p2.hash,
     )
@@ -499,6 +501,7 @@ async fn bug0013_provider_ref_ganda_savepoint_dan_antrean_jalan_lagi() {
             total: 20_000,
             paid: 20_000,
             change_due: 0,
+            cart_discount: 0,
         },
         p3.hash,
     )
@@ -766,6 +769,7 @@ async fn bug0013_body_rusak_business_date_session_close_dan_efek_berantai() {
             total: 0,
             paid: 0,
             change_due: 0,
+            cart_discount: 0,
         },
         p_tgl_lama.hash,
     )
