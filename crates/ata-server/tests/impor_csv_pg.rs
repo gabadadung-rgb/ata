@@ -116,10 +116,19 @@ async fn buat_fixture_toko(admin: &tokio_postgres::Client, suffix: &str) -> Fixt
 }
 
 async fn pastikan_partisi(admin: &tokio_postgres::Client, tanggal: &str) {
+    // Hindari balapan `tuple concurrently updated` saat 4 tes paralel memanggil REVOKE partisi.
     admin
-        .execute("SELECT ata_ensure_partitions($1::text::date)", &[&tanggal])
+        .execute("SELECT pg_advisory_lock(340001)", &[])
         .await
-        .expect("gagal memastikan partisi");
+        .expect("gagal mengambil advisory lock partisi");
+    let hasil = admin
+        .execute("SELECT ata_ensure_partitions($1::text::date)", &[&tanggal])
+        .await;
+    admin
+        .execute("SELECT pg_advisory_unlock(340001)", &[])
+        .await
+        .expect("gagal melepas advisory lock partisi");
+    hasil.expect("gagal memastikan partisi");
 }
 
 #[tokio::test]
@@ -414,7 +423,11 @@ async fn isolasi_lintas_tenant_rls_dan_hak_minimum_ata_app() {
         .execute("UPDATE opening_stock_import SET qty = 999", &[])
         .await
         .expect_err("UPDATE opening_stock_import wajib ditolak");
-    assert!(upd_err.to_string().contains("permission denied"));
+    assert_eq!(
+        upd_err.as_db_error().map(|e| e.code()),
+        Some(&tokio_postgres::error::SqlState::INSUFFICIENT_PRIVILEGE),
+        "error UPDATE tidak sesuai: {upd_err:?}"
+    );
     sp.rollback().await.expect("rollback sp gagal");
 
     let sp2 = tx.savepoint("cek_delete").await.expect("savepoint gagal");
@@ -422,7 +435,11 @@ async fn isolasi_lintas_tenant_rls_dan_hak_minimum_ata_app() {
         .execute("DELETE FROM opening_stock_import", &[])
         .await
         .expect_err("DELETE opening_stock_import wajib ditolak");
-    assert!(del_err.to_string().contains("permission denied"));
+    assert_eq!(
+        del_err.as_db_error().map(|e| e.code()),
+        Some(&tokio_postgres::error::SqlState::INSUFFICIENT_PRIVILEGE),
+        "error DELETE tidak sesuai: {del_err:?}"
+    );
     sp2.rollback().await.expect("rollback sp2 gagal");
     tx.commit().await.expect("commit gagal");
 }
