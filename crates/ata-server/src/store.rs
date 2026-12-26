@@ -25,8 +25,8 @@ use crate::proto_api::{
 };
 use ata_core::perintah::{
     CashMoveBody, CashMoveCategory, CheckpointBody, CheckpointKind, CommandHeader, CommandType,
-    PANJANG_HASH, PaymentMethod, PerintahTersandi, SaleCompleteBody, SessionCloseBody,
-    SessionOpenBody, VERSI_FORMAT_V1, hash_awal, verifikasi_perintah,
+    ErrorPerintah, PANJANG_HASH, PaymentMethod, PerintahTersandi, SaleCompleteBody,
+    SessionCloseBody, SessionOpenBody, VERSI_FORMAT_V1, hash_awal, verifikasi_perintah,
 };
 use ata_core::sinkron_turun::proto::{DownlinkEnvelope, DownlinkPacket};
 use ata_core::sinkron_turun::{
@@ -115,7 +115,7 @@ impl StorePg {
         Self { pool }
     }
 
-    /// Memproses satu perintah sesuai alur `revisi 10.2` dan `teknis 2.4`.
+    /// Memproses satu perintah sesuai alur `revisi 10.2`, `teknis 2.4`, dan `BUG-0013`.
     pub async fn terima_perintah(
         &self,
         perintah: &PerintahMasuk,
@@ -123,38 +123,26 @@ impl StorePg {
         let header = CommandHeader::decode(perintah.header.as_slice())
             .map_err(|e| ErrorStore::MasukanTidakValid(format!("decode header gagal: {e}")))?;
 
-        if header.format_version != VERSI_FORMAT_V1 {
-            return Ok(BalasanPerintah::unsupported_version(header.format_version));
-        }
-
-        if header.device_seq == 0 {
-            return Err(ErrorStore::MasukanTidakValid(
-                "device_seq wajib mulai dari 1".to_owned(),
-            ));
-        }
-
         let (tenant_id, tenant_bytes) =
             cek_id_16(&header.tenant_id, "tenant_id").map_err(ErrorStore::MasukanTidakValid)?;
         let (store_id, _) =
             cek_id_16(&header.store_id, "store_id").map_err(ErrorStore::MasukanTidakValid)?;
         let (device_id, device_bytes) =
             cek_id_16(&header.device_id, "device_id").map_err(ErrorStore::MasukanTidakValid)?;
-        let (command_id, _) =
-            cek_id_16(&header.command_id, "command_id").map_err(ErrorStore::MasukanTidakValid)?;
-        let (actor_user_id, _) = cek_id_16(&header.actor_user_id, "actor_user_id")
-            .map_err(ErrorStore::MasukanTidakValid)?;
 
-        let tgl_bisnis =
-            format_tanggal_bisnis(header.business_date).map_err(ErrorStore::MasukanTidakValid)?;
+        // Format tanggal mentah (YYYY-MM-DD) bila memenuhi rentang dasar; None bila di luar format.
+        let tgl_bisnis_awal = format_tanggal_bisnis(header.business_date).ok();
+        let kalender_valid = tanggal_kalender_valid(header.business_date);
 
         // Pra-cek ringan (tanpa kunci berat pada tabel induk):
         // - Perangkat wajib terdaftar, cocok store_id, dan berstatus 'active' sebelum
-        //   boleh memicu pembuatan partisi bulan lama (mencegah penyalahgunaan).
-        // - Partisi hanya dibuat di transaksi pendek terpisah bila belum ada.
-        let perlu_buat_partisi = {
+        //   boleh memicu pembuatan partisi bulan lama.
+        // - Mengambil last_seq asli perangkat agar balasan UNSUPPORTED_VERSION juga akurat.
+        // - Mengambil batas atas business_date dari jam UTC PostgreSQL.
+        let (perlu_buat_partisi, batas_atas_utc) = {
             let mut cek_client =
                 self.pool.get().await.map_err(|e| {
-                    ErrorStore::Database(format!("gagal mengambil koneksi pool: {e}"))
+                    ErrorStore::Sementara(format!("gagal mengambil koneksi pool: {e}"))
                 })?;
             let cek_tx = cek_client.transaction().await.map_err(|e| {
                 ErrorStore::Database(format!("gagal membuka transaksi pra-cek: {e}"))
@@ -175,7 +163,7 @@ impl StorePg {
                     &[&tenant_id, &device_id],
                 )
                 .await
-                .map_err(|e| ErrorStore::Database(format!("gagal memeriksa device: {e}")))?;
+                .map_err(|e| map_err_store("gagal memeriksa device", &e))?;
 
             let Some(drow) = cek_dev else {
                 return Ok(BalasanPerintah::device_rejected(
@@ -203,17 +191,51 @@ impl StorePg {
                 ));
             }
 
-            let lengkap = partisi_bulanan_lengkap(&cek_tx, &tgl_bisnis)
+            // Koreksi #2: UNSUPPORTED_VERSION wajib membawa last_seq perangkat yang asli.
+            if header.format_version != VERSI_FORMAT_V1 {
+                return Ok(BalasanPerintah::unsupported_version(
+                    last_seq_awal,
+                    header.format_version,
+                ));
+            }
+
+            let batas_row = cek_tx
+                .query_one(
+                    "SELECT to_char((now() AT TIME ZONE 'UTC')::date + 31, 'YYYY-MM-DD')",
+                    &[],
+                )
                 .await
-                .map_err(ErrorStore::Database)?;
+                .map_err(|e| map_err_store("gagal membaca batas business_date UTC", &e))?;
+            let batas_atas: String = batas_row.get(0);
+
+            let perlu = if header.device_seq > last_seq_awal
+                && header.device_seq == last_seq_awal.saturating_add(1)
+                && kalender_valid
+                && let Some(ref tgl_iso) = tgl_bisnis_awal
+                && dalam_batas_business_date(tgl_iso, &batas_atas)
+            {
+                let lengkap = partisi_bulanan_lengkap(&cek_tx, tgl_iso)
+                    .await
+                    .map_err(ErrorStore::Database)?;
+                !lengkap
+            } else {
+                false
+            };
+
             cek_tx.commit().await.map_err(|e| {
                 ErrorStore::Database(format!("gagal commit transaksi pra-cek: {e}"))
             })?;
-            !lengkap
+            (perlu, batas_atas)
         };
 
-        if perlu_buat_partisi {
-            self.pastikan_partisi_bulan_terpisah(tenant_id, &tgl_bisnis)
+        if header.device_seq == 0 {
+            return Err(ErrorStore::MasukanTidakValid(
+                "device_seq wajib mulai dari 1".to_owned(),
+            ));
+        }
+
+        if perlu_buat_partisi && let Some(ref tgl_iso) = tgl_bisnis_awal {
+            self.pastikan_partisi_bulan_terpisah(tenant_id, tgl_iso)
                 .await?;
         }
 
@@ -221,14 +243,14 @@ impl StorePg {
             .pool
             .get()
             .await
-            .map_err(|e| ErrorStore::Database(format!("gagal mengambil koneksi pool: {e}")))?;
+            .map_err(|e| ErrorStore::Sementara(format!("gagal mengambil koneksi pool: {e}")))?;
 
         let tx = client
             .transaction()
             .await
             .map_err(|e| ErrorStore::Database(format!("gagal membuka transaksi: {e}")))?;
 
-        // Pilihan A (fail-closed): set tenant_id di awal transaksi sebelum query pertama.
+        // Pilihan A (fail-closed): set tenant_id di awal transaksi sebelum SAVEPOINT pertama.
         tx.execute(
             "SELECT set_config('app.tenant_id', $1, true)",
             &[&tenant_id.to_string()],
@@ -246,7 +268,7 @@ impl StorePg {
                 &[&tenant_id, &device_id],
             )
             .await
-            .map_err(|e| ErrorStore::Database(format!("gagal mengunci baris device: {e}")))?;
+            .map_err(|e| map_err_store("gagal mengunci baris device", &e))?;
 
         let Some(row) = baris_perangkat else {
             return Ok(BalasanPerintah::device_rejected(
@@ -277,6 +299,13 @@ impl StorePg {
             ));
         }
 
+        if header.format_version != VERSI_FORMAT_V1 {
+            return Ok(BalasanPerintah::unsupported_version(
+                last_seq,
+                header.format_version,
+            ));
+        }
+
         // 2) Kiriman ulang: device_seq <= last_seq.
         if header.device_seq <= last_seq {
             let seq_i64 = i64::try_from(header.device_seq)
@@ -292,7 +321,7 @@ impl StorePg {
                     &[&tenant_id, &device_id, &seq_i64],
                 )
                 .await
-                .map_err(|e| ErrorStore::Database(format!("gagal membaca command_log: {e}")))?;
+                .map_err(|e| map_err_store("gagal membaca command_log", &e))?;
 
             if let Some(log) = log_row {
                 let hash_lama: Vec<u8> = log.get(0);
@@ -315,6 +344,33 @@ impl StorePg {
                     last_seq,
                     "hash berbeda pada nomor urut yang sudah tercatat",
                 ));
+            }
+
+            // Cek apakah nomor urut lama ini sudah dikarantina / dilewati lewat tombstone.
+            let q_row = tx
+                .query_opt(
+                    "SELECT declared_hash, reason, (skipped_at IS NOT NULL) \
+                     FROM quarantined_command \
+                     WHERE tenant_id = $1 AND device_id = $2 AND device_seq = $3",
+                    &[&tenant_id, &device_id, &seq_i64],
+                )
+                .await
+                .map_err(|e| map_err_store("gagal membaca quarantined_command", &e))?;
+
+            if let Some(q) = q_row {
+                let q_hash: Option<Vec<u8>> = q.get(0);
+                let q_reason: String = q.get(1);
+                let sudah_dilewati: bool = q.get(2);
+                if sudah_dilewati {
+                    if q_hash.as_deref() == Some(perintah.hash.as_slice()) {
+                        return Ok(BalasanPerintah::duplicate(last_seq));
+                    }
+                    return Ok(BalasanPerintah::hash_mismatch(
+                        last_seq,
+                        "hash berbeda pada nomor urut yang sudah dilewati",
+                    ));
+                }
+                return Ok(BalasanPerintah::quarantined(last_seq, q_reason));
             }
 
             simpan_karantina(
@@ -415,94 +471,115 @@ impl StorePg {
             hash: perintah.hash,
         };
 
+        // Koreksi #1: Pisahkan jenis kegagalan verifikasi_perintah:
+        // - Hash/rantai rusak -> HASH_MISMATCH (karantina)
+        // - Jenis 6-11 (hanya bila hash sah) -> UNSUPPORTED_VERSION (tanpa karantina)
+        // - Jenis tak dikenal / body rusak / tanggal format salah -> QUARANTINED (karantina)
         if let Err(err) = verifikasi_perintah(&perintah_tersandi) {
-            let alasan = format!("verifikasi perintah gagal: {err}");
-            simpan_karantina(&tx, tenant_id, device_id, seq_i64, perintah, &alasan).await?;
-            tx.commit().await.map_err(|e| {
-                ErrorStore::Database(format!("gagal commit karantina verifikasi: {e}"))
-            })?;
-            return Ok(BalasanPerintah::hash_mismatch(last_seq, alasan));
+            return match err {
+                ErrorPerintah::HashTidakCocok
+                | ErrorPerintah::RantaiPutus { .. }
+                | ErrorPerintah::UrutanTidakSesuai { .. } => {
+                    let alasan = format!("verifikasi perintah gagal: {err}");
+                    simpan_karantina(&tx, tenant_id, device_id, seq_i64, perintah, &alasan).await?;
+                    tx.commit().await.map_err(|e| {
+                        ErrorStore::Database(format!("gagal commit karantina verifikasi: {e}"))
+                    })?;
+                    Ok(BalasanPerintah::hash_mismatch(last_seq, alasan))
+                }
+                ErrorPerintah::JenisPerintahBelumDidukung(kode) => {
+                    Ok(BalasanPerintah::unsupported_command_type(last_seq, kode))
+                }
+                ErrorPerintah::VersiTidakDidukung(versi) => {
+                    Ok(BalasanPerintah::unsupported_version(last_seq, versi))
+                }
+                lainnya => {
+                    let alasan = format!("PERMANENT_INVALID_COMMAND: {lainnya}");
+                    simpan_karantina(&tx, tenant_id, device_id, seq_i64, perintah, &alasan).await?;
+                    tx.commit().await.map_err(|e| {
+                        ErrorStore::Database(format!("gagal commit karantina body/jenis: {e}"))
+                    })?;
+                    Ok(BalasanPerintah::quarantined(last_seq, alasan))
+                }
+            };
         }
 
-        // 5) Catat ke command_log.
-        let hash_bytes = perintah.hash.as_slice();
-        tx.execute(
-            "INSERT INTO command_log (tenant_id, device_id, device_seq, command_id, payload_hash) \
-             VALUES ($1, $2, $3, $4, $5)",
-            &[&tenant_id, &device_id, &seq_i64, &command_id, &hash_bytes],
-        )
-        .await
-        .map_err(|e| ErrorStore::Database(format!("gagal menulis command_log: {e}")))?;
-
-        // 6) Terapkan perintah ke tabel domain sesuai jenis MVP.
-        let jenis = CommandType::try_from(header.command_type).map_err(|_| {
-            ErrorStore::MasukanTidakValid(format!(
-                "command_type tidak dikenal: {}",
-                header.command_type
-            ))
-        })?;
-
-        let (event_type, event_payload) = match jenis {
-            CommandType::SessionOpen => {
-                proses_session_open(
-                    &tx,
-                    tenant_id,
-                    device_id,
-                    &tgl_bisnis,
-                    header.occurred_at_ms,
-                    &perintah.body,
-                )
-                .await?
+        // Cek batas business_date setelah rantai hash terbukti sah.
+        let tgl_bisnis = match tgl_bisnis_awal {
+            Some(ref tgl) if kalender_valid && dalam_batas_business_date(tgl, &batas_atas_utc) => {
+                tgl.as_str()
             }
-            CommandType::SaleComplete => {
-                let konteks = KonteksSale {
-                    tenant_id,
-                    store_id,
-                    device_id,
-                    device_seq: seq_i64,
-                    cashier_id: actor_user_id,
-                    tgl_bisnis: &tgl_bisnis,
-                    occurred_at_ms: header.occurred_at_ms,
-                };
-                proses_sale_complete(&tx, &konteks, perintah).await?
+            Some(ref tgl) => {
+                let alasan = format!(
+                    "INVALID_BUSINESS_DATE: business_date {tgl} di luar batas valid ({BATAS_BAWAH_BUSINESS_DATE} s.d. {batas_atas_utc})"
+                );
+                simpan_karantina(&tx, tenant_id, device_id, seq_i64, perintah, &alasan).await?;
+                tx.commit().await.map_err(|e| {
+                    ErrorStore::Database(format!("gagal commit karantina business_date: {e}"))
+                })?;
+                return Ok(BalasanPerintah::quarantined(last_seq, alasan));
             }
-            CommandType::CashMove => proses_cash_move(&tx, tenant_id, &perintah.body).await?,
-            CommandType::SessionClose => {
-                proses_session_close(&tx, tenant_id, header.occurred_at_ms, &perintah.body).await?
-            }
-            CommandType::Checkpoint => {
-                proses_checkpoint(&tx, tenant_id, device_id, &tgl_bisnis, &perintah.body).await?
-            }
-            _ => {
-                return Err(ErrorStore::MasukanTidakValid(format!(
-                    "jenis perintah belum didukung di MVP: {}",
-                    header.command_type
-                )));
+            None => {
+                let alasan = format!(
+                    "INVALID_BUSINESS_DATE: business_date {} tidak valid",
+                    header.business_date
+                );
+                simpan_karantina(&tx, tenant_id, device_id, seq_i64, perintah, &alasan).await?;
+                tx.commit().await.map_err(|e| {
+                    ErrorStore::Database(format!("gagal commit karantina business_date: {e}"))
+                })?;
+                return Ok(BalasanPerintah::quarantined(last_seq, alasan));
             }
         };
 
-        // 7) Tulis kejadian ke outbox (untuk pekerja jurnal di tugas 4B.2).
-        tx.execute(
-            "INSERT INTO outbox (tenant_id, event_type, payload) VALUES ($1, $2, $3)",
-            &[&tenant_id, &event_type, &event_payload],
-        )
-        .await
-        .map_err(|e| ErrorStore::Database(format!("gagal menulis outbox: {e}")))?;
-
-        // 8) Majukan ujung rantai pada tabel device.
-        tx.execute(
-            "UPDATE device SET last_seq = $3, last_hash = $4 \
-             WHERE tenant_id = $1 AND device_id = $2",
-            &[&tenant_id, &device_id, &seq_i64, &hash_bytes],
-        )
-        .await
-        .map_err(|e| ErrorStore::Database(format!("gagal memperbarui last_seq device: {e}")))?;
-
-        tx.commit()
+        // 5) Buat SAVEPOINT sebelum menulis command_log dan tabel domain.
+        //    Bila gagal error permanen, ROLLBACK TO SAVEPOINT membersihkan seluruh data
+        //    setengah jadi sambil mempertahankan app.tenant_id dan kunci FOR UPDATE device.
+        tx.batch_execute("SAVEPOINT sebelum_terapkan;")
             .await
-            .map_err(|e| ErrorStore::Database(format!("gagal commit transaksi: {e}")))?;
+            .map_err(|e| ErrorStore::Database(format!("gagal membuat SAVEPOINT: {e}")))?;
 
-        Ok(BalasanPerintah::accepted(header.device_seq))
+        let konteks = KonteksTerapkan {
+            tenant_id,
+            store_id,
+            device_id,
+            device_seq: seq_i64,
+            actor_user_id: cek_id_16(&header.actor_user_id, "actor_user_id")
+                .map_err(ErrorStore::MasukanTidakValid)?
+                .0,
+            command_id: cek_id_16(&header.command_id, "command_id")
+                .map_err(ErrorStore::MasukanTidakValid)?
+                .0,
+            command_type: header.command_type,
+            occurred_at_ms: header.occurred_at_ms,
+            tgl_bisnis,
+        };
+
+        match terapkan_perintah_domain(&tx, &konteks, perintah).await {
+            Ok(()) => {
+                tx.batch_execute("RELEASE SAVEPOINT sebelum_terapkan;")
+                    .await
+                    .map_err(|e| ErrorStore::Database(format!("gagal melepas SAVEPOINT: {e}")))?;
+                tx.commit()
+                    .await
+                    .map_err(|e| ErrorStore::Database(format!("gagal commit transaksi: {e}")))?;
+                Ok(BalasanPerintah::accepted(header.device_seq))
+            }
+            Err(ErrorDomain::Permanen(alasan)) => {
+                tx.batch_execute("ROLLBACK TO SAVEPOINT sebelum_terapkan;")
+                    .await
+                    .map_err(|e| {
+                        ErrorStore::Database(format!("gagal rollback ke SAVEPOINT: {e}"))
+                    })?;
+                simpan_karantina(&tx, tenant_id, device_id, seq_i64, perintah, &alasan).await?;
+                tx.commit().await.map_err(|e| {
+                    ErrorStore::Database(format!("gagal commit karantina error permanen: {e}"))
+                })?;
+                Ok(BalasanPerintah::quarantined(last_seq, alasan))
+            }
+            Err(ErrorDomain::Sementara(pesan)) => Err(ErrorStore::Sementara(pesan)),
+            Err(ErrorDomain::TidakDikenal(pesan)) => Err(ErrorStore::Database(pesan)),
+        }
     }
 
     /// Membuat kode daftar sekali pakai (fungsi internal; belum dibuka sebagai endpoint HTTP).
@@ -803,6 +880,274 @@ async fn simpan_karantina(
     Ok(())
 }
 
+/// Batas bawah `business_date` selaras dengan `ata_ensure_business_date_partition`.
+const BATAS_BAWAH_BUSINESS_DATE: &str = "2020-01-01";
+
+/// Hasil klasifikasi kesalahan saat menerapkan perintah di dalam `SAVEPOINT`.
+enum ErrorDomain {
+    /// Kesalahan permanen yang terpetakan jelas -> dikarantina (`422 QUARANTINED`).
+    Permanen(String),
+    /// Kesalahan sementara (mis. partisi hilang, `lock_timeout`, deadlock) -> `503`.
+    Sementara(String),
+    /// Kesalahan tidak dikenal -> `500`, TIDAK otomatis dikarantina.
+    TidakDikenal(String),
+}
+
+struct KonteksTerapkan<'a> {
+    tenant_id: Uuid,
+    store_id: Uuid,
+    device_id: Uuid,
+    device_seq: i64,
+    actor_user_id: Uuid,
+    command_id: Uuid,
+    command_type: i32,
+    occurred_at_ms: i64,
+    tgl_bisnis: &'a str,
+}
+
+async fn terapkan_perintah_domain(
+    tx: &Transaction<'_>,
+    k: &KonteksTerapkan<'_>,
+    perintah: &PerintahMasuk,
+) -> Result<(), ErrorDomain> {
+    let hash_bytes = perintah.hash.as_slice();
+    tx.execute(
+        "INSERT INTO command_log (tenant_id, device_id, device_seq, command_id, payload_hash) \
+         VALUES ($1, $2, $3, $4, $5)",
+        &[
+            &k.tenant_id,
+            &k.device_id,
+            &k.device_seq,
+            &k.command_id,
+            &hash_bytes,
+        ],
+    )
+    .await
+    .map_err(|e| klasifikasi_error_pg("gagal menulis command_log", &e))?;
+
+    let jenis = CommandType::try_from(k.command_type).map_err(|_| {
+        ErrorDomain::Permanen(format!("command_type tidak dikenal: {}", k.command_type))
+    })?;
+
+    let (event_type, event_payload) = match jenis {
+        CommandType::SessionOpen => {
+            proses_session_open(
+                tx,
+                k.tenant_id,
+                k.device_id,
+                k.tgl_bisnis,
+                k.occurred_at_ms,
+                &perintah.body,
+            )
+            .await?
+        }
+        CommandType::SaleComplete => {
+            let ks = KonteksSale {
+                tenant_id: k.tenant_id,
+                store_id: k.store_id,
+                device_id: k.device_id,
+                device_seq: k.device_seq,
+                cashier_id: k.actor_user_id,
+                tgl_bisnis: k.tgl_bisnis,
+                occurred_at_ms: k.occurred_at_ms,
+            };
+            proses_sale_complete(tx, &ks, perintah).await?
+        }
+        CommandType::CashMove => proses_cash_move(tx, k.tenant_id, &perintah.body).await?,
+        CommandType::SessionClose => {
+            proses_session_close(tx, k.tenant_id, k.occurred_at_ms, &perintah.body).await?
+        }
+        CommandType::Checkpoint => {
+            proses_checkpoint(tx, k.tenant_id, k.device_id, k.tgl_bisnis, &perintah.body).await?
+        }
+        _ => {
+            return Err(ErrorDomain::Permanen(format!(
+                "command_type tidak dikenal atau tidak dapat diterapkan: {}",
+                k.command_type
+            )));
+        }
+    };
+
+    tx.execute(
+        "INSERT INTO outbox (tenant_id, event_type, payload) VALUES ($1, $2, $3)",
+        &[&k.tenant_id, &event_type, &event_payload],
+    )
+    .await
+    .map_err(|e| klasifikasi_error_pg("gagal menulis outbox", &e))?;
+
+    tx.execute(
+        "UPDATE device SET last_seq = $3, last_hash = $4 \
+         WHERE tenant_id = $1 AND device_id = $2",
+        &[&k.tenant_id, &k.device_id, &k.device_seq, &hash_bytes],
+    )
+    .await
+    .map_err(|e| klasifikasi_error_pg("gagal memperbarui last_seq device", &e))?;
+
+    Ok(())
+}
+
+/// Memeriksa apakah error PostgreSQL adalah ketiadaan partisi (`23514` tanpa nama
+/// constraint dan berasal dari routine `ExecFindPartition`). Tidak bergantung pada
+/// bahasa/terjemahan pesan (`lc_messages`).
+fn apakah_partisi_hilang_pg(err: &tokio_postgres::Error) -> bool {
+    let Some(db_err) = err.as_db_error() else {
+        return false;
+    };
+    db_err.code().code() == "23514"
+        && db_err.constraint().is_none()
+        && db_err.routine() == Some("ExecFindPartition")
+}
+
+/// Memeriksa apakah kode SQLSTATE termasuk gangguan sementara yang aman dikirim ulang.
+fn apakah_error_sementara_sqlstate(code: &str) -> bool {
+    matches!(
+        code,
+        "55P03" | "40P01" | "40001" | "53300" | "53100" | "53200" | "57P01" | "57P02" | "57P03"
+    ) || code.starts_with("08")
+}
+
+/// Memetakan error PostgreSQL di luar jalur `SAVEPOINT` menjadi `Sementara` atau `Database`.
+fn map_err_store(konteks: &str, err: &tokio_postgres::Error) -> ErrorStore {
+    if apakah_partisi_hilang_pg(err)
+        || err
+            .code()
+            .is_some_and(|c| apakah_error_sementara_sqlstate(c.code()))
+    {
+        return ErrorStore::Sementara(format!("{konteks}: {err}"));
+    }
+    ErrorStore::Database(format!("{konteks}: {err}"))
+}
+
+/// Mengklasifikasikan error PostgreSQL di dalam `SAVEPOINT` menjadi `Sementara`,
+/// `Permanen` (khusus allowlist constraint domain yang terverifikasi di PG 19),
+/// atau `TidakDikenal` (default aman: HTTP 500, tidak dikarantina).
+fn klasifikasi_error_pg(konteks: &str, err: &tokio_postgres::Error) -> ErrorDomain {
+    if apakah_partisi_hilang_pg(err) {
+        return ErrorDomain::Sementara(format!(
+            "{konteks}: partisi tabel belum tersedia (ExecFindPartition)"
+        ));
+    }
+
+    let Some(db_err) = err.as_db_error() else {
+        return ErrorDomain::TidakDikenal(format!("{konteks}: {err}"));
+    };
+
+    let code = db_err.code().code();
+    if apakah_error_sementara_sqlstate(code) {
+        return ErrorDomain::Sementara(format!("{konteks}: gangguan sementara ({code}): {err}"));
+    }
+
+    if let Some(nama_constraint) = db_err.constraint()
+        && let Some(kode_alasan) = klasifikasi_constraint_permanen(code, nama_constraint)
+    {
+        return ErrorDomain::Permanen(format!(
+            "{kode_alasan}: {konteks} (constraint {nama_constraint}, SQLSTATE {code})"
+        ));
+    }
+
+    if matches!(code, "22P02" | "22003" | "22007" | "22008") {
+        return ErrorDomain::Permanen(format!("INVALID_DATA_FORMAT: {konteks} (SQLSTATE {code})"));
+    }
+
+    ErrorDomain::TidakDikenal(format!("{konteks}: {err}"))
+}
+
+/// Daftar putih (allowlist) constraint domain permanen hasil verifikasi `pg_constraint` PG 19.
+/// Constraint di luar daftar ini WAJIB dianggap `TidakDikenal` (`500 DATABASE_ERROR`).
+fn klasifikasi_constraint_permanen(code: &str, nama: &str) -> Option<&'static str> {
+    match code {
+        "23505" => {
+            if nama == "payment_ref_pkey" {
+                return Some("DUPLICATE_PROVIDER_REF");
+            }
+            if matches!(nama, "cash_session_pkey" | "cash_movement_pkey") {
+                return Some("DUPLICATE_DOMAIN_KEY");
+            }
+            if cocok_constraint_partisi_bulanan(nama, "sale", "pkey")
+                || cocok_constraint_partisi_bulanan(
+                    nama,
+                    "sale",
+                    "tenant_id_business_date_receipt_no_key",
+                )
+                || cocok_constraint_partisi_bulanan(nama, "sale_line", "pkey")
+                || cocok_constraint_partisi_bulanan(nama, "payment", "pkey")
+                || cocok_constraint_partisi_bulanan(nama, "payment_event", "pkey")
+                || cocok_constraint_partisi_bulanan(nama, "stock_movement", "pkey")
+                || cocok_constraint_partisi_bulanan(nama, "chain_checkpoint", "pkey")
+            {
+                return Some("DUPLICATE_DOMAIN_KEY");
+            }
+            None
+        }
+        "23503" => match nama {
+            "sale_tenant_id_session_id_fkey"
+            | "payment_tenant_id_session_id_fkey"
+            | "cash_movement_tenant_id_session_id_fkey" => Some("FK_SESSION_NOT_FOUND"),
+            "sale_line_tenant_id_product_id_fkey" => Some("FK_PRODUCT_NOT_FOUND"),
+            _ => None,
+        },
+        "23514" => match nama {
+            "sale_line_qty_check" => Some("CHECK_SALE_QTY_INVALID"),
+            "payment_method_check" => Some("CHECK_PAYMENT_METHOD_INVALID"),
+            "chain_checkpoint_kind_check"
+            | "chain_checkpoint_check"
+            | "chain_checkpoint_check1" => Some("CHECK_CHECKPOINT_INVALID"),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Mencocokkan nama constraint pada tabel induk (`<tabel>_<suffix>`) maupun
+/// partisi anak bulanan (`<tabel>_YYYY_MM_<suffix>`).
+fn cocok_constraint_partisi_bulanan(nama: &str, tabel: &str, suffix: &str) -> bool {
+    let Some(sisa) = nama.strip_prefix(tabel).and_then(|s| s.strip_prefix('_')) else {
+        return false;
+    };
+    if sisa == suffix {
+        return true;
+    }
+    let Some(tanpa_suffix) = sisa.strip_suffix(suffix).and_then(|s| s.strip_suffix('_')) else {
+        return false;
+    };
+    let b = tanpa_suffix.as_bytes();
+    if b.len() != 7 || b[4] != b'_' {
+        return false;
+    }
+    let tahun_ok = b[0..4].iter().all(u8::is_ascii_digit);
+    let bulan_ok = b[5].is_ascii_digit() && b[6].is_ascii_digit();
+    if !tahun_ok || !bulan_ok {
+        return false;
+    }
+    let bulan = (b[5] - b'0') * 10 + (b[6] - b'0');
+    (1..=12).contains(&bulan)
+}
+
+/// Memeriksa validitas tanggal kalender Gregorian `YYYYMMDD` (termasuk tahun kabisat).
+fn tanggal_kalender_valid(tanggal: u32) -> bool {
+    let tahun = tanggal / 10_000;
+    let bulan = (tanggal / 100) % 100;
+    let hari = tanggal % 100;
+    if tahun < 2000 || !(1..=12).contains(&bulan) || hari == 0 {
+        return false;
+    }
+    let kabisat =
+        (tahun.is_multiple_of(4) && !tahun.is_multiple_of(100)) || tahun.is_multiple_of(400);
+    let maks_hari = match bulan {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if kabisat => 29,
+        2 => 28,
+        _ => return false,
+    };
+    hari <= maks_hari
+}
+
+/// Membandingkan tanggal ISO `YYYY-MM-DD` terhadap `[2020-01-01 .. batas_atas_utc]`.
+fn dalam_batas_business_date(tgl_iso: &str, batas_atas_utc: &str) -> bool {
+    tgl_iso >= BATAS_BAWAH_BUSINESS_DATE && tgl_iso <= batas_atas_utc
+}
+
 async fn proses_session_open(
     tx: &Transaction<'_>,
     tenant_id: Uuid,
@@ -810,11 +1155,11 @@ async fn proses_session_open(
     tgl_bisnis: &str,
     occurred_at_ms: i64,
     body_bytes: &[u8],
-) -> Result<(&'static str, Value), ErrorStore> {
+) -> Result<(&'static str, Value), ErrorDomain> {
     let body = SessionOpenBody::decode(body_bytes)
-        .map_err(|e| ErrorStore::MasukanTidakValid(format!("decode SessionOpenBody gagal: {e}")))?;
+        .map_err(|e| ErrorDomain::Permanen(format!("decode SessionOpenBody gagal: {e}")))?;
     let (session_id, _) =
-        cek_id_16(&body.session_id, "session_id").map_err(ErrorStore::MasukanTidakValid)?;
+        cek_id_16(&body.session_id, "session_id").map_err(ErrorDomain::Permanen)?;
 
     tx.execute(
         "INSERT INTO cash_session \
@@ -830,7 +1175,7 @@ async fn proses_session_open(
         ],
     )
     .await
-    .map_err(|e| ErrorStore::Database(format!("gagal menulis cash_session: {e}")))?;
+    .map_err(|e| klasifikasi_error_pg("gagal menulis cash_session", &e))?;
 
     Ok((
         "session_opened",
@@ -857,7 +1202,7 @@ async fn proses_sale_complete(
     tx: &Transaction<'_>,
     k: &KonteksSale<'_>,
     perintah: &PerintahMasuk,
-) -> Result<(&'static str, Value), ErrorStore> {
+) -> Result<(&'static str, Value), ErrorDomain> {
     let tenant_id = k.tenant_id;
     let store_id = k.store_id;
     let device_id = k.device_id;
@@ -865,13 +1210,11 @@ async fn proses_sale_complete(
     let cashier_id = k.cashier_id;
     let tgl_bisnis = k.tgl_bisnis;
     let occurred_at_ms = k.occurred_at_ms;
-    let body = SaleCompleteBody::decode(perintah.body.as_slice()).map_err(|e| {
-        ErrorStore::MasukanTidakValid(format!("decode SaleCompleteBody gagal: {e}"))
-    })?;
-    let (sale_id, _) =
-        cek_id_16(&body.sale_id, "sale_id").map_err(ErrorStore::MasukanTidakValid)?;
+    let body = SaleCompleteBody::decode(perintah.body.as_slice())
+        .map_err(|e| ErrorDomain::Permanen(format!("decode SaleCompleteBody gagal: {e}")))?;
+    let (sale_id, _) = cek_id_16(&body.sale_id, "sale_id").map_err(ErrorDomain::Permanen)?;
     let (session_id, _) =
-        cek_id_16(&body.session_id, "session_id").map_err(ErrorStore::MasukanTidakValid)?;
+        cek_id_16(&body.session_id, "session_id").map_err(ErrorDomain::Permanen)?;
 
     let prev_hash = perintah.prev_hash.as_slice();
     let hash = perintah.hash.as_slice();
@@ -900,16 +1243,16 @@ async fn proses_sale_complete(
         ],
     )
     .await
-    .map_err(|e| ErrorStore::Database(format!("gagal menulis sale: {e}")))?;
+    .map_err(|e| klasifikasi_error_pg("gagal menulis sale", &e))?;
 
     // Kumpulkan delta stok agar pembaruan stock_balance diurutkan (store_id, product_id).
     let mut delta_stok: BTreeMap<(Uuid, Uuid), i64> = BTreeMap::new();
 
     for line in &body.lines {
         let (product_id, _) =
-            cek_id_16(&line.product_id, "product_id").map_err(ErrorStore::MasukanTidakValid)?;
+            cek_id_16(&line.product_id, "product_id").map_err(ErrorDomain::Permanen)?;
         let line_no = i32::try_from(line.line_no)
-            .map_err(|_| ErrorStore::MasukanTidakValid("line_no melebihi i32".to_owned()))?;
+            .map_err(|_| ErrorDomain::Permanen("line_no melebihi i32".to_owned()))?;
         let qty_str = format_qty_milli(line.qty_milli);
 
         tx.execute(
@@ -929,12 +1272,12 @@ async fn proses_sale_complete(
             ],
         )
         .await
-        .map_err(|e| ErrorStore::Database(format!("gagal menulis sale_line: {e}")))?;
+        .map_err(|e| klasifikasi_error_pg("gagal menulis sale_line", &e))?;
 
         let qty_keluar = line
             .qty_milli
             .checked_neg()
-            .ok_or_else(|| ErrorStore::MasukanTidakValid("qty_milli overflow".to_owned()))?;
+            .ok_or_else(|| ErrorDomain::Permanen("qty_milli overflow".to_owned()))?;
         let qty_delta_str = format_qty_milli(qty_keluar);
         let movement_id = Uuid::now_v7();
 
@@ -953,23 +1296,23 @@ async fn proses_sale_complete(
             ],
         )
         .await
-        .map_err(|e| ErrorStore::Database(format!("gagal menulis stock_movement: {e}")))?;
+        .map_err(|e| klasifikasi_error_pg("gagal menulis stock_movement", &e))?;
 
         let entri = delta_stok.entry((store_id, product_id)).or_insert(0);
         *entri = entri
             .checked_add(qty_keluar)
-            .ok_or_else(|| ErrorStore::MasukanTidakValid("akumulasi stok overflow".to_owned()))?;
+            .ok_or_else(|| ErrorDomain::Permanen("akumulasi stok overflow".to_owned()))?;
     }
 
     for payment in &body.payments {
         let (payment_id, _) =
-            cek_id_16(&payment.payment_id, "payment_id").map_err(ErrorStore::MasukanTidakValid)?;
+            cek_id_16(&payment.payment_id, "payment_id").map_err(ErrorDomain::Permanen)?;
         let metode = match PaymentMethod::try_from(payment.method) {
             Ok(PaymentMethod::Cash) => "cash",
             Ok(PaymentMethod::Edc) => "edc",
             Ok(PaymentMethod::Qris) => "qris",
             _ => {
-                return Err(ErrorStore::MasukanTidakValid(format!(
+                return Err(ErrorDomain::Permanen(format!(
                     "metode pembayaran tidak dikenal: {}",
                     payment.method
                 )));
@@ -1003,7 +1346,7 @@ async fn proses_sale_complete(
             ],
         )
         .await
-        .map_err(|e| ErrorStore::Database(format!("gagal menulis payment: {e}")))?;
+        .map_err(|e| klasifikasi_error_pg("gagal menulis payment", &e))?;
 
         if metode != "cash"
             && let (Some(prov), Some(pref)) = (provider, provider_ref)
@@ -1014,7 +1357,7 @@ async fn proses_sale_complete(
                 &[&tenant_id, &prov, &pref, &tgl_bisnis, &payment_id],
             )
             .await
-            .map_err(|e| ErrorStore::Database(format!("gagal menulis payment_ref: {e}")))?;
+            .map_err(|e| klasifikasi_error_pg("gagal menulis payment_ref", &e))?;
         }
 
         let event_id = Uuid::now_v7();
@@ -1031,7 +1374,7 @@ async fn proses_sale_complete(
             ],
         )
         .await
-        .map_err(|e| ErrorStore::Database(format!("gagal menulis payment_event: {e}")))?;
+        .map_err(|e| klasifikasi_error_pg("gagal menulis payment_event", &e))?;
     }
 
     // 3) Perbarui stock_balance berurutan menurut (store_id, product_id) dari BTreeMap.
@@ -1046,7 +1389,7 @@ async fn proses_sale_complete(
             &[&tenant_id, &sid, &pid, &delta_str],
         )
         .await
-        .map_err(|e| ErrorStore::Database(format!("gagal memperbarui stock_balance: {e}")))?;
+        .map_err(|e| klasifikasi_error_pg("gagal memperbarui stock_balance", &e))?;
     }
 
     Ok((
@@ -1067,13 +1410,13 @@ async fn proses_cash_move(
     tx: &Transaction<'_>,
     tenant_id: Uuid,
     body_bytes: &[u8],
-) -> Result<(&'static str, Value), ErrorStore> {
+) -> Result<(&'static str, Value), ErrorDomain> {
     let body = CashMoveBody::decode(body_bytes)
-        .map_err(|e| ErrorStore::MasukanTidakValid(format!("decode CashMoveBody gagal: {e}")))?;
+        .map_err(|e| ErrorDomain::Permanen(format!("decode CashMoveBody gagal: {e}")))?;
     let (movement_id, _) =
-        cek_id_16(&body.movement_id, "movement_id").map_err(ErrorStore::MasukanTidakValid)?;
+        cek_id_16(&body.movement_id, "movement_id").map_err(ErrorDomain::Permanen)?;
     let (session_id, _) =
-        cek_id_16(&body.session_id, "session_id").map_err(ErrorStore::MasukanTidakValid)?;
+        cek_id_16(&body.session_id, "session_id").map_err(ErrorDomain::Permanen)?;
 
     let kategori = match CashMoveCategory::try_from(body.category) {
         Ok(CashMoveCategory::ListrikAir) => "listrik_air",
@@ -1084,7 +1427,7 @@ async fn proses_cash_move(
         Ok(CashMoveCategory::SetorBank) => "setor_bank",
         Ok(CashMoveCategory::Lainnya) => "lainnya",
         _ => {
-            return Err(ErrorStore::MasukanTidakValid(format!(
+            return Err(ErrorDomain::Permanen(format!(
                 "kategori kas tidak dikenal: {}",
                 body.category
             )));
@@ -1104,7 +1447,7 @@ async fn proses_cash_move(
         &[&tenant_id, &movement_id, &session_id, &body.amount, &reason],
     )
     .await
-    .map_err(|e| ErrorStore::Database(format!("gagal menulis cash_movement: {e}")))?;
+    .map_err(|e| klasifikasi_error_pg("gagal menulis cash_movement", &e))?;
 
     Ok((
         "cash_moved",
@@ -1123,12 +1466,11 @@ async fn proses_session_close(
     tenant_id: Uuid,
     occurred_at_ms: i64,
     body_bytes: &[u8],
-) -> Result<(&'static str, Value), ErrorStore> {
-    let body = SessionCloseBody::decode(body_bytes).map_err(|e| {
-        ErrorStore::MasukanTidakValid(format!("decode SessionCloseBody gagal: {e}"))
-    })?;
+) -> Result<(&'static str, Value), ErrorDomain> {
+    let body = SessionCloseBody::decode(body_bytes)
+        .map_err(|e| ErrorDomain::Permanen(format!("decode SessionCloseBody gagal: {e}")))?;
     let (session_id, _) =
-        cek_id_16(&body.session_id, "session_id").map_err(ErrorStore::MasukanTidakValid)?;
+        cek_id_16(&body.session_id, "session_id").map_err(ErrorDomain::Permanen)?;
 
     let terdampak = tx
         .execute(
@@ -1146,11 +1488,11 @@ async fn proses_session_close(
             ],
         )
         .await
-        .map_err(|e| ErrorStore::Database(format!("gagal memperbarui cash_session: {e}")))?;
+        .map_err(|e| klasifikasi_error_pg("gagal memperbarui cash_session", &e))?;
 
     if terdampak != 1 {
-        return Err(ErrorStore::MasukanTidakValid(
-            "session_id untuk SESSION_CLOSE tidak ditemukan".to_owned(),
+        return Err(ErrorDomain::Permanen(
+            "SESSION_NOT_FOUND: session_id untuk SESSION_CLOSE tidak ditemukan".to_owned(),
         ));
     }
 
@@ -1171,33 +1513,33 @@ async fn proses_checkpoint(
     device_id: Uuid,
     tgl_bisnis: &str,
     body_bytes: &[u8],
-) -> Result<(&'static str, Value), ErrorStore> {
+) -> Result<(&'static str, Value), ErrorDomain> {
     let body = CheckpointBody::decode(body_bytes)
-        .map_err(|e| ErrorStore::MasukanTidakValid(format!("decode CheckpointBody gagal: {e}")))?;
+        .map_err(|e| ErrorDomain::Permanen(format!("decode CheckpointBody gagal: {e}")))?;
     let kind = match CheckpointKind::try_from(body.kind) {
         Ok(CheckpointKind::Periodic) => "periodic",
         Ok(CheckpointKind::Close) => "close",
         _ => {
-            return Err(ErrorStore::MasukanTidakValid(format!(
+            return Err(ErrorDomain::Permanen(format!(
                 "jenis checkpoint tidak dikenal: {}",
                 body.kind
             )));
         }
     };
-    let (key_id, _) = cek_id_16(&body.key_id, "key_id").map_err(ErrorStore::MasukanTidakValid)?;
+    let (key_id, _) = cek_id_16(&body.key_id, "key_id").map_err(ErrorDomain::Permanen)?;
     let first_seq = i64::try_from(body.first_seq)
-        .map_err(|_| ErrorStore::MasukanTidakValid("first_seq melebihi i64".to_owned()))?;
+        .map_err(|_| ErrorDomain::Permanen("first_seq melebihi i64".to_owned()))?;
     let last_seq = i64::try_from(body.last_seq)
-        .map_err(|_| ErrorStore::MasukanTidakValid("last_seq melebihi i64".to_owned()))?;
+        .map_err(|_| ErrorDomain::Permanen("last_seq melebihi i64".to_owned()))?;
     let catalog_version = i64::try_from(body.catalog_version)
-        .map_err(|_| ErrorStore::MasukanTidakValid("catalog_version melebihi i64".to_owned()))?;
+        .map_err(|_| ErrorDomain::Permanen("catalog_version melebihi i64".to_owned()))?;
     let alg_suite = i16::try_from(body.alg_suite)
-        .map_err(|_| ErrorStore::MasukanTidakValid("alg_suite melebihi i16".to_owned()))?;
+        .map_err(|_| ErrorDomain::Permanen("alg_suite melebihi i16".to_owned()))?;
     let frontier: Value = if body.frontier_json.trim().is_empty() {
         json!({})
     } else {
         serde_json::from_str(&body.frontier_json)
-            .map_err(|e| ErrorStore::MasukanTidakValid(format!("frontier_json tidak valid: {e}")))?
+            .map_err(|e| ErrorDomain::Permanen(format!("frontier_json tidak valid: {e}")))?
     };
     let sig_pqc: Option<&[u8]> = if body.sig_pqc.is_empty() {
         None
@@ -1232,7 +1574,7 @@ async fn proses_checkpoint(
         ],
     )
     .await
-    .map_err(|e| ErrorStore::Database(format!("gagal menulis chain_checkpoint: {e}")))?;
+    .map_err(|e| klasifikasi_error_pg("gagal menulis chain_checkpoint", &e))?;
 
     Ok((
         "checkpoint_recorded",
@@ -2289,4 +2631,91 @@ async fn partisi_bulanan_lengkap(tx: &Transaction<'_>, tanggal_iso: &str) -> Res
         .try_get("jumlah")
         .map_err(|e| format!("kolom jumlah partisi tidak terbaca: {e}"))?;
     Ok(jumlah == 6)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allowlist_constraint_permanen_dan_tidak_dikenal() {
+        assert_eq!(
+            klasifikasi_constraint_permanen("23505", "payment_ref_pkey"),
+            Some("DUPLICATE_PROVIDER_REF")
+        );
+        assert_eq!(
+            klasifikasi_constraint_permanen("23505", "sale_2026_12_pkey"),
+            Some("DUPLICATE_DOMAIN_KEY")
+        );
+        assert_eq!(
+            klasifikasi_constraint_permanen(
+                "23505",
+                "sale_2026_12_tenant_id_business_date_receipt_no_key"
+            ),
+            Some("DUPLICATE_DOMAIN_KEY")
+        );
+        assert_eq!(
+            klasifikasi_constraint_permanen("23503", "sale_tenant_id_session_id_fkey"),
+            Some("FK_SESSION_NOT_FOUND")
+        );
+        assert_eq!(
+            klasifikasi_constraint_permanen("23514", "sale_line_qty_check"),
+            Some("CHECK_SALE_QTY_INVALID")
+        );
+
+        // Constraint di luar allowlist WAJIB ditolak (masuk golongan TidakDikenal).
+        assert_eq!(
+            klasifikasi_constraint_permanen("23505", "command_log_pkey"),
+            None
+        );
+        assert_eq!(
+            klasifikasi_constraint_permanen("23505", "outbox_pkey"),
+            None
+        );
+        assert_eq!(
+            klasifikasi_constraint_permanen("23503", "sale_tenant_id_device_id_fkey"),
+            None
+        );
+        assert_eq!(
+            klasifikasi_constraint_permanen("23514", "sale_sale_type_check"),
+            None
+        );
+        assert_eq!(
+            klasifikasi_constraint_permanen("23514", "constraint_asing_masa_depan"),
+            None
+        );
+    }
+
+    #[test]
+    fn validasi_tanggal_kalender_gregorian() {
+        assert!(tanggal_kalender_valid(20240229));
+        assert!(!tanggal_kalender_valid(20260229));
+        assert!(!tanggal_kalender_valid(20260230));
+        assert!(tanggal_kalender_valid(20261231));
+        assert!(!tanggal_kalender_valid(20260431));
+    }
+
+    #[test]
+    fn cocok_constraint_partisi_bulanan_ketat() {
+        assert!(cocok_constraint_partisi_bulanan(
+            "sale_pkey",
+            "sale",
+            "pkey"
+        ));
+        assert!(cocok_constraint_partisi_bulanan(
+            "sale_2026_12_pkey",
+            "sale",
+            "pkey"
+        ));
+        assert!(!cocok_constraint_partisi_bulanan(
+            "sale_2026_13_pkey",
+            "sale",
+            "pkey"
+        ));
+        assert!(!cocok_constraint_partisi_bulanan(
+            "sale_line_2026_12_pkey",
+            "sale",
+            "pkey"
+        ));
+    }
 }

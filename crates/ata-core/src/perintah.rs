@@ -60,6 +60,8 @@ pub enum ErrorPerintah {
     },
     /// Nilai enum `CommandType` tidak dikenal atau belum dipilih.
     JenisPerintahTidakDikenal(i32),
+    /// Jenis perintah resmi dikenal (tahap pilot) tetapi belum didukung versi ini.
+    JenisPerintahBelumDidukung(i32),
     /// `business_date` tidak memenuhi format kalender `YYYYMMDD`.
     TanggalBisnisTidakValid(u32),
     /// Kategori `CASH_MOVE` tidak dikenal atau belum dipilih.
@@ -104,6 +106,9 @@ impl fmt::Display for ErrorPerintah {
             }
             Self::JenisPerintahTidakDikenal(v) => {
                 write!(f, "jenis perintah tidak dikenal: {v}")
+            }
+            Self::JenisPerintahBelumDidukung(v) => {
+                write!(f, "jenis perintah belum didukung pada versi ini: {v}")
             }
             Self::TanggalBisnisTidakValid(t) => {
                 write!(f, "tanggal bisnis tidak valid (YYYYMMDD): {t}")
@@ -386,15 +391,17 @@ fn validasi_body_bytes(jenis: CommandType, body_bytes: &[u8]) -> Result<(), Erro
                 return Err(ErrorPerintah::TandaTanganPqcWajib);
             }
         }
-        CommandType::Unspecified
-        | CommandType::PaymentRecord
+        CommandType::Unspecified => {
+            return Err(ErrorPerintah::JenisPerintahTidakDikenal(jenis as i32));
+        }
+        CommandType::PaymentRecord
         | CommandType::PaymentStatus
         | CommandType::SaleReturn
         | CommandType::SaleVoid
         | CommandType::PriceOverrideSet
         | CommandType::PriceOverrideRevoke => {
             // Jenis perintah tahap pilot belum diimplementasikan di MVP.
-            return Err(ErrorPerintah::JenisPerintahTidakDikenal(jenis as i32));
+            return Err(ErrorPerintah::JenisPerintahBelumDidukung(jenis as i32));
         }
     }
 

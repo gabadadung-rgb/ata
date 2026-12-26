@@ -85,6 +85,16 @@ impl BalasanPerintah {
     }
 
     #[must_use]
+    pub fn quarantined(last_seq: u64, detail: impl Into<String>) -> Self {
+        Self {
+            status: StatusBalasan::Quarantined,
+            last_seq,
+            durable_seq: DURABLE_SEQ_AWAL,
+            detail: Some(detail.into()),
+        }
+    }
+
+    #[must_use]
     pub fn device_rejected(last_seq: u64, detail: impl Into<String>) -> Self {
         Self {
             status: StatusBalasan::DeviceRejected,
@@ -95,12 +105,22 @@ impl BalasanPerintah {
     }
 
     #[must_use]
-    pub fn unsupported_version(version: u32) -> Self {
+    pub fn unsupported_version(last_seq: u64, version: u32) -> Self {
         Self {
             status: StatusBalasan::UnsupportedVersion,
-            last_seq: 0,
+            last_seq,
             durable_seq: DURABLE_SEQ_AWAL,
             detail: Some(format!("format_version {version} belum didukung")),
+        }
+    }
+
+    #[must_use]
+    pub fn unsupported_command_type(last_seq: u64, command_type: i32) -> Self {
+        Self {
+            status: StatusBalasan::UnsupportedVersion,
+            last_seq,
+            durable_seq: DURABLE_SEQ_AWAL,
+            detail: Some(format!("command_type {command_type} belum didukung server")),
         }
     }
 }
