@@ -380,6 +380,7 @@ async fn alur_lengkap_duplikat_gap_hash_salah_dan_isolasi_tenant() {
             total: 5_000,
             paid: 5_000,
             change_due: 0,
+            cart_discount: 0,
         },
         cmd1.hash,
     )

@@ -152,6 +152,7 @@ fn rantai_empat_perintah_mvp_lolos_verifikasi() {
         total: 5_000,
         paid: 10_000,
         change_due: 5_000,
+        cart_discount: 0,
     };
     let p2 = buat_perintah(&h2, &b2, p1.hash).unwrap();
 

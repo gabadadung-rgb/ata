@@ -136,8 +136,42 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Lokasi:** `crates/ata-server/src/store.rs` (`proses_sale_complete`, baris 781–960).
 - **Dampak:** **Sedang**; perangkat yang rusak/buggy atau dimodifikasi dapat mengirim angka total yang tidak seimbang dengan rincian barang dan pembayaran, sehingga berisiko menimbulkan selisih pada buku besar/jurnal akuntansi (`4B`).
 - **Pilihan perbaikan:** (A) Hitung ulang nilai baris dan total memakai fungsi uang `ata-core` di server; jika tidak cocok, tahan/karantina perintah untuk diperiksa manusia (sesuai prinsip tidak mengubah riwayat transaksi secara otomatis). (B) Catat selisih sebagai peringatan/karantina tanpa menolak data penjualan offline agar tetap tersimpan bukti aslinya.
-- **Keputusan pemilik:** Menunggu keputusan pemilik.
-- **Status:** Terbuka.
+- **Keputusan pemilik:** Disetujui dengan **2C** (data rusak/mustahil dikarantina; selisih angka akhir termasuk `paid < total` non-negatif tetap diterima `200 ACCEPTED` + tanda periksa), **3B** (migrasi baru `0009_cart_discount_dan_review_uang.sql` menambah `sale.cart_discount` dan tabel `sale_amount_review_flag` dengan RLS `FORCE`, `ata_app` hanya `SELECT`/`INSERT`), field baru `int64 cart_discount = 9;` pada `SaleCompleteBody` (`format_version` tetap `1`), dan branch terpisah `fix/bug-0015-validasi-total-penjualan`.
+- **Status:** Sedang dikerjakan di branch `fix/bug-0015-validasi-total-penjualan`.
+- **Urutan pemasangan:** Terapkan migrasi `0009_cart_discount_dan_review_uang.sql` dan rilis server terlebih dahulu, **baru** perbarui aplikasi kasir agar mulai mengirim `cart_discount = 9`.
+- **Catatan alat tanda periksa:** Layar atau alat operator untuk melihat dan menyelesaikan isi tabel `sale_amount_review_flag` **belum ada**; dijadwalkan bersama alat operator karantina (`4.4`) dan wajib selesai sebelum pilot (`5.5`).
+
+## BUG-0016: Kolom `paid` dan `change_due` belum tersimpan di tabel `sale` PostgreSQL
+- **Gejala:** `SaleCompleteBody` mengirim `paid` (field 7) dan `change_due` (field 8) dan server menulisnya ke payload `outbox`, tetapi tabel `sale` di PostgreSQL (`0001_skema_inti.sql`) tidak memiliki kolom `paid` dan `change_due`.
+- **Lokasi:** `server/migrations/0001_skema_inti.sql` (tabel `sale`) dan `crates/ata-server/src/store.rs` (`proses_sale_complete`).
+- **Dampak:** **Rendah**; data tetap ada di `outbox` dan arsip perintah, tetapi cetak ulang struk langsung dari tabel `sale` server tidak bisa menampilkan uang bayar dan kembalian.
+- **Pilihan perbaikan:** (A) Tambah kolom `paid` dan `change_due` lewat migrasi baru saat fitur cetak ulang struk server dibutuhkan. (B) Biarkan.
+- **Keputusan pemilik:** Dicatat saja (tidak dicampur ke `BUG-0015`).
+- **Status:** Terbuka (ditunda).
+
+## BUG-0017: Kolom `deposited_cash` belum tersimpan di tabel `cash_session` PostgreSQL
+- **Gejala:** `SessionCloseBody` mengirim `deposited_cash` (field 4) dan server menulisnya ke payload `outbox`, tetapi tabel `cash_session` di PostgreSQL (`0001_skema_inti.sql`) hanya memiliki `closed_at`, `counted_cash`, dan `difference`.
+- **Lokasi:** `server/migrations/0001_skema_inti.sql` (tabel `cash_session`) dan `crates/ata-server/src/store.rs` (`proses_session_close`).
+- **Dampak:** **Rendah**; nilai setor tetap ada di payload `outbox` dan arsip perintah, tetapi query langsung ke `cash_session` belum memuatnya.
+- **Pilihan perbaikan:** (A) Tambah kolom `deposited_cash` lewat migrasi baru saat laporan tutup kasir server dibuat. (B) Biarkan.
+- **Keputusan pemilik:** Dicatat saja (tidak dicampur ke `BUG-0015`).
+- **Status:** Terbuka (ditunda).
+
+## BUG-0018: `expected_cash` saat tutup kasir masih menjumlahkan seluruh `sale.total` dan `difference` belum dicocokkan ulang di server
+- **Gejala:** Di `ata-core` (`crates/ata-core/src/sesi.rs`), rumus `expected_cash` menjumlahkan **semua `sale.total`** (`SELECT COALESCE(SUM(total), 0) FROM sale WHERE session_id = ?1`), belum memisahkan pembayaran non-tunai (QRIS/EDC). Selain itu, server menyimpan `difference` dari perangkat tanpa menghitung ulang `expected_cash` dan `difference`.
+- **Lokasi:** `crates/ata-core/src/sesi.rs` (`tutup_sesi`, baris 618–636) dan `crates/ata-server/src/store.rs` (`proses_session_close`).
+- **Dampak:** **Tinggi** bila QRIS/EDC sudah dipakai (uang di laci kasir akan salah hitung karena penjualan non-tunai ikut dianggap tunai); aman selama MVP hanya tunai.
+- **Pilihan perbaikan:** (A) **Wajib ubah rumus `expected_cash` menjadi pembayaran tunai saja (`method = 'cash'`) sebelum QRIS/EDC dipakai**, dan verifikasi ulang `difference` di server. (B) Pisahkan validasi `difference` server sebagai tugas tersendiri sebelum pilot.
+- **Keputusan pemilik:** Dicatat saja (tidak dicampur ke `BUG-0015`); **wajib diperbaiki sebelum QRIS/EDC dipakai**.
+- **Status:** Terbuka (wajib sebelum QRIS/EDC).
+
+## BUG-0019: Tabel `sale` SQLite lokal (`ata-core`) belum menyimpan kolom `cart_discount`
+- **Gejala:** Diskon keranjang hanya disimpan di `cart.discount` SQLite lokal (`0003_kode_toko_dan_diskon_keranjang.sql`), tidak disalin ke tabel `sale` lokal saat `bayar_tunai`.
+- **Lokasi:** `crates/ata-core/migrations/0001_skema_awal.sql` (tabel `sale`) dan `crates/ata-core/src/penjualan.rs` (`bayar_tunai`).
+- **Dampak:** **Rendah**; total akhir sudah benar dan setelah `BUG-0015` nilai `cart_discount` tetap dikirim ke server, tetapi layar riwayat struk lokal yang hanya membaca tabel `sale` tidak bisa menampilkan diskon keranjang.
+- **Pilihan perbaikan:** (A) Tambah kolom `cart_discount` di migrasi SQLite baru saat layar riwayat struk lokal dibuat. (B) Baca dari join `cart` (selama `cart` belum dibersihkan).
+- **Keputusan pemilik:** Dicatat saja (tidak dicampur ke `BUG-0015`).
+- **Status:** Terbuka (ditunda).
 
 ---
 

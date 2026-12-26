@@ -102,6 +102,7 @@ message SaleCompleteBody {
   int64 total = 6;                   // rupiah bulat
   int64 paid = 7;                    // rupiah bulat
   int64 change_due = 8;              // rupiah bulat
+  int64 cart_discount = 9;           // rupiah bulat (diskon tingkat keranjang)
 }
 
 // Body: CASH_MOVE

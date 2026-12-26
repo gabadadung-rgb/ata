@@ -806,6 +806,7 @@ pub fn bayar_tunai(
         total: total.nilai(),
         paid: paid.nilai(),
         change_due: change_due.nilai(),
+        cart_discount: header.discount,
     };
     let perintah = buat_perintah(&cmd_header, &cmd_body, state.head_hash)?;
     simpan_perintah_dan_majukan_state(&tx, state.next_seq, &input.command_id, &perintah)?;
