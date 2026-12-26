@@ -365,6 +365,7 @@ mod tests {
             "price",
             "print_job",
             "product",
+            "role_assignment",
             "sale",
             "sale_line",
             "stock_local",
