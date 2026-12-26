@@ -84,7 +84,12 @@ fn alur_jual_cari_pindai_keranjang_tahan_dan_pulih_setelah_buka_ulang() {
         .unwrap();
     assert!(st_cari.search.items.len() >= 4);
 
-    // Pindai barcode contoh pertama (Kopi Sachet 8991001000011 -> Rp 2.500).
+    // Pindai barcode contoh pertama 2 kali -> tetap 1 baris dengan qty 2 (2.000 perseribu).
+    let _ = mesin
+        .dispatch(FfiAction::Scan {
+            barcode: "8991001000011".to_owned(),
+        })
+        .unwrap();
     let st_scan = mesin
         .dispatch(FfiAction::Scan {
             barcode: "8991001000011".to_owned(),
@@ -93,8 +98,8 @@ fn alur_jual_cari_pindai_keranjang_tahan_dan_pulih_setelah_buka_ulang() {
     let cart1 = st_scan.cart.unwrap();
     assert_eq!(cart1.state, FfiStatusKeranjang::Open);
     assert_eq!(cart1.lines.len(), 1);
-    assert_eq!(cart1.lines[0].qty_milli, 1_000);
-    assert_eq!(cart1.total, 2_500);
+    assert_eq!(cart1.lines[0].qty_milli, 2_000);
+    assert_eq!(cart1.total, 5_000);
 
     // Tambah produk lain dari hasil pencarian (qty 1,5 = 1.500 perseribu).
     let produk_beras = st_cari
@@ -111,8 +116,8 @@ fn alur_jual_cari_pindai_keranjang_tahan_dan_pulih_setelah_buka_ulang() {
         .unwrap();
     let cart2 = st_add.cart.unwrap();
     assert_eq!(cart2.lines.len(), 2);
-    assert_eq!(cart2.subtotal, 2_500 + 22_500);
-    assert_eq!(cart2.total, 25_000);
+    assert_eq!(cart2.subtotal, 5_000 + 22_500);
+    assert_eq!(cart2.total, 27_500);
 
     // Ubah jumlah baris pertama menjadi 3 (3.000 perseribu).
     let rev_lama = cart2.revision;

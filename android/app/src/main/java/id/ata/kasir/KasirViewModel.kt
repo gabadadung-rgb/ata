@@ -193,7 +193,25 @@ class KasirViewModel(
     }
 
     suspend fun cariProduk(query: String, page: UInt) {
-        kirimAksi(FfiAction.Search(query = query, page = page), "Gagal mencari barang.")
+        val saatIni = _state.value as? UiKasirState.Siap ?: return
+        val instance = mesin ?: return
+        val hasil = withContext(dispatcherIo) {
+            try {
+                Result.success(instance.dispatch(FfiAction.Search(query = query, page = page)))
+            } catch (e: FfiUiException) {
+                Result.failure(e)
+            }
+        }
+        val terbaru = _state.value as? UiKasirState.Siap ?: saatIni
+        hasil.onSuccess { viewState ->
+            _state.value = terbaru.copy(
+                viewState = viewState,
+                pesanError = null,
+            )
+        }.onFailure { err ->
+            val pesan = if (err is FfiUiException) terjemahkanError(err) else "Gagal mencari barang."
+            _state.value = terbaru.copy(pesanError = pesan)
+        }
     }
 
     suspend fun tambahProduk(productId: ByteArray, qtyMilli: Long = 1_000L) {

@@ -227,51 +227,47 @@ internal fun LayarJual(
             )
         }
 
-        // 4. Bagian cari barang (nama atau SKU) berhalaman
+        // 4. Bagian cari barang (nama atau SKU) otomatis saat mengetik + berhalaman
         KartuUtama {
             LabelBagian("CARI BARANG")
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedTextField(
-                    value = teksCari,
-                    onValueChange = { teksCari = it },
-                    placeholder = {
-                        Text(
-                            text = "Nama atau SKU barang",
-                            color = AtaColors.SubtleText,
-                        )
-                    },
-                    singleLine = true,
-                    enabled = !sibuk,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(
-                        onSearch = {
-                            if (!sibuk) onCariProduk(teksCari, 0u)
-                        },
-                    ),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = warnaFieldMatte(),
-                    modifier = Modifier.weight(1f),
-                )
-                Button(
-                    onClick = { onCariProduk(teksCari, 0u) },
-                    enabled = !sibuk,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = AtaColors.Charcoal,
-                        contentColor = AtaColors.White,
-                        disabledContainerColor = AtaColors.DisabledBg,
-                        disabledContentColor = AtaColors.DisabledText,
-                    ),
-                    elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp),
-                    modifier = Modifier.height(52.dp),
-                ) {
-                    Text(text = "Cari", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            LaunchedEffect(teksCari) {
+                kotlinx.coroutines.delay(120L)
+                if (teksCari != state.search.query) {
+                    onCariProduk(teksCari, 0u)
                 }
             }
+            OutlinedTextField(
+                value = teksCari,
+                onValueChange = { teksCari = it },
+                placeholder = {
+                    Text(
+                        text = "Ketik nama atau SKU barang...",
+                        color = AtaColors.SubtleText,
+                    )
+                },
+                trailingIcon = {
+                    if (teksCari.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = { teksCari = "" },
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, AtaColors.Border),
+                            modifier = Modifier
+                                .padding(end = 6.dp)
+                                .height(32.dp),
+                        ) {
+                            Text(text = "Hapus", color = AtaColors.Muted, fontSize = 11.sp)
+                        }
+                    }
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(
+                    onSearch = { onCariProduk(teksCari, 0u) },
+                ),
+                shape = RoundedCornerShape(12.dp),
+                colors = warnaFieldMatte(),
+                modifier = Modifier.fillMaxWidth(),
+            )
 
             if (state.search.items.isEmpty()) {
                 Text(
