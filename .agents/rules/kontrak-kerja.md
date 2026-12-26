@@ -79,6 +79,19 @@ Jika kontrak atau rancangan tidak jelas, bertentangan, atau tidak membahas hal y
 - Pemilik yang memutuskan: perbaiki sekarang, nanti, atau dibiarkan.
 - Jika berisiko pada uang, stok, data, atau keamanan: hentikan tugas dan laporkan segera.
 
+## Tes dan penilaian adversarial wajib (akhir tiap irisan)
+Setiap akhir satu nomor tugas di `docs/ROADMAP.md`, sebelum tugas dinyatakan selesai, wajib dilakukan tes dan penilaian adversarial:
+1. Cari celah pada 6 area:
+   - **Keamanan:** autentikasi, otorisasi, injeksi, dan kebocoran data sensitif (misalnya harga beli ke perangkat kasir).
+   - **Kondisi balap / paralel:** permintaan ganda serentak, *race condition*, dan *deadlock*.
+   - **Masukan rusak / ekstrem:** format salah, karakter kontrol, nilai negatif/overflow, data kosong, dan tanda kutip rusak.
+   - **Isolasi tenant:** RLS *fail-closed*, kebocoran lintas `tenant_id`, pool koneksi, atau `outbox`.
+   - **Batas memori dan beban:** file/baris sangat besar, *loop* tanpa batas, dan lonjakan permintaan.
+   - **Hal yang belum teruji:** skenario yang belum punya tes otomatis atau belum diuji di lingkungan asli.
+2. Laporkan setiap temuan dengan jujur kepada pemilik: lokasi/bukti, **tingkat risiko** (`Kritis`, `Tinggi`, `Sedang`, atau `Rendah`), dan **kapan wajib ditutup**.
+3. Temuan yang keputusannya ditunda wajib dicatat di `docs/BUG.md` sesuai format di atas.
+4. Temuan berisiko `Kritis` pada uang, stok, data, atau keamanan wajib menghentikan tugas dan segera dilaporkan.
+
 ## Keputusan wajib dicatat
 - **RFC** (`docs/rfc/RFC-0001-judul.md`): usulan yang belum diputuskan. Isi: masalah, pilihan, untung rugi, saran, status.
 - **ADR** (`docs/adr/ADR-0001-judul.md`): keputusan yang sudah diambil. Isi: tanggal, konteks, keputusan, alasan, akibat, siapa yang menyetujui.

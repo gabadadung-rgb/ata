@@ -36,5 +36,9 @@ required-features = ["pg-tests"]
 name = "daftar_perangkat_pg"
 required-features = ["pg-tests"]
 
+[[test]]
+name = "impor_csv_pg"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true
