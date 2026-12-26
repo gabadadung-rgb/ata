@@ -74,6 +74,9 @@ skip = [
   { crate = "syn@2.0.119", reason = "dibawa prost-derive 0.14.6; prost-build/prettyplease memakai syn 3.0.10" },
   { crate = "windows-link@0.2.1", reason = "dibawa windows-sys 0.61.2 (errno/tempfile/rustix) untuk target Windows" },
   { crate = "windows-sys@0.61.2", reason = "dibawa errno/tempfile sementara rustix 1.1.7 memakai 0.101.0 untuk target Windows" },
+  # Duplikasi dependensi perantara dari penambahan ata-server (disetujui pemilik, ADR-0016).
+  { crate = "fallible-iterator@0.2.0", reason = "dibawa rusqlite/postgres-protocol lama; versi 0.3.0 dipakai crate lain" },
+  { crate = "wasi@0.11.1+wasi-snapshot-preview1", reason = "khusus target WebAssembly dari reqwest sementara wasite/whoami memakai wasi 0.14.7" },
 ]
 skip-tree = []
 
