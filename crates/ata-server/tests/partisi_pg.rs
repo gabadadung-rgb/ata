@@ -25,7 +25,6 @@ use ata_server::partisi::{KonfigPartisi, baca_konfig_partisi, pastikan_partisi_u
 use ata_server::proto_api::{PerintahMasuk, StatusBalasan};
 use ata_server::store::{ErrorStore, StorePg};
 use deadpool_postgres::{Config, Pool, Runtime};
-use prost::Message;
 use tokio_postgres::NoTls;
 use uuid::Uuid;
 
@@ -143,7 +142,7 @@ fn buat_session_open(
         session_id: Uuid::now_v7().as_bytes().to_vec(),
         opening_cash: 100_000,
     };
-    let perintah = buat_perintah(&header, &body.encode_to_vec(), prev_hash).unwrap();
+    let perintah = buat_perintah(&header, &body, prev_hash).unwrap();
     let masuk = PerintahMasuk {
         header: perintah.header,
         body: perintah.body,
