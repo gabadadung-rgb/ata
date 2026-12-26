@@ -42,30 +42,27 @@ impl PemverifikasiTandaTangan for VerifierTes {
     }
 }
 
-fn siapkan_db() -> (tempfile::TempDir, Database) {
-    let dir = tempdir().unwrap();
+fn siapkan_db() -> Result<(tempfile::TempDir, Database), Box<dyn std::error::Error>> {
+    let dir = tempdir()?;
     let path = dir.path().join("kasir.db");
     let kunci = KunciDb::dari_bytes([0x42u8; 32]);
-    let db = buka_db(&path, &kunci).unwrap();
-    db.conn()
-        .execute(
-            "INSERT INTO device_state \
-               (one, tenant_id, store_id, device_id, device_code, next_seq, head_hash, sent_seq, durable_seq, sync_cursor, store_code) \
-             VALUES (1, ?1, ?2, ?3, 'K01', 1, X'00', 0, 0, 0, 'T01')",
-            params![TENANT_A.as_slice(), STORE_A.as_slice(), DEVICE_A.as_slice()],
-        )
-        .unwrap();
-    (dir, db)
+    let db = buka_db(&path, &kunci)?;
+    db.conn().execute(
+        "INSERT INTO device_state \
+           (one, tenant_id, store_id, device_id, device_code, next_seq, head_hash, sent_seq, durable_seq, sync_cursor, store_code) \
+         VALUES (1, ?1, ?2, ?3, 'K01', 1, X'00', 0, 0, 0, 'T01')",
+        params![TENANT_A.as_slice(), STORE_A.as_slice(), DEVICE_A.as_slice()],
+    )?;
+    Ok((dir, db))
 }
 
-fn baca_cursor(db: &Database) -> i64 {
-    db.conn()
-        .query_row(
-            "SELECT sync_cursor FROM device_state WHERE one = 1",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap()
+fn baca_cursor(db: &Database) -> Result<i64, Box<dyn std::error::Error>> {
+    let cursor = db.conn().query_row(
+        "SELECT sync_cursor FROM device_state WHERE one = 1",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(cursor)
 }
 
 fn buat_paket_awal() -> DownlinkPacket {
@@ -130,7 +127,7 @@ fn buat_paket_awal() -> DownlinkPacket {
 
 #[test]
 fn terapkan_paket_online_dan_idempoten() {
-    let (_dir, mut db) = siapkan_db();
+    let (_dir, mut db) = siapkan_db().unwrap();
     let paket = buat_paket_awal();
     let amplop = bungkus_paket_online(&paket).unwrap();
 
@@ -143,7 +140,7 @@ fn terapkan_paket_online_dan_idempoten() {
             has_more: false,
         }
     );
-    assert_eq!(baca_cursor(&db), 5);
+    assert_eq!(baca_cursor(&db).unwrap(), 5);
 
     let (sku, nama, aktif): (String, String, i64) = db
         .conn()
@@ -183,12 +180,12 @@ fn terapkan_paket_online_dan_idempoten() {
         hasil2,
         HasilTerapUnduh::TidakAdaPerubahan { sync_cursor: 5 }
     );
-    assert_eq!(baca_cursor(&db), 5);
+    assert_eq!(baca_cursor(&db).unwrap(), 5);
 }
 
 #[test]
 fn gagal_satu_baris_rollback_semua_dan_cursor_tidak_maju() {
-    let (_dir, mut db) = siapkan_db();
+    let (_dir, mut db) = siapkan_db().unwrap();
     let mut paket = buat_paket_awal();
     // Sisipkan harga negatif di perubahan ke-6 -> wajib rollback seluruh transaksi!
     paket.next_cursor = 6;
@@ -206,7 +203,7 @@ fn gagal_satu_baris_rollback_semua_dan_cursor_tidak_maju() {
 
     let err = terapkan_paket_unduh(db.conn_mut(), &amplop, SumberPaket::Online, None).unwrap_err();
     assert!(matches!(err, ErrorUnduh::PaketTidakKonsisten(_)));
-    assert_eq!(baca_cursor(&db), 0);
+    assert_eq!(baca_cursor(&db).unwrap(), 0);
 
     let jumlah_produk: i64 = db
         .conn()
@@ -217,7 +214,7 @@ fn gagal_satu_baris_rollback_semua_dan_cursor_tidak_maju() {
 
 #[test]
 fn tolak_cursor_melompat_dan_lintas_tenant_atau_toko() {
-    let (_dir, mut db) = siapkan_db();
+    let (_dir, mut db) = siapkan_db().unwrap();
 
     let mut lompat = buat_paket_awal();
     lompat.from_cursor = 10;
@@ -265,7 +262,7 @@ fn tolak_cursor_melompat_dan_lintas_tenant_atau_toko() {
 
 #[test]
 fn paket_usb_fail_closed_tanpa_tanda_tangan_atau_hash_rusak() {
-    let (_dir, mut db) = siapkan_db();
+    let (_dir, mut db) = siapkan_db().unwrap();
     let paket = buat_paket_awal();
     let amplop_online = bungkus_paket_online(&paket).unwrap();
 
@@ -321,12 +318,12 @@ fn paket_usb_fail_closed_tanpa_tanda_tangan_atau_hash_rusak() {
     )
     .unwrap();
     assert!(matches!(hasil, HasilTerapUnduh::Diterapkan { .. }));
-    assert_eq!(baca_cursor(&db), 5);
+    assert_eq!(baca_cursor(&db).unwrap(), 5);
 }
 
 #[test]
 fn update_pengguna_tidak_mereset_failed_tries_dan_pencabutan_peran_akurat() {
-    let (_dir, mut db) = siapkan_db();
+    let (_dir, mut db) = siapkan_db().unwrap();
     let amplop1 = bungkus_paket_online(&buat_paket_awal()).unwrap();
     terapkan_paket_unduh(db.conn_mut(), &amplop1, SumberPaket::Online, None).unwrap();
 
@@ -427,7 +424,7 @@ fn update_pengguna_tidak_mereset_failed_tries_dan_pencabutan_peran_akurat() {
 
 #[test]
 fn tolak_masukan_rusak_ekstrem_dan_batas_jumlah_perubahan() {
-    let (_dir, mut db) = siapkan_db();
+    let (_dir, mut db) = siapkan_db().unwrap();
 
     // Byte Protobuf acak / terpotong.
     let err = terapkan_paket_unduh_bytes(
@@ -478,7 +475,7 @@ fn tolak_masukan_rusak_ekstrem_dan_batas_jumlah_perubahan() {
 
 #[test]
 fn tombstone_produk_dan_harga_i64_max() {
-    let (_dir, mut db) = siapkan_db();
+    let (_dir, mut db) = siapkan_db().unwrap();
     terapkan_paket_unduh(
         db.conn_mut(),
         &bungkus_paket_online(&buat_paket_awal()).unwrap(),

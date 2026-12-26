@@ -94,6 +94,14 @@ async fn siapkan_konteks() -> KonteksUji {
         )
         .await
         .unwrap();
+    admin
+        .execute(
+            "INSERT INTO role_assignment (tenant_id, user_id, role, store_id) \
+             VALUES ($1, $2, 'owner', NULL)",
+            &[&tenant_a, &user_a],
+        )
+        .await
+        .unwrap();
 
     let store = Arc::new(StorePg::baru(app_pool.clone()));
     let app = buat_router(store.clone());
@@ -470,13 +478,19 @@ async fn isolasi_tenant_dan_rls_fail_closed() {
     assert!(String::from_utf8_lossy(&env_b.payload).contains("ISO-B"));
     assert!(!String::from_utf8_lossy(&env_b.payload).contains("ISO-A"));
 
-    // Query langsung sebagai ata_app tanpa set_config('app.tenant_id') wajib gagal (fail-closed).
+    // Query langsung sebagai ata_app tanpa set_config('app.tenant_id') wajib gagal (fail-closed):
+    // 42704 (undefined_object) pada koneksi baru, atau 22P02 (invalid_text_representation)
+    // pada koneksi pool yang variabel lokalnya sudah direset ke '' setelah commit.
     let client = ctx.app_pool.get().await.unwrap();
     let err = client
         .query("SELECT change_seq FROM sync_change_log", &[])
         .await
         .unwrap_err();
-    assert_eq!(err.code().map(|c| c.code()), Some("42704")); // undefined_object
+    let code = err.code().map(|c| c.code());
+    assert!(
+        matches!(code, Some("42704") | Some("22P02")),
+        "kode error RLS tidak terduga: {code:?}"
+    );
 }
 
 #[tokio::test]
