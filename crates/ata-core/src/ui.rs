@@ -25,7 +25,9 @@ use crate::sesi::{
     ErrorSesi, InputBukaKasir, InputKasGerak, InputTutupKasir, PenggunaAktif, Peran, buka_kasir,
     catat_kas, login_pin, tutup_kasir,
 };
-use crate::uang::{Diskon, ErrorUang, SKALA_MILLI};
+use crate::uang::{
+    BarisKeranjang, Diskon, ErrorUang, JumlahMilli, Rupiah, SKALA_MILLI, hitung_rincian_baris,
+};
 
 /// Versi kontrak antarmuka UI ↔ `ata-core` saat ini.
 pub const VERSI_KONTRAK_UI: u32 = 1;
@@ -356,15 +358,30 @@ pub struct HeldCartSummary {
     pub total: i64,
 }
 
-/// Hasil pembayaran tunai terakhir.
+/// Satu baris barang pada struk penjualan yang sudah disimpan di database.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReceiptLineView {
+    pub line_no: i64,
+    pub product_id: [u8; PANJANG_ID],
+    pub name: String,
+    pub qty_milli: i64,
+    pub unit_price: i64,
+    pub discount: i64,
+    pub tax: i64,
+    pub line_total: i64,
+}
+
+/// Hasil pembayaran tunai terakhir beserta rincian struk dari tabel `sale` dan `sale_line`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaymentView {
     pub sale_id: [u8; PANJANG_ID],
     pub receipt_no: String,
+    pub created_at_ms: i64,
     pub total: i64,
     pub paid: i64,
     pub change_due: i64,
     pub already_paid: bool,
+    pub lines: Vec<ReceiptLineView>,
 }
 
 /// Satu item hasil pencarian produk.
@@ -930,6 +947,7 @@ fn jalankan_aksi(
             )
             .map_err(peta_error_penjualan)?;
             dalam.active_cart_id = Some(cart_id);
+            dalam.last_payment = None;
             dalam.screen = Screen::Jual;
             Ok(true)
         }
@@ -973,13 +991,16 @@ fn jalankan_aksi(
             if dalam.active_cart_id == Some(cart_id) {
                 dalam.active_cart_id = None;
             }
+            let (created_at_ms, lines) = baca_struk_view(dalam.db.conn(), &hasil.sale_id)?;
             dalam.last_payment = Some(PaymentView {
                 sale_id: hasil.sale_id,
                 receipt_no: hasil.receipt_no,
+                created_at_ms,
                 total: hasil.total,
                 paid: hasil.paid,
                 change_due: hasil.change_due,
                 already_paid: hasil.sudah_dibayar,
+                lines,
             });
             dalam.screen = Screen::Bayar;
             Ok(true)
@@ -1597,6 +1618,73 @@ fn baca_antrean_cetak(conn: &rusqlite::Connection) -> Result<Vec<PrintJobView>, 
         });
     }
     Ok(hasil)
+}
+
+fn baca_struk_view(
+    conn: &rusqlite::Connection,
+    sale_id: &[u8; PANJANG_ID],
+) -> Result<(i64, Vec<ReceiptLineView>), UiError> {
+    let created_at_ms: i64 = conn
+        .query_row(
+            "SELECT created_at FROM sale WHERE sale_id = ?1 LIMIT 1",
+            [&sale_id[..]],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(peta_error_sqlite)?
+        .ok_or_else(|| UiError::kode(UiErrorCode::SaleNotFound))?;
+
+    let mut stmt = conn
+        .prepare(
+            "SELECT line_no, product_id, name, qty_milli, unit_price, discount, tax
+             FROM sale_line
+             WHERE sale_id = ?1
+             ORDER BY line_no ASC",
+        )
+        .map_err(peta_error_sqlite)?;
+
+    let rows = stmt
+        .query_map([&sale_id[..]], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, Vec<u8>>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, i64>(4)?,
+                r.get::<_, i64>(5)?,
+                r.get::<_, i64>(6)?,
+            ))
+        })
+        .map_err(peta_error_sqlite)?;
+
+    let mut lines = Vec::new();
+    for row in rows {
+        let (line_no, pid_vec, name, qty_milli, unit_price, discount, tax) =
+            row.map_err(peta_error_sqlite)?;
+        let rincian = hitung_rincian_baris(BarisKeranjang {
+            jumlah: JumlahMilli::dari_i64(qty_milli),
+            harga_satuan: Rupiah::dari_i64(unit_price),
+            diskon: Diskon::Nominal(Rupiah::dari_i64(discount)),
+        })
+        .map_err(peta_error_uang)?;
+        let line_total = rincian
+            .total_baris
+            .nilai()
+            .checked_add(tax)
+            .ok_or_else(|| UiError::kode(UiErrorCode::ArithmeticOverflow))?;
+        lines.push(ReceiptLineView {
+            line_no,
+            product_id: vec_ke_16(&pid_vec)?,
+            name,
+            qty_milli,
+            unit_price,
+            discount,
+            tax,
+            line_total,
+        });
+    }
+
+    Ok((created_at_ms, lines))
 }
 
 fn ada_cetak_gagal(conn: &rusqlite::Connection) -> Result<bool, UiError> {

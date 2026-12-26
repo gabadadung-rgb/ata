@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import uniffi.ata_ffi.FfiAction
 import uniffi.ata_ffi.FfiMesinKasir
+import uniffi.ata_ffi.FfiScreen
 import uniffi.ata_ffi.FfiUiException
 import uniffi.ata_ffi.FfiUiErrorCode
 import uniffi.ata_ffi.FfiViewState
@@ -256,6 +257,40 @@ class KasirViewModel(
         )
     }
 
+    suspend fun bukaBayar() {
+        kirimAksi(
+            FfiAction.Navigate(screen = FfiScreen.BAYAR),
+            "Gagal membuka layar pembayaran.",
+        )
+    }
+
+    suspend fun kembaliKeJual() {
+        kirimAksi(
+            FfiAction.Navigate(screen = FfiScreen.JUAL),
+            "Gagal kembali ke layar Jual.",
+        )
+    }
+
+    suspend fun bayarTunai(cartId: ByteArray, revision: Long, teksUangDiterima: String) {
+        val saatIni = _state.value as? UiKasirState.Siap ?: return
+        val bersih = teksUangDiterima.trim()
+        val uangDiterima = bersih.toLongOrNull()
+        if (bersih.isEmpty() || uangDiterima == null || uangDiterima < 0L) {
+            _state.value = saatIni.copy(
+                pesanError = "Masukkan uang diterima berupa angka bulat rupiah.",
+            )
+            return
+        }
+        kirimAksi(
+            FfiAction.PayCash(
+                cartId = cartId,
+                revision = revision,
+                paid = uangDiterima,
+            ),
+            "Gagal memproses pembayaran tunai.",
+        )
+    }
+
     private suspend fun kirimAksi(action: FfiAction, pesanGagalDefault: String) {
         val saatIni = _state.value as? UiKasirState.Siap ?: return
         val instance = mesin ?: return
@@ -337,6 +372,7 @@ class KasirViewModel(
                 FfiUiErrorCode.PRODUCT_NOT_FOUND -> "Barang atau barcode tidak ditemukan."
                 FfiUiErrorCode.PRODUCT_INACTIVE -> "Barang sedang tidak aktif."
                 FfiUiErrorCode.PRICE_NOT_FOUND -> "Harga aktif barang belum tersedia."
+                FfiUiErrorCode.INSUFFICIENT_PAYMENT -> "Uang yang diterima kurang dari total tagihan."
                 FfiUiErrorCode.ARITHMETIC_OVERFLOW -> "Nilai melebihi batas perhitungan aman."
                 FfiUiErrorCode.INVALID_INPUT -> "Masukan tidak valid. Periksa kembali nilai yang diisi."
                 FfiUiErrorCode.DEVICE_NOT_READY -> "Data perangkat belum siap."

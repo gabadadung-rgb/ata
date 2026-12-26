@@ -345,6 +345,12 @@ fn alur_lengkap_buka_kasir_sampai_tutup_kasir() {
     assert_eq!(pay1.change_due, 3_000);
     assert!(!pay1.already_paid);
     assert_eq!(pay1.receipt_no, "TK01-KSR1-20261225-1");
+    assert!(pay1.created_at_ms > 0);
+    assert_eq!(pay1.lines.len(), 2);
+    assert_eq!(pay1.lines[0].line_no, 1);
+    assert_eq!(pay1.lines[1].line_no, 2);
+    assert_eq!(pay1.lines.iter().map(|l| l.line_total).sum::<i64>(), 18_000);
+    assert!(pay1.lines.iter().all(|l| l.tax == 0));
     assert_eq!(st.print_queue.len(), 1);
     assert_eq!(st.sync.unsent_count, 2);
 
@@ -359,6 +365,8 @@ fn alur_lengkap_buka_kasir_sampai_tutup_kasir() {
     let pay2 = st_ulang.payment.as_ref().unwrap();
     assert_eq!(pay2.sale_id, pay1.sale_id);
     assert_eq!(pay2.receipt_no, pay1.receipt_no);
+    assert_eq!(pay2.created_at_ms, pay1.created_at_ms);
+    assert_eq!(pay2.lines, pay1.lines);
     assert!(pay2.already_paid);
     assert_eq!(st_ulang.print_queue.len(), 1);
     assert_eq!(st_ulang.sync.unsent_count, 2);
