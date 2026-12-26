@@ -98,7 +98,8 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Dampak:** **Kritis** (sebelum diperbaiki).
 - **Pilihan perbaikan:** (A) Pekerja/penjadwal terpisah `ata_maint` + fungsi sempit `ata_ensure_business_date_partition(date)` (`SECURITY DEFINER`, `search_path = pg_catalog, public, pg_temp`, `lock_timeout = '5s'`, transaksi pendek terpisah, *fail-fast* startup `ATA_MAINT_DATABASE_URL`, `503` sementara bila `lock_timeout`).
 - **Keputusan pemilik:** Disetujui (Pilihan 1A, 2B, dicatat di `ADR-0021`).
-- **Status:** **Ditutup di branch `fix/bug-0012-partisi`** (menunggu hasil CI & persetujuan merge pemilik).
+- **Status:** Ditutup (`ADR-0021`).
+- **Catatan:** (a) dua kiriman offline serentak ke bulan lama yang sama belum diuji (`partisi_pg` dijalankan `--test-threads=1`); (b) `lock_timeout` pada impor CSV belum dibalas sebagai error sementara (masih dipetakan ke `ErrorImporCsv::Database`); (c) notifikasi kegagalan penjadwal partisi berkala dikerjakan di tugas `5.5`.
 
 ## BUG-0013: Perintah yang gagal permanen memacetkan antrean perangkat tanpa karantina
 - **Gejala:** `simpan_karantina` hanya dipanggil untuk ketidaksesuaian hash/rantai. Penolakan database permanen (misalnya `provider_ref` ganda pada `payment_ref`), jenis perintah yang belum didukung di MVP, **atau perintah dengan `business_date` di luar batas valid `ata_ensure_business_date_partition` (`< 2020-01-01` atau `> hari ini + 31 hari`, misalnya akibat jam HP salah — terkait `BUG-0012`/`ADR-0021`)** hanya mengembalikan `Err(...)` (transaksi di-rollback tanpa menulis `quarantined_command` dan tanpa memajukan `last_seq`). *(Belum diuji skenario antrean macet.)*
