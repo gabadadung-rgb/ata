@@ -42,20 +42,20 @@ cek_pola() {
 }
 
 cek_pola "larangan #[allow(...)] di Rust" '#\[allow\(' \
-  crates/ata-core/src crates/ata-core/tests crates/ata-ffi/src crates/ata-ffi/tests
+  crates/ata-core/src crates/ata-core/tests crates/ata-ffi/src crates/ata-ffi/tests crates/ata-server/src crates/ata-server/tests
 
 cek_pola "larangan #[ignore] di tes Rust" '#\[ignore(\(|\]|\s)' \
-  crates/ata-core/src crates/ata-core/tests crates/ata-ffi/src crates/ata-ffi/tests
+  crates/ata-core/src crates/ata-core/tests crates/ata-ffi/src crates/ata-ffi/tests crates/ata-server/src crates/ata-server/tests
 
 cek_pola "larangan @Ignore di tes Android" '@Ignore\b' \
   android/app/src
 
-cek_pola "larangan float (f32/f64) di ata-core/src" '\b(f32|f64)\b' \
-  crates/ata-core/src
+cek_pola "larangan float (f32/f64) di ata-core/src dan ata-server/src" '\b(f32|f64)\b' \
+  crates/ata-core/src crates/ata-server/src
 
 if [[ "$gagal" -ne 0 ]]; then
   echo "Perbaiki pelanggaran di atas atau ajukan pengecualian tertulis lewat ADR." >&2
   exit 1
 fi
 
-echo "OK: tidak ditemukan #[allow(...)], #[ignore], @Ignore, maupun float di ata-core/src."
+echo "OK: tidak ditemukan #[allow(...)], #[ignore], @Ignore, maupun float di ata-core/src dan ata-server/src."

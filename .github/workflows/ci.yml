@@ -119,6 +119,31 @@ jobs:
       - name: Terapkan migrasi dan uji skema, peran, RLS, dan partisi
         run: ./gate.sh pg
 
+      - name: Pasang Rust stable untuk uji integrasi ata-server
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Pasang protobuf-compiler (protoc)
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y -qq protobuf-compiler
+          protoc --version
+
+      - name: Gunakan cache build Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ata-server-pg19
+
+      - name: Jalankan uji integrasi HTTPS ata-server dengan peran ata_app
+        env:
+          ATA_APP_TEST_PW: ${{ format('app-ci-{0}-{1}', github.run_id, github.run_attempt) }}
+        run: |
+          set -euo pipefail
+          psql -v ON_ERROR_STOP=1 -h "${PGHOST}" -p "${PGPORT}" -U "${PGUSER}" -d "${PGDATABASE}" \
+            -c "ALTER ROLE ata_app WITH LOGIN PASSWORD '${ATA_APP_TEST_PW}';"
+          export ATA_TEST_ADMIN_URL="postgres://${PGUSER}:${PGPASSWORD}@${PGHOST}:${PGPORT}/${PGDATABASE}"
+          export ATA_TEST_APP_URL="postgres://ata_app:${ATA_APP_TEST_PW}@${PGHOST}:${PGPORT}/${PGDATABASE}"
+          cargo test -p ata-server --test terima_perintah_pg --features pg-tests -- --nocapture
+
   android-debug:
     name: Build Android debug (arm64-v8a)
     runs-on: ubuntu-latest

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/ata-core", "crates/ata-ffi"]
+members = ["crates/ata-core", "crates/ata-ffi", "crates/ata-server"]
 
 [workspace.package]
 version = "0.1.0"
