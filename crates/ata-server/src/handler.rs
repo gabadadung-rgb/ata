@@ -180,6 +180,11 @@ async fn terima_perintah(
             Json(json!({ "error": "INVALID_COMMAND", "detail": pesan })),
         )
             .into_response(),
+        Err(ErrorStore::Sementara(pesan)) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "error": "TEMPORARY_UNAVAILABLE", "detail": pesan })),
+        )
+            .into_response(),
         Err(ErrorStore::Database(pesan)) => {
             eprintln!("kesalahan database pada /v1/commands: {pesan}");
             (

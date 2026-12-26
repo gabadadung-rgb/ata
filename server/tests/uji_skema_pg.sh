@@ -358,4 +358,92 @@ if (( cek_partisi < 8 )); then
 fi
 lolos_cek "partisi otomatis tersedia untuk 8 tabel terpartisi (total ${cek_partisi} partisi)"
 
+echo "==> [uji PG19] 12. Cek peran ata_maint, SECURITY DEFINER, dan batas tanggal (BUG-0012 / migrasi 0007)..."
+info_maint="$(psql_admin_raw -c "
+  SELECT rolname || '|' || rolsuper || '|' || rolbypassrls || '|' || rolcreatedb || '|' || rolcreaterole || '|' || rolcanlogin || '|' || rolinherit
+  FROM pg_roles
+  WHERE rolname = 'ata_maint';
+")"
+if [[ "${info_maint}" != "ata_maint|false|false|false|false|false|false" ]]; then
+  gagal_cek "atribut peran ata_maint tidak sesuai (dapat: '${info_maint}')"
+fi
+milik_maint="$(psql_admin_raw -c "
+  SELECT count(*)
+  FROM pg_class c
+  JOIN pg_roles r ON r.oid = c.relowner
+  WHERE r.rolname = 'ata_maint';
+")"
+if [[ "${milik_maint}" != "0" ]]; then
+  gagal_cek "ata_maint tidak boleh memiliki tabel/partisi (jumlah=${milik_maint})"
+fi
+lolos_cek "ata_maint bukan superuser, NOLOGIN, NOINHERIT, tanpa BYPASSRLS, dan bukan pemilik tabel"
+
+harus_gagal_sql "ata_maint ditolak membaca tabel sale" "
+  BEGIN;
+  SET LOCAL ROLE ata_maint;
+  SELECT count(*) FROM sale;
+  COMMIT;
+"
+harus_gagal_sql "ata_maint ditolak membaca tabel outbox" "
+  BEGIN;
+  SET LOCAL ROLE ata_maint;
+  SELECT count(*) FROM outbox;
+  COMMIT;
+"
+harus_gagal_sql "ata_maint ditolak memanggil helper internal ata_create_monthly_partition" "
+  BEGIN;
+  SET LOCAL ROLE ata_maint;
+  SELECT ata_create_monthly_partition('sale', CURRENT_DATE);
+  COMMIT;
+"
+harus_gagal_sql "ata_app ditolak memanggil ata_ensure_partitions" "
+  BEGIN;
+  SET LOCAL ROLE ata_app;
+  SELECT ata_ensure_partitions(CURRENT_DATE);
+  COMMIT;
+"
+harus_gagal_sql "ata_app ditolak memanggil ata_create_monthly_partition" "
+  BEGIN;
+  SET LOCAL ROLE ata_app;
+  SELECT ata_create_monthly_partition('sale', CURRENT_DATE);
+  COMMIT;
+"
+
+# Cek semua fungsi SECURITY DEFINER memiliki search_path ketat dan bukan milik peran aplikasi/maint.
+cek_secdef="$(psql_admin_raw -c "
+  SELECT count(*)
+  FROM pg_proc p
+  JOIN pg_namespace n ON n.oid = p.pronamespace
+  JOIN pg_roles r ON r.oid = p.proowner
+  WHERE n.nspname = 'public'
+    AND p.proname IN ('ata_ensure_partitions', 'ata_ensure_business_date_partition')
+    AND p.prosecdef = true
+    AND r.rolname NOT IN ('ata_app', 'ata_outbox', 'ata_maint')
+    AND p.proconfig @> ARRAY['search_path=pg_catalog, public, pg_temp'];
+")"
+if [[ "${cek_secdef}" != "2" ]]; then
+  gagal_cek "konfigurasi SECURITY DEFINER/search_path fungsi partisi tidak sesuai (cocok=${cek_secdef}, harap 2)"
+fi
+lolos_cek "kedua fungsi SECURITY DEFINER memakai search_path ketat dan pemilik admin"
+
+harus_gagal_sql "ata_ensure_business_date_partition menolak NULL" "
+  SELECT ata_ensure_business_date_partition(NULL);
+"
+harus_gagal_sql "ata_ensure_business_date_partition menolak tanggal 1999-01-01" "
+  SELECT ata_ensure_business_date_partition('1999-01-01'::date);
+"
+harus_gagal_sql "ata_ensure_business_date_partition menolak tanggal 2099-01-01" "
+  SELECT ata_ensure_business_date_partition('2099-01-01'::date);
+"
+
+# Pastikan ata_maint dapat menjalankan ata_ensure_partitions (SECURITY DEFINER).
+psql_admin <<SQL
+BEGIN;
+SET LOCAL ROLE ata_maint;
+SET LOCAL lock_timeout = '5s';
+SELECT ata_ensure_partitions((now() AT TIME ZONE 'UTC')::date);
+COMMIT;
+SQL
+lolos_cek "ata_maint dapat menjalankan ata_ensure_partitions dengan SECURITY DEFINER"
+
 echo "==> SEMUA TES SKEMA POSTGRESQL 19 HIJAU"

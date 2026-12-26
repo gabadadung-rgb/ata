@@ -93,20 +93,21 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Status:** Terbuka (temuan adversarial tugas `4.1`, wajib ditutup sebelum pilot / `5.5`).
 
 ## BUG-0012: Partisi PostgreSQL tidak dibuat lagi setelah migrasi awal
-- **Gejala:** Fungsi `ata_ensure_partitions` hanya dipanggil sekali saat migrasi: `outbox` dibuat untuk 3 hari (`0..2`), `command_log` untuk 2 minggu kalender (`0..1`), dan tabel buku besar bulanan (`sale`, `sale_line`, `payment`, `payment_event`, `stock_movement`, `chain_checkpoint`) untuk 2 bulan (`0..1`). Tidak ada penjadwal otomatis di repo, dan `ata_app`/`ata_outbox` dicabut hak eksekusinya (`REVOKE ALL`). *(Belum diuji dengan simulasi lewat tanggal.)*
-- **Lokasi:** `server/migrations/0003_partisi.sql` (`ata_ensure_partitions`, baris 71–117).
-- **Dampak:** **Kritis**; setelah partisi awal habis, kiriman perintah (`command_log`, `sale`, `outbox`) dan impor stok awal (`stock_movement`, `outbox`) akan gagal. Kiriman lama dari perangkat yang lama offline juga bisa gagal, padahal `docs/Rancangan_Ata_revisi.md` bagian 11 mewajibkan kiriman lama tetap diterima dengan membuat ulang partisi bulan yang dibutuhkan.
-- **Pilihan perbaikan:** (A) Tambahkan pekerja/penjadwal terpisah berhak khusus untuk memanggil `ata_ensure_partitions` secara berkala serta jalur pembuatan partisi bulan lama sebelum menyisipkan kiriman offline terlambat. (B) Tambah ekstensi penjadwal PostgreSQL (mis. `pg_cron`) saat deployment server (`5.5`) ditambah fungsi aman pembuatan partisi bulan lama.
-- **Keputusan pemilik:** Menunggu keputusan pemilik.
-- **Status:** Terbuka.
+- **Gejala:** Fungsi `ata_ensure_partitions` hanya dipanggil sekali saat migrasi: `outbox` dibuat untuk 3 hari (`0..2`), `command_log` untuk 2 minggu kalender (`0..1`), dan tabel buku besar bulanan (`sale`, `sale_line`, `payment`, `payment_event`, `stock_movement`, `chain_checkpoint`) untuk 2 bulan (`0..1`). Tidak ada penjadwal otomatis di repo, dan `ata_app`/`ata_outbox` dicabut hak eksekusinya (`REVOKE ALL`).
+- **Lokasi:** `server/migrations/0003_partisi.sql`, `server/migrations/0007_pemeliharaan_partisi.sql`, `crates/ata-server/src/partisi.rs`, `crates/ata-server/src/store.rs`, `crates/ata-server/src/main.rs`, `crates/ata-server/src/handler.rs`.
+- **Dampak:** **Kritis** (sebelum diperbaiki).
+- **Pilihan perbaikan:** (A) Pekerja/penjadwal terpisah `ata_maint` + fungsi sempit `ata_ensure_business_date_partition(date)` (`SECURITY DEFINER`, `search_path = pg_catalog, public, pg_temp`, `lock_timeout = '5s'`, transaksi pendek terpisah, *fail-fast* startup `ATA_MAINT_DATABASE_URL`, `503` sementara bila `lock_timeout`).
+- **Keputusan pemilik:** Disetujui (Pilihan 1A, 2B, dicatat di `ADR-0021`).
+- **Status:** Ditutup (`ADR-0021`).
+- **Catatan:** (a) dua kiriman offline serentak ke bulan lama yang sama belum diuji (`partisi_pg` dijalankan `--test-threads=1`); (b) `lock_timeout` pada impor CSV belum dibalas sebagai error sementara (masih dipetakan ke `ErrorImporCsv::Database`); (c) notifikasi kegagalan penjadwal partisi berkala dikerjakan di tugas `5.5`.
 
 ## BUG-0013: Perintah yang gagal permanen memacetkan antrean perangkat tanpa karantina
-- **Gejala:** `simpan_karantina` hanya dipanggil untuk ketidaksesuaian hash/rantai. Penolakan database permanen (misalnya `provider_ref` ganda pada `payment_ref`) atau jenis perintah yang belum didukung di MVP hanya mengembalikan `Err(...)` (transaksi di-rollback tanpa menulis `quarantined_command` dan tanpa memajukan `last_seq`). *(Belum diuji skenario antrean macet.)*
-- **Lokasi:** `crates/ata-server/src/store.rs` (`terima_perintah`, baris 350–415; `proses_sale_complete`, baris 936–942).
+- **Gejala:** `simpan_karantina` hanya dipanggil untuk ketidaksesuaian hash/rantai. Penolakan database permanen (misalnya `provider_ref` ganda pada `payment_ref`), jenis perintah yang belum didukung di MVP, **atau perintah dengan `business_date` di luar batas valid `ata_ensure_business_date_partition` (`< 2020-01-01` atau `> hari ini + 31 hari`, misalnya akibat jam HP salah — terkait `BUG-0012`/`ADR-0021`)** hanya mengembalikan `Err(...)` (transaksi di-rollback tanpa menulis `quarantined_command` dan tanpa memajukan `last_seq`). *(Belum diuji skenario antrean macet.)*
+- **Lokasi:** `crates/ata-server/src/store.rs` (`terima_perintah`, baris 350–415; `proses_sale_complete`, baris 936–942; `pastikan_partisi_bulan_terpisah`).
 - **Dampak:** **Tinggi**; kiriman ulang perintah tersebut akan gagal terus-menerus dan menahan seluruh perintah berikutnya pada perangkat yang sama di balik status `GAP`.
-- **Pilihan perbaikan:** (A) Tangkap error permanen (constraint unik domain / `command_type` belum didukung) dan catat ke `quarantined_command` agar operator bisa melewatinya lewat alat karantina (tugas `4.4`). (B) Kerjakan pemetaan error permanen ke karantina sebelum tugas `4.2`/`4.3`.
+- **Pilihan perbaikan:** (A) Tangkap error permanen (constraint unik domain / `command_type` belum didukung / `business_date` di luar batas) dan catat ke `quarantined_command` agar operator bisa melewatinya lewat alat karantina (tugas `4.4`). (B) Kerjakan pemetaan error permanen ke karantina sebelum tugas `4.2`/`4.3`.
 - **Keputusan pemilik:** Menunggu keputusan pemilik.
-- **Status:** Terbuka.
+- **Status:** Terbuka (tidak diperbaiki pada `BUG-0012`).
 
 ## BUG-0014: Kepemilikan perangkat dan status sesi kasir belum divalidasi saat tutup sesi maupun penjualan
 - **Gejala:** `proses_session_close` menjalankan `UPDATE cash_session ... WHERE tenant_id = $1 AND session_id = $2` tanpa memeriksa apakah sesi dimiliki `device_id` pengirim dan apakah `closed_at IS NULL`, sehingga hasil hitung uang sesi yang sudah ditutup bisa tertimpa. `proses_sale_complete` juga langsung menyisipkan ke `sale` tanpa memeriksa apakah `session_id` masih buka dan dimiliki `device_id` pengirim. *(Belum diuji.)*
