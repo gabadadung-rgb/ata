@@ -107,7 +107,16 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Dampak:** **Tinggi**; kiriman ulang perintah tersebut akan gagal terus-menerus dan menahan seluruh perintah berikutnya pada perangkat yang sama di balik status `GAP`.
 - **Pilihan perbaikan:** (A) Tangkap error permanen (constraint unik domain / `command_type` belum didukung / `business_date` di luar batas) dan catat ke `quarantined_command` agar operator bisa melewatinya lewat alat karantina (tugas `4.4`). (B) Kerjakan pemetaan error permanen ke karantina sebelum tugas `4.2`/`4.3`.
 - **Keputusan pemilik:** Disetujui dengan 1A (alat *tombstone* dipisah ke tugas `4.4`), 2A (error domain baru membalas `QUARANTINED`, error hash/rantai lama tetap `HASH_MISMATCH`), 3A (`SESSION_CLOSE` tanpa sesi masuk karantina permanen), serta 3 koreksi tambahan (`verifikasi_perintah` memisahkan `HASH_MISMATCH` / `UNSUPPORTED_VERSION` untuk jenis 6–11 / `QUARANTINED`, `UNSUPPORTED_VERSION` selalu membawa `last_seq` perangkat asli, deteksi partisi hilang memakai `SQLSTATE 23514` tanpa nama constraint + `routine = ExecFindPartition`). **Tugas `4.4` (alat operator untuk melewati perintah karantina / *tombstone*) wajib selesai sebelum pilot.**
-- **Status:** Diperbaiki pada branch `fix/bug-0013-karantina-permanen` (menunggu review/persetujuan merge ke `main`). *(Alat operator `4.4` belum dikerjakan; peringatan otomatis level Tinggi ke developer/operator masuk tugas `5.5`.)*
+- **Status:** Ditutup (diperbaiki pada branch `fix/bug-0013-karantina-permanen`, di-merge ke `main` lewat pull request).
+- **Catatan untuk tugas `4.4`:** `simpan_karantina` memakai `ON CONFLICT DO NOTHING`, jadi hanya kiriman pertama per nomor yang tersimpan. Alat *tombstone* harus menangani kiriman lanjutan yang isinya berbeda. *(Alat operator `4.4` wajib selesai sebelum pilot; peringatan otomatis level Tinggi ke developer/operator masuk tugas `5.5`.)*
+- **Belum diuji:**
+  - Skenario `outbox` partisi hilang (yang diuji otomatis adalah `command_log` partisi hilang; jalurnya memakai fungsi `apakah_partisi_hilang_pg` yang sama).
+  - Skenario `business_date` `2026-02-30` atau `hari ini + 60 hari` lewat HTTP (baru `2019-12-31` lewat HTTP dan `20260230` lewat unit test `tanggal_kalender_valid`).
+  - Skenario kiriman yang sempat dikarantina (`skipped_at IS NULL`) lalu berhasil saat dikirim ulang setelah masalah diselesaikan.
+  - Skenario `23505`/`23503`/`23514` dengan constraint di luar allowlist langsung dari PostgreSQL (baru diuji lewat unit test `allowlist_constraint_permanen_dan_tidak_dikenal`).
+  - Skenario isolasi tenant khusus pada tabel `quarantined_command` (isolasi tenant sudah diuji di `terima_perintah_pg`).
+  - Skenario dua kiriman paralel dengan `provider_ref` sama dari dua perangkat berbeda.
+  - Belum diuji `lc_messages` non-Inggris secara langsung di container PG 19 (deteksi sudah bebas teks pesan karena memakai `code == "23514" && constraint().is_none() && routine() == Some("ExecFindPartition")`).
 
 ## BUG-0014: Kepemilikan perangkat dan status sesi kasir belum divalidasi saat tutup sesi maupun penjualan
 - **Gejala:** `proses_session_close` menjalankan `UPDATE cash_session ... WHERE tenant_id = $1 AND session_id = $2` tanpa memeriksa apakah sesi dimiliki `device_id` pengirim dan apakah `closed_at IS NULL`, sehingga hasil hitung uang sesi yang sudah ditutup bisa tertimpa. `proses_sale_complete` juga langsung menyisipkan ke `sale` tanpa memeriksa apakah `session_id` masih buka dan dimiliki `device_id` pengirim. *(Belum diuji.)*
