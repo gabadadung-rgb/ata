@@ -135,19 +135,42 @@ class MainActivity : ComponentActivity() {
                                         modifier = Modifier.padding(innerPadding),
                                     )
 
-                                    FfiScreen.BUKA_KASIR -> LayarBukaKasir(
-                                        state = s.viewState,
-                                        sibuk = s.sibuk,
-                                        pesanError = s.pesanError,
-                                        versiCore = versi,
-                                        onBukaKasir = { modal ->
-                                            scope.launch { viewModel.bukaKasir(modal) }
-                                        },
-                                        onLogout = {
-                                            scope.launch { viewModel.logout() }
-                                        },
-                                        modifier = Modifier.padding(innerPadding),
-                                    )
+                                    FfiScreen.BUKA_KASIR -> {
+                                        val lastClose = s.viewState.lastClose
+                                        val sessionKey = lastClose?.sessionId?.contentHashCode()
+                                        var sesiDitutupDilewati by remember(sessionKey) {
+                                            mutableStateOf(false)
+                                        }
+                                        if (lastClose != null && !sesiDitutupDilewati) {
+                                            LayarHasilTutupKasir(
+                                                state = s.viewState,
+                                                lastClose = lastClose,
+                                                sibuk = s.sibuk,
+                                                pesanError = s.pesanError,
+                                                versiCore = versi,
+                                                onBukaSesiBaru = { sesiDitutupDilewati = true },
+                                                onLogout = {
+                                                    scope.launch { viewModel.logout() }
+                                                },
+                                                onBukaPilihTema = { bukaPilihTema = true },
+                                                modifier = Modifier.padding(innerPadding),
+                                            )
+                                        } else {
+                                            LayarBukaKasir(
+                                                state = s.viewState,
+                                                sibuk = s.sibuk,
+                                                pesanError = s.pesanError,
+                                                versiCore = versi,
+                                                onBukaKasir = { modal ->
+                                                    scope.launch { viewModel.bukaKasir(modal) }
+                                                },
+                                                onLogout = {
+                                                    scope.launch { viewModel.logout() }
+                                                },
+                                                modifier = Modifier.padding(innerPadding),
+                                            )
+                                        }
+                                    }
 
                                     FfiScreen.JUAL -> LayarJual(
                                         state = s.viewState,
@@ -192,6 +215,9 @@ class MainActivity : ComponentActivity() {
                                         onBayar = {
                                             scope.launch { viewModel.bukaBayar() }
                                         },
+                                        onTutupKasir = {
+                                            scope.launch { viewModel.bukaTutupKasir() }
+                                        },
                                         onBukaPilihTema = { bukaPilihTema = true },
                                         onLogout = {
                                             scope.launch { viewModel.logout() }
@@ -206,6 +232,21 @@ class MainActivity : ComponentActivity() {
                                         versiCore = versi,
                                         onBayarTunai = { cartId, revision, uang ->
                                             scope.launch { viewModel.bayarTunai(cartId, revision, uang) }
+                                        },
+                                        onKembaliKeJual = {
+                                            scope.launch { viewModel.kembaliKeJual() }
+                                        },
+                                        onBukaPilihTema = { bukaPilihTema = true },
+                                        modifier = Modifier.padding(innerPadding),
+                                    )
+
+                                    FfiScreen.TUTUP_KASIR -> LayarTutupKasir(
+                                        state = s.viewState,
+                                        sibuk = s.sibuk,
+                                        pesanError = s.pesanError,
+                                        versiCore = versi,
+                                        onTutupKasir = { dihitung, disetor ->
+                                            scope.launch { viewModel.tutupKasir(dihitung, disetor) }
                                         },
                                         onKembaliKeJual = {
                                             scope.launch { viewModel.kembaliKeJual() }
@@ -381,7 +422,7 @@ internal fun BannerError(pesan: String) {
 }
 
 @Composable
-private fun TombolUtama(
+internal fun TombolUtama(
     teks: String,
     sibuk: Boolean,
     enabled: Boolean,
@@ -1007,14 +1048,14 @@ internal fun warnaFieldMatte() = OutlinedTextFieldDefaults.colors(
     cursorColor = AtaColors.Charcoal,
 )
 
-private fun labelPeran(peran: FfiPeran): String = when (peran) {
+internal fun labelPeran(peran: FfiPeran): String = when (peran) {
     FfiPeran.CASHIER -> "Kasir"
     FfiPeran.SUPERVISOR -> "Supervisor"
     FfiPeran.MANAGER -> "Manajer"
     FfiPeran.OWNER -> "Pemilik"
 }
 
-private fun formatTanggalBisnis(nilai: UInt?): String {
+internal fun formatTanggalBisnis(nilai: UInt?): String {
     if (nilai == null) return "-"
     val teks = nilai.toString()
     if (teks.length != 8) return teks

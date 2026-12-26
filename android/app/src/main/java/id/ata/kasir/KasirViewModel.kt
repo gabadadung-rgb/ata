@@ -364,6 +364,40 @@ class KasirViewModel(
         )
     }
 
+    suspend fun bukaTutupKasir() {
+        kirimAksi(
+            FfiAction.Navigate(screen = FfiScreen.TUTUP_KASIR),
+            "Gagal membuka layar Tutup kasir.",
+        )
+    }
+
+    suspend fun tutupKasir(teksUangDihitung: String, teksUangDisetor: String) {
+        val saatIni = _state.value as? UiKasirState.Siap ?: return
+        val bersihHitung = teksUangDihitung.trim()
+        val bersihSetor = teksUangDisetor.trim()
+        val uangDihitung = bersihHitung.toLongOrNull()
+        val uangDisetor = bersihSetor.toLongOrNull()
+        if (bersihHitung.isEmpty() || uangDihitung == null || uangDihitung < 0L) {
+            _state.value = saatIni.copy(
+                pesanError = "Masukkan uang dihitung berupa angka bulat rupiah.",
+            )
+            return
+        }
+        if (bersihSetor.isEmpty() || uangDisetor == null || uangDisetor < 0L) {
+            _state.value = saatIni.copy(
+                pesanError = "Masukkan uang disetor berupa angka bulat rupiah.",
+            )
+            return
+        }
+        kirimAksi(
+            FfiAction.CloseSession(
+                countedCash = uangDihitung,
+                depositedCash = uangDisetor,
+            ),
+            "Gagal menutup sesi kasir.",
+        )
+    }
+
     private suspend fun kirimAksi(action: FfiAction, pesanGagalDefault: String) {
         val saatIni = _state.value as? UiKasirState.Siap ?: return
         val instance = mesin ?: return

@@ -40,7 +40,7 @@ git commit -m "dokumen rancangan"
 - [x] **2.2 Masuk dan Buka kasir** (data contoh).
 - [x] **2.3 Jual:** cari, pindai, keranjang.
 - [x] **2.4 Bayar** dan struk di layar.
-- [ ] **2.5 Tutup kasir.**
+- [x] **2.5 Tutup kasir.**
 
 Perintah 2.2–2.5: "Buat layar ini saja. UI tidak boleh menghitung apa pun." Cek: coba sendiri di HP dengan mode pesawat; tutup paksa aplikasi, keranjang tetap ada.
 

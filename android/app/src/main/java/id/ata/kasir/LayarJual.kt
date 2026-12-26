@@ -81,6 +81,7 @@ internal fun LayarJual(
     onLanjutkanKeranjang: (ByteArray, Long) -> Unit,
     onBatalkanKeranjang: (ByteArray, Long) -> Unit,
     onBayar: () -> Unit,
+    onTutupKasir: () -> Unit,
     onBukaPilihTema: () -> Unit,
     onLogout: () -> Unit,
     modifier: Modifier = Modifier,
@@ -126,6 +127,7 @@ internal fun LayarJual(
             HeaderJualRingkas(
                 state = state,
                 sibuk = sibuk,
+                onTutupKasir = onTutupKasir,
                 onBukaPilihTema = onBukaPilihTema,
                 onLogout = onLogout,
             )
@@ -250,6 +252,7 @@ internal fun LayarJual(
 private fun HeaderJualRingkas(
     state: FfiViewState,
     sibuk: Boolean,
+    onTutupKasir: () -> Unit,
     onBukaPilihTema: () -> Unit,
     onLogout: () -> Unit,
 ) {
@@ -315,11 +318,26 @@ private fun HeaderJualRingkas(
         ) {
             TombolTemaKecil(onClick = onBukaPilihTema)
             OutlinedButton(
+                onClick = onTutupKasir,
+                enabled = !sibuk,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, AtaColors.AccentBorder),
+                contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp),
+                modifier = Modifier.height(34.dp),
+            ) {
+                Text(
+                    text = "Tutup",
+                    color = AtaColors.AccentText,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            OutlinedButton(
                 onClick = onLogout,
                 enabled = !sibuk,
                 shape = RoundedCornerShape(10.dp),
                 border = BorderStroke(1.dp, AtaColors.Border),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp),
                 modifier = Modifier.height(34.dp),
             ) {
                 Text(text = "Keluar", color = AtaColors.Ink, fontSize = 12.sp, fontWeight = FontWeight.Medium)
