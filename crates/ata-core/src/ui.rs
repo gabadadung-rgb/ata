@@ -34,8 +34,8 @@ use crate::sinkron_naik::{
     siapkan_tanya_status, terapkan_balasan_perintah, terapkan_status_server_dan_ambil_batch,
 };
 use crate::sinkron_turun::{
-    ErrorUnduh, HasilTerapUnduh, IdentitasPerangkatBaru, PemverifikasiTandaTangan,
-    PengunduhSinkron, catat_error_unduh, siapkan_unduh,
+    ErrorUnduh, HasilTerapUnduh, IdentitasPerangkatBaru, JEDA_MAKS_UNDUH_DENGAN_JITTER_MS,
+    PemverifikasiTandaTangan, PengunduhSinkron, catat_error_unduh, siapkan_unduh,
     simpan_identitas_perangkat as simpan_identitas_db, terapkan_unduh_online,
 };
 use crate::uang::{
@@ -591,9 +591,23 @@ impl Drop for PenjagaKoord<'_> {
     }
 }
 
+/// Pemicu siklus unduhan arah turun (`ADR-0027`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PemicuUnduh {
+    /// Pemicu berkala atau sesudah pendaftaran (menghormati jeda backoff).
+    Otomatis,
+    /// Pemicu saat aplikasi dibuka kembali ke depan (boleh melewati jeda backoff).
+    AplikasiDibuka,
+}
+
+/// Jumlah maksimum halaman yang diunduh dalam satu gelombang pekerja sebelum lanjut otomatis.
+const MAKS_HALAMAN_PER_GELOMBANG_UNDUH: u32 = 50;
+
 struct KoordUnduh {
     berjalan: bool,
     perlu_jalan: bool,
+    lewati_backoff: bool,
+    jadwal_bangun_ms: Option<i64>,
     berhenti: bool,
 }
 
@@ -970,24 +984,54 @@ pub struct MesinKasir {
     inti: Arc<IntiMesin>,
 }
 
+enum HasilSiklusUnduh {
+    Selesai,
+    LanjutGelombang,
+    TungguBackoff(i64),
+}
+
 fn jalankan_pekerja_unduh(inti: Arc<IntiMesin>) {
     loop {
-        {
+        let lewati_backoff = {
             let Ok(mut k) = inti.koord_unduh.lock() else {
                 return;
             };
             while !k.berhenti && (!k.perlu_jalan || k.berjalan) {
-                match inti.cv_unduh.wait(k) {
-                    Ok(guard) => k = guard,
-                    Err(_) => return,
+                if let Some(jadwal_ms) = k.jadwal_bangun_ms {
+                    let sekarang_ms = inti.jam.sekarang_ms();
+                    let sisa_ms = jadwal_ms.saturating_sub(sekarang_ms);
+                    // Jam HP mundur jauh atau jadwal sudah tiba -> langsung coba ulang.
+                    if sisa_ms <= 0 || sisa_ms > JEDA_MAKS_UNDUH_DENGAN_JITTER_MS {
+                        k.jadwal_bangun_ms = None;
+                        k.perlu_jalan = true;
+                        break;
+                    }
+                    let durasi = Duration::from_millis(
+                        u64::try_from(sisa_ms).unwrap_or(1).clamp(1, 300_000),
+                    );
+                    match inti.cv_unduh.wait_timeout(k, durasi) {
+                        Ok((guard, _)) => {
+                            k = guard;
+                        }
+                        Err(_) => return,
+                    }
+                } else {
+                    match inti.cv_unduh.wait(k) {
+                        Ok(guard) => k = guard,
+                        Err(_) => return,
+                    }
                 }
             }
             if k.berhenti {
                 return;
             }
+            let lewati = k.lewati_backoff;
             k.perlu_jalan = false;
+            k.lewati_backoff = false;
+            k.jadwal_bangun_ms = None;
             k.berjalan = true;
-        }
+            lewati
+        };
 
         let penjaga = PenjagaKoordUnduh {
             koord: &inti.koord_unduh,
@@ -995,20 +1039,27 @@ fn jalankan_pekerja_unduh(inti: Arc<IntiMesin>) {
         };
         let inti_siklus = Arc::clone(&inti);
         let hasil = catch_unwind(AssertUnwindSafe(move || {
-            inti_siklus.jalankan_siklus_unduh_pendek()
+            inti_siklus.jalankan_siklus_unduh_pendek(lewati_backoff)
         }));
 
         // Jangan menelan error Ok(Err(..)) maupun panic callback (syarat #4 & #6).
-        match hasil {
-            Ok(Ok(())) => {}
-            Ok(Err(kode)) => {
-                inti.catat_error_unduh_dan_notif(&kode);
-            }
-            Err(_) => {
-                inti.catat_error_unduh_dan_notif("DOWNLOADER_PANIC");
+        // Kunci database (self.dalam) selalu sudah dilepas sebelum mengunci koord_unduh.
+        let (lanjut_gelombang, jadwal_berikut) = match hasil {
+            Ok(Ok(HasilSiklusUnduh::Selesai)) => (false, None),
+            Ok(Ok(HasilSiklusUnduh::LanjutGelombang)) => (true, None),
+            Ok(Ok(HasilSiklusUnduh::TungguBackoff(next_ms))) => (false, Some(next_ms)),
+            Ok(Err(kode)) => (false, inti.catat_error_unduh_dan_notif(&kode)),
+            Err(_) => (false, inti.catat_error_unduh_dan_notif("DOWNLOADER_PANIC")),
+        };
+        inti.setel_unduh_berjalan(false);
+
+        if let Ok(mut k) = inti.koord_unduh.lock() {
+            if lanjut_gelombang && !k.berhenti {
+                k.perlu_jalan = true;
+            } else if jadwal_berikut.is_some() && !k.perlu_jalan && !k.berhenti {
+                k.jadwal_bangun_ms = jadwal_berikut;
             }
         }
-        inti.setel_unduh_berjalan(false);
         drop(penjaga);
     }
 }
@@ -1039,34 +1090,39 @@ impl IntiMesin {
         }
     }
 
-    fn catat_error_unduh_dan_notif(&self, kode_error: &str) {
-        let snap = {
+    fn catat_error_unduh_dan_notif(&self, kode_error: &str) -> Option<i64> {
+        let (next_retry, snap) = {
             let Ok(mut dalam) = self.dalam.lock() else {
-                return;
+                return None;
             };
             dalam.downlink_in_progress = false;
             dalam.downlink_error_memori = Some(kode_error.to_owned());
-            let _ = catat_error_unduh(dalam.db.conn(), kode_error, self.jam.sekarang_ms());
+            let next = catat_error_unduh(dalam.db.conn(), kode_error, self.jam.sekarang_ms()).ok();
             dalam.state_seq = dalam.state_seq.saturating_add(1);
-            susun_view_state(&dalam, self.jam.sekarang_ms())
+            let snap = susun_view_state(&dalam, self.jam.sekarang_ms())
                 .ok()
-                .map(|s| (dalam.state_seq, s))
+                .map(|s| (dalam.state_seq, s));
+            (next, snap)
         };
         if let Some((seq, state)) = snap
             && !self.sedang_berhenti_unduh()
         {
             self.kirim_ke_pengamat(seq, &state);
         }
+        next_retry
     }
 
-    fn jalankan_siklus_unduh_pendek(&self) -> Result<(), String> {
+    fn jalankan_siklus_unduh_pendek(
+        &self,
+        lewati_backoff: bool,
+    ) -> Result<HasilSiklusUnduh, String> {
         let pengunduh = self
             .pengunduh_sinkron
             .lock()
             .map_err(|_| "INTERNAL_LOCK".to_owned())?
             .clone();
         let Some(pengunduh) = pengunduh else {
-            return Ok(());
+            return Ok(HasilSiklusUnduh::Selesai);
         };
         let pemverifikasi = self
             .pemverifikasi_unduh
@@ -1079,7 +1135,7 @@ impl IntiMesin {
 
         loop {
             if self.sedang_berhenti_unduh() {
-                return Ok(());
+                return Ok(HasilSiklusUnduh::Selesai);
             }
             // Kunci DB singkat: baca parameter unduh terkini.
             let permintaan = {
@@ -1087,13 +1143,15 @@ impl IntiMesin {
                 siapkan_unduh(dalam.db.conn()).map_err(|_| "DB_ERROR".to_owned())?
             };
             let Some(req) = permintaan else {
-                return Ok(());
+                return Ok(HasilSiklusUnduh::Selesai);
             };
             let sekarang_ms = self.jam.sekarang_ms();
-            if let Some(next_ms) = req.next_retry_at_ms
-                && sekarang_ms < next_ms
-            {
-                return Ok(());
+            if !lewati_backoff && let Some(next_ms) = req.next_retry_at_ms {
+                let sisa_ms = next_ms.saturating_sub(sekarang_ms);
+                // Hanya hormati backoff bila sisa waktu wajar; bila jam mundur, langsung coba ulang.
+                if sisa_ms > 0 && sisa_ms <= JEDA_MAKS_UNDUH_DENGAN_JITTER_MS {
+                    return Ok(HasilSiklusUnduh::TungguBackoff(next_ms));
+                }
             }
 
             // Seluruh kunci dilepas selama menunggu jaringan.
@@ -1104,7 +1162,7 @@ impl IntiMesin {
                 };
 
             if self.sedang_berhenti_unduh() {
-                return Ok(());
+                return Ok(HasilSiklusUnduh::Selesai);
             }
 
             // Kunci DB singkat: terapkan paket byte protobuf (SumberPaket::Online).
@@ -1154,15 +1212,21 @@ impl IntiMesin {
                         return Err("CURSOR_STALLED".to_owned());
                     }
                     iterasi = iterasi.saturating_add(1);
-                    if iterasi >= 50 {
-                        return Ok(());
+                    if iterasi >= MAKS_HALAMAN_PER_GELOMBANG_UNDUH {
+                        return Ok(HasilSiklusUnduh::LanjutGelombang);
                     }
+                }
+                HasilTerapUnduh::SudahDiterapkan { .. } if !req.initial_sync_done => {
+                    // Syarat #2 pemilik: jangan berhenti diam-diam saat unduhan awal belum selesai.
+                    return Err("STALE_PACKET".to_owned());
                 }
                 HasilTerapUnduh::Diterapkan {
                     has_more: false, ..
                 }
                 | HasilTerapUnduh::SudahDiterapkan { .. }
-                | HasilTerapUnduh::TidakAdaPerubahan { .. } => return Ok(()),
+                | HasilTerapUnduh::TidakAdaPerubahan { .. } => {
+                    return Ok(HasilSiklusUnduh::Selesai);
+                }
             }
         }
     }
@@ -1265,6 +1329,8 @@ impl MesinKasir {
             koord_unduh: Mutex::new(KoordUnduh {
                 berjalan: false,
                 perlu_jalan: false,
+                lewati_backoff: false,
+                jadwal_bangun_ms: None,
                 berhenti: false,
             }),
             cv_unduh: Condvar::new(),
@@ -1312,14 +1378,23 @@ impl MesinKasir {
         }
     }
 
-    /// Memicu pekerja unduh latar secara non-blocking (tidak pernah menahan kunci DB saat HTTP).
+    /// Memicu pekerja unduh latar secara non-blocking (menghormati jeda backoff).
     pub fn picu_unduh(&self) -> Result<(), UiError> {
+        self.picu_unduh_dengan_pemicu(PemicuUnduh::Otomatis)
+    }
+
+    /// Memicu pekerja unduh latar sesuai jenis pemicu (`AplikasiDibuka` melewati jeda backoff).
+    pub fn picu_unduh_dengan_pemicu(&self, pemicu: PemicuUnduh) -> Result<(), UiError> {
         let mut k = self
             .inti
             .koord_unduh
             .lock()
             .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
         k.perlu_jalan = true;
+        if matches!(pemicu, PemicuUnduh::AplikasiDibuka) {
+            k.lewati_backoff = true;
+            k.jadwal_bangun_ms = None;
+        }
         self.inti.cv_unduh.notify_all();
         Ok(())
     }

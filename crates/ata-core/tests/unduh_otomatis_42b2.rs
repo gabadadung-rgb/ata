@@ -24,9 +24,10 @@ use ata_core::sinkron_turun::proto::{
 };
 use ata_core::sinkron_turun::{
     ErrorUnduhJaringan, IdentitasPerangkatBaru, PengunduhSinkron, SumberPaket,
-    bungkus_paket_online, simpan_identitas_perangkat, terapkan_paket_unduh_bytes,
+    bungkus_paket_online, jeda_backoff_unduh_ms, simpan_identitas_perangkat,
+    terapkan_paket_unduh_bytes,
 };
-use ata_core::ui::{Action, MesinKasir, PembuatId, SumberJam, UiErrorCode};
+use ata_core::ui::{Action, MesinKasir, PembuatId, PemicuUnduh, SumberJam, UiErrorCode};
 use prost::Message;
 use rusqlite::{Connection, params};
 use tempfile::tempdir;
@@ -412,8 +413,8 @@ fn initial_sync_done_disetel_saat_halaman_terakhir_kosong_dan_sudah_diterapkan()
         )
         .map_err(|e| e.to_string())?;
     assert_eq!(
-        done2, 1,
-        "initial_sync_done harus 1 pada jalur SudahDiterapkan"
+        done2, 0,
+        "initial_sync_done harus tetap 0 pada jalur SudahDiterapkan (Pilihan B, ADR-0027)"
     );
     Ok(())
 }
@@ -554,6 +555,13 @@ fn unduhan_lambat_tidak_memblokir_kasir_scan_atau_bayar() -> Result<(), String> 
     assert!(pengunduh.masuk.load(Ordering::SeqCst));
 
     let t0 = Instant::now();
+    let barcode = mesin
+        .cari_barcode_tepat("8991234567890")
+        .map_err(|e| format!("{e:?}"))?;
+    assert!(
+        barcode.is_some(),
+        "cari_barcode_tepat harus menemukan barang saat unduhan lambat"
+    );
     let s_add = mesin
         .dispatch(Action::AddItem {
             product_id: PRODUCT_ID,
@@ -638,6 +646,466 @@ fn error_callback_pengunduh_terlihat_di_status_dan_pekerja_tetap_hidup() -> Resu
     assert!(!s1.sync.initial_sync_done);
 
     // Majukan jam melewati backoff dan picu siklus kedua.
+    jam.maju(600_000);
+    mesin.picu_unduh().map_err(|e| format!("{e:?}"))?;
+    assert!(mesin.tunggu_unduh_selesai(Duration::from_secs(3)));
+
+    let s2 = mesin.state_saat_ini().map_err(|e| format!("{e:?}"))?;
+    assert!(s2.sync.initial_sync_done);
+    assert!(s2.sync.downlink_last_error_code.is_none());
+    Ok(())
+}
+
+struct JamNyata {
+    awal: Instant,
+    dasar_ms: i64,
+}
+
+impl JamNyata {
+    fn baru(dasar_ms: i64) -> Self {
+        Self {
+            awal: Instant::now(),
+            dasar_ms,
+        }
+    }
+}
+
+impl SumberJam for JamNyata {
+    fn sekarang_ms(&self) -> i64 {
+        let elapsed = i64::try_from(self.awal.elapsed().as_millis()).unwrap_or(0);
+        self.dasar_ms.saturating_add(elapsed)
+    }
+
+    fn tanggal_bisnis(&self) -> u32 {
+        20_261_227
+    }
+}
+
+struct PengunduhGagalSekaliLaluSukses {
+    panggilan: AtomicUsize,
+    bytes_sukses: Vec<u8>,
+}
+
+impl PengunduhSinkron for PengunduhGagalSekaliLaluSukses {
+    fn unduh_halaman(
+        &self,
+        _tenant_id: [u8; 16],
+        _store_id: [u8; 16],
+        _cursor: i64,
+        _limit: u32,
+    ) -> Result<Vec<u8>, ErrorUnduhJaringan> {
+        let ke = self.panggilan.fetch_add(1, Ordering::SeqCst);
+        if ke == 0 {
+            return Err(ErrorUnduhJaringan::Sementara("putus sesaat".to_owned()));
+        }
+        Ok(self.bytes_sukses.clone())
+    }
+}
+
+#[test]
+fn coba_ulang_unduh_jalan_sendiri_tanpa_picu_unduh() -> Result<(), String> {
+    let dir = tempdir().map_err(|e| e.to_string())?;
+    let db_path = dir.path().join("auto_retry.db");
+    let kunci = KunciDb::dari_bytes(KUNCI_UJI);
+    let mut db = buka_db(&db_path, &kunci).map_err(|e| format!("{e:?}"))?;
+    simpan_identitas_perangkat(
+        db.conn_mut(),
+        &IdentitasPerangkatBaru {
+            tenant_id: TENANT_ID,
+            store_id: STORE_ID,
+            device_id: DEVICE_ID,
+            store_code: "TOKO-01".to_owned(),
+            device_code: "KSR-01".to_owned(),
+        },
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    drop(db);
+
+    let jam = Arc::new(JamNyata::baru(1_700_000_000_000));
+    let mesin = MesinKasir::buka(&db_path, &kunci, jam, Arc::new(IdUji::baru()), 1)
+        .map_err(|e| format!("{e:?}"))?;
+
+    let pengunduh = Arc::new(PengunduhGagalSekaliLaluSukses {
+        panggilan: AtomicUsize::new(0),
+        bytes_sukses: buat_amplop_bytes(0, 0, false, Vec::new()),
+    });
+    mesin.pasang_pengunduh_sinkron(pengunduh.clone());
+    // Hanya SATU kali picu_unduh. Coba ulang harus jalan sendiri sesudah backoff (~2-2.5 dtk).
+    mesin.picu_unduh().map_err(|e| format!("{e:?}"))?;
+
+    let batas = Instant::now() + Duration::from_secs(5);
+    let mut sukses = false;
+    while Instant::now() < batas {
+        let s = mesin.state_saat_ini().map_err(|e| format!("{e:?}"))?;
+        if s.sync.initial_sync_done && s.sync.downlink_last_error_code.is_none() {
+            sukses = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        sukses,
+        "pekerja harus mencoba ulang sendiri tanpa picu_unduh kedua"
+    );
+    assert!(pengunduh.panggilan.load(Ordering::SeqCst) >= 2);
+    Ok(())
+}
+
+#[test]
+fn pemicu_aplikasi_dibuka_melewati_backoff() -> Result<(), String> {
+    let dir = tempdir().map_err(|e| e.to_string())?;
+    let db_path = dir.path().join("bypass_backoff.db");
+    let kunci = KunciDb::dari_bytes(KUNCI_UJI);
+    let mut db = buka_db(&db_path, &kunci).map_err(|e| format!("{e:?}"))?;
+    simpan_identitas_perangkat(
+        db.conn_mut(),
+        &IdentitasPerangkatBaru {
+            tenant_id: TENANT_ID,
+            store_id: STORE_ID,
+            device_id: DEVICE_ID,
+            store_code: "TOKO-01".to_owned(),
+            device_code: "KSR-01".to_owned(),
+        },
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    drop(db);
+
+    let jam = Arc::new(JamUji::baru(1_700_000_000_000));
+    let mesin = MesinKasir::buka(&db_path, &kunci, jam, Arc::new(IdUji::baru()), 1)
+        .map_err(|e| format!("{e:?}"))?;
+    let pengunduh = Arc::new(PengunduhGagalSekaliLaluSukses {
+        panggilan: AtomicUsize::new(0),
+        bytes_sukses: buat_amplop_bytes(0, 0, false, Vec::new()),
+    });
+    mesin.pasang_pengunduh_sinkron(pengunduh.clone());
+    mesin.picu_unduh().map_err(|e| format!("{e:?}"))?;
+    assert!(mesin.tunggu_unduh_selesai(Duration::from_secs(3)));
+
+    let s1 = mesin.state_saat_ini().map_err(|e| format!("{e:?}"))?;
+    assert!(!s1.sync.initial_sync_done);
+    assert!(s1.sync.downlink_last_error_code.is_some());
+
+    // Tanpa memajukan jam, pemicu AplikasiDibuka harus melewati backoff dan langsung berhasil.
+    mesin
+        .picu_unduh_dengan_pemicu(PemicuUnduh::AplikasiDibuka)
+        .map_err(|e| format!("{e:?}"))?;
+    assert!(mesin.tunggu_unduh_selesai(Duration::from_secs(3)));
+
+    let s2 = mesin.state_saat_ini().map_err(|e| format!("{e:?}"))?;
+    assert!(s2.sync.initial_sync_done);
+    assert!(s2.sync.downlink_last_error_code.is_none());
+    Ok(())
+}
+
+#[test]
+fn mesin_kasir_bisa_ditutup_saat_pekerja_menunggu_backoff() -> Result<(), String> {
+    let dir = tempdir().map_err(|e| e.to_string())?;
+    let db_path = dir.path().join("drop_backoff.db");
+    let kunci = KunciDb::dari_bytes(KUNCI_UJI);
+    let mut db = buka_db(&db_path, &kunci).map_err(|e| format!("{e:?}"))?;
+    simpan_identitas_perangkat(
+        db.conn_mut(),
+        &IdentitasPerangkatBaru {
+            tenant_id: TENANT_ID,
+            store_id: STORE_ID,
+            device_id: DEVICE_ID,
+            store_code: "TOKO-01".to_owned(),
+            device_code: "KSR-01".to_owned(),
+        },
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    drop(db);
+
+    let jam = Arc::new(JamUji::baru(1_700_000_000_000));
+    let mesin = MesinKasir::buka(&db_path, &kunci, jam, Arc::new(IdUji::baru()), 1)
+        .map_err(|e| format!("{e:?}"))?;
+    let pengunduh = Arc::new(PengunduhGagalSekaliLaluSukses {
+        panggilan: AtomicUsize::new(0),
+        bytes_sukses: buat_amplop_bytes(0, 0, false, Vec::new()),
+    });
+    mesin.pasang_pengunduh_sinkron(pengunduh);
+    mesin.picu_unduh().map_err(|e| format!("{e:?}"))?;
+    assert!(mesin.tunggu_unduh_selesai(Duration::from_secs(3)));
+
+    let t0 = Instant::now();
+    drop(mesin);
+    assert!(
+        t0.elapsed() < Duration::from_millis(500),
+        "drop(MesinKasir) tidak boleh macet saat pekerja menunggu backoff"
+    );
+    Ok(())
+}
+
+struct PengunduhBanyakHalaman {
+    total_halaman: i64,
+    panggilan: AtomicUsize,
+}
+
+impl PengunduhSinkron for PengunduhBanyakHalaman {
+    fn unduh_halaman(
+        &self,
+        _tenant_id: [u8; 16],
+        _store_id: [u8; 16],
+        cursor: i64,
+        _limit: u32,
+    ) -> Result<Vec<u8>, ErrorUnduhJaringan> {
+        self.panggilan.fetch_add(1, Ordering::SeqCst);
+        let next = cursor + 1;
+        let has_more = next < self.total_halaman;
+        let prod_id = {
+            let mut id = [0x70u8; 16];
+            id[8..].copy_from_slice(&(next as u64).to_be_bytes());
+            id
+        };
+        let change = DownlinkChange {
+            change_seq: next,
+            operation: ChangeOperation::ChangeOpUpsert as i32,
+            entity: Some(Entity::Product(ProductChange {
+                product_id: prod_id.to_vec(),
+                sku: format!("SKU-{next}"),
+                name: format!("Produk {next}"),
+                active: true,
+            })),
+        };
+        Ok(buat_amplop_bytes(cursor, next, has_more, vec![change]))
+    }
+}
+
+#[test]
+fn lebih_dari_50_halaman_has_more_berlanjut_otomatis() -> Result<(), String> {
+    let dir = tempdir().map_err(|e| e.to_string())?;
+    let db_path = dir.path().join("banyak_hal.db");
+    let kunci = KunciDb::dari_bytes(KUNCI_UJI);
+    let mut db = buka_db(&db_path, &kunci).map_err(|e| format!("{e:?}"))?;
+    simpan_identitas_perangkat(
+        db.conn_mut(),
+        &IdentitasPerangkatBaru {
+            tenant_id: TENANT_ID,
+            store_id: STORE_ID,
+            device_id: DEVICE_ID,
+            store_code: "TOKO-01".to_owned(),
+            device_code: "KSR-01".to_owned(),
+        },
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    drop(db);
+
+    let mesin = MesinKasir::buka(
+        &db_path,
+        &kunci,
+        Arc::new(JamUji::baru(1_700_000_000_000)),
+        Arc::new(IdUji::baru()),
+        1,
+    )
+    .map_err(|e| format!("{e:?}"))?;
+
+    let pengunduh = Arc::new(PengunduhBanyakHalaman {
+        total_halaman: 55,
+        panggilan: AtomicUsize::new(0),
+    });
+    mesin.pasang_pengunduh_sinkron(pengunduh.clone());
+    mesin.picu_unduh().map_err(|e| format!("{e:?}"))?;
+    assert!(mesin.tunggu_unduh_selesai(Duration::from_secs(10)));
+
+    let s = mesin.state_saat_ini().map_err(|e| format!("{e:?}"))?;
+    assert!(
+        s.sync.initial_sync_done,
+        "semua 55 halaman has_more harus selesai otomatis"
+    );
+    assert_eq!(pengunduh.panggilan.load(Ordering::SeqCst), 55);
+    Ok(())
+}
+
+struct PengunduhPaketUsang {
+    bytes: Vec<u8>,
+}
+
+impl PengunduhSinkron for PengunduhPaketUsang {
+    fn unduh_halaman(
+        &self,
+        _tenant_id: [u8; 16],
+        _store_id: [u8; 16],
+        _cursor: i64,
+        _limit: u32,
+    ) -> Result<Vec<u8>, ErrorUnduhJaringan> {
+        Ok(self.bytes.clone())
+    }
+}
+
+#[test]
+fn sudah_diterapkan_saat_initial_sync_done_nol_catat_error_dan_backoff() -> Result<(), String> {
+    let dir = tempdir().map_err(|e| e.to_string())?;
+    let db_path = dir.path().join("stale_unduh.db");
+    let kunci = KunciDb::dari_bytes(KUNCI_UJI);
+    let mut db = buka_db(&db_path, &kunci).map_err(|e| format!("{e:?}"))?;
+    simpan_identitas_perangkat(
+        db.conn_mut(),
+        &IdentitasPerangkatBaru {
+            tenant_id: TENANT_ID,
+            store_id: STORE_ID,
+            device_id: DEVICE_ID,
+            store_code: "TOKO-01".to_owned(),
+            device_code: "KSR-01".to_owned(),
+        },
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    db.conn()
+        .execute(
+            "UPDATE device_state SET sync_cursor = 5, initial_sync_done = 0 WHERE one = 1",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+    drop(db);
+
+    let mesin = MesinKasir::buka(
+        &db_path,
+        &kunci,
+        Arc::new(JamUji::baru(1_700_000_000_000)),
+        Arc::new(IdUji::baru()),
+        1,
+    )
+    .map_err(|e| format!("{e:?}"))?;
+
+    let pengunduh = Arc::new(PengunduhPaketUsang {
+        bytes: buat_amplop_bytes(0, 4, false, Vec::new()),
+    });
+    mesin.pasang_pengunduh_sinkron(pengunduh);
+    mesin.picu_unduh().map_err(|e| format!("{e:?}"))?;
+    assert!(mesin.tunggu_unduh_selesai(Duration::from_secs(3)));
+
+    let s = mesin.state_saat_ini().map_err(|e| format!("{e:?}"))?;
+    assert!(!s.sync.initial_sync_done);
+    assert!(
+        s.sync.downlink_last_error_code.is_some(),
+        "SudahDiterapkan saat initial_sync_done=0 harus mencatat error dan backoff"
+    );
+    Ok(())
+}
+
+#[test]
+fn jam_mundur_saat_backoff_tidak_menahan_unduhan() -> Result<(), String> {
+    let dir = tempdir().map_err(|e| e.to_string())?;
+    let db_path = dir.path().join("jam_mundur.db");
+    let kunci = KunciDb::dari_bytes(KUNCI_UJI);
+    let mut db = buka_db(&db_path, &kunci).map_err(|e| format!("{e:?}"))?;
+    simpan_identitas_perangkat(
+        db.conn_mut(),
+        &IdentitasPerangkatBaru {
+            tenant_id: TENANT_ID,
+            store_id: STORE_ID,
+            device_id: DEVICE_ID,
+            store_code: "TOKO-01".to_owned(),
+            device_code: "KSR-01".to_owned(),
+        },
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    drop(db);
+
+    let jam = Arc::new(JamUji::baru(1_700_000_000_000));
+    let mesin = MesinKasir::buka(&db_path, &kunci, jam.clone(), Arc::new(IdUji::baru()), 1)
+        .map_err(|e| format!("{e:?}"))?;
+    let pengunduh = Arc::new(PengunduhGagalSekaliLaluSukses {
+        panggilan: AtomicUsize::new(0),
+        bytes_sukses: buat_amplop_bytes(0, 0, false, Vec::new()),
+    });
+    mesin.pasang_pengunduh_sinkron(pengunduh);
+    mesin.picu_unduh().map_err(|e| format!("{e:?}"))?;
+    assert!(mesin.tunggu_unduh_selesai(Duration::from_secs(3)));
+
+    // Mundurkan jam HP 1 jam ke belakang.
+    jam.maju(-3_600_000);
+    mesin.picu_unduh().map_err(|e| format!("{e:?}"))?;
+    assert!(mesin.tunggu_unduh_selesai(Duration::from_secs(3)));
+
+    let s = mesin.state_saat_ini().map_err(|e| format!("{e:?}"))?;
+    assert!(
+        s.sync.initial_sync_done,
+        "jam HP mundur tidak boleh menahan unduhan lama"
+    );
+    Ok(())
+}
+
+#[test]
+fn jitter_backoff_unduh_berbeda_antar_device_id() {
+    let dev_a = [0x11u8; 16];
+    let dev_b = [0x22u8; 16];
+    let mut ada_beda = false;
+    for retry in 1..=6 {
+        let ja = jeda_backoff_unduh_ms(retry, &dev_a);
+        let jb = jeda_backoff_unduh_ms(retry, &dev_b);
+        assert!(
+            (2_000..=375_000).contains(&ja),
+            "jeda A di luar rentang wajar: {ja}"
+        );
+        assert!(
+            (2_000..=375_000).contains(&jb),
+            "jeda B di luar rentang wajar: {jb}"
+        );
+        if ja != jb {
+            ada_beda = true;
+        }
+    }
+    assert!(ada_beda, "jitter backoff harus berbeda antar device_id");
+}
+
+struct PengunduhPanicSekali {
+    sudah_panic: AtomicBool,
+    bytes_sukses: Vec<u8>,
+}
+
+impl PengunduhSinkron for PengunduhPanicSekali {
+    fn unduh_halaman(
+        &self,
+        _tenant_id: [u8; 16],
+        _store_id: [u8; 16],
+        _cursor: i64,
+        _limit: u32,
+    ) -> Result<Vec<u8>, ErrorUnduhJaringan> {
+        if !self.sudah_panic.swap(true, Ordering::SeqCst) {
+            std::panic::resume_unwind(Box::new("simulasi panic callback pengunduh"));
+        }
+        Ok(self.bytes_sukses.clone())
+    }
+}
+
+#[test]
+fn callback_pengunduh_panic_tercatat_dan_pekerja_tetap_hidup() -> Result<(), String> {
+    let dir = tempdir().map_err(|e| e.to_string())?;
+    let db_path = dir.path().join("panic_unduh.db");
+    let kunci = KunciDb::dari_bytes(KUNCI_UJI);
+    let mut db = buka_db(&db_path, &kunci).map_err(|e| format!("{e:?}"))?;
+    simpan_identitas_perangkat(
+        db.conn_mut(),
+        &IdentitasPerangkatBaru {
+            tenant_id: TENANT_ID,
+            store_id: STORE_ID,
+            device_id: DEVICE_ID,
+            store_code: "TOKO-01".to_owned(),
+            device_code: "KSR-01".to_owned(),
+        },
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    drop(db);
+
+    let jam = Arc::new(JamUji::baru(1_700_000_000_000));
+    let mesin = MesinKasir::buka(&db_path, &kunci, jam.clone(), Arc::new(IdUji::baru()), 1)
+        .map_err(|e| format!("{e:?}"))?;
+
+    let pengunduh = Arc::new(PengunduhPanicSekali {
+        sudah_panic: AtomicBool::new(false),
+        bytes_sukses: buat_amplop_bytes(0, 0, false, Vec::new()),
+    });
+    mesin.pasang_pengunduh_sinkron(pengunduh);
+    mesin.picu_unduh().map_err(|e| format!("{e:?}"))?;
+    assert!(mesin.tunggu_unduh_selesai(Duration::from_secs(3)));
+
+    let s1 = mesin.state_saat_ini().map_err(|e| format!("{e:?}"))?;
+    assert_eq!(
+        s1.sync.downlink_last_error_code.as_deref(),
+        Some("DOWNLOADER_PANIC")
+    );
+    assert!(!s1.sync.initial_sync_done);
+
     jam.maju(600_000);
     mesin.picu_unduh().map_err(|e| format!("{e:?}"))?;
     assert!(mesin.tunggu_unduh_selesai(Duration::from_secs(3)));

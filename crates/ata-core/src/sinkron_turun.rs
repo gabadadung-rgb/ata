@@ -320,9 +320,7 @@ pub fn terapkan_paket_unduh(
                 "has_more true tetapi cursor tidak maju".to_owned(),
             ));
         }
-        tandai_unduhan_awal_selesai_tx(&tx)?;
-        tx.commit()
-            .map_err(|e| ErrorUnduh::Database(format!("gagal commit paket unduh: {e}")))?;
+        // Pilihan B (ADR-0027): paket usang tidak boleh menandai initial_sync_done = 1.
         return Ok(HasilTerapUnduh::SudahDiterapkan {
             sync_cursor: sync_cursor_lokal,
         });
@@ -348,9 +346,7 @@ pub fn terapkan_paket_unduh(
                     "has_more true tetapi cursor tidak maju".to_owned(),
                 ));
             }
-            tandai_unduhan_awal_selesai_tx(&tx)?;
-            tx.commit()
-                .map_err(|e| ErrorUnduh::Database(format!("gagal commit paket unduh: {e}")))?;
+            // Pilihan B (ADR-0027): replay SudahDiterapkan tidak boleh menandai initial_sync_done = 1.
             return Ok(HasilTerapUnduh::SudahDiterapkan {
                 sync_cursor: sync_cursor_lokal,
             });
@@ -805,8 +801,11 @@ pub const MAKS_PANJANG_STORE_CODE: usize = 32;
 /// Batas panjang karakter `device_code` sesuai `ADR-0026`.
 pub const MAKS_PANJANG_DEVICE_CODE: usize = 16;
 
-/// Batas jumlah halaman maksimum per satu siklus unduh otomatis agar pekerja tidak memonopoli.
+/// Batas maksimum jumlah perubahan (`changes`) yang diminta per satu halaman unduh.
 pub const LIMIT_HALAMAN_UNDUH: u32 = 200;
+
+/// Batas maksimum jeda ulang unduh termasuk jitter 25% (5 menit + 75 detik).
+pub const JEDA_MAKS_UNDUH_DENGAN_JITTER_MS: i64 = 375_000;
 
 /// Identitas perangkat hasil pendaftaran server (`POST /v1/devices/enroll`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -989,32 +988,47 @@ pub fn terapkan_unduh_online(
     Ok(hasil)
 }
 
-/// Menghitung jeda percobaan ulang unduh eksponensial (5 detik hingga 5 menit).
+/// Menghitung jeda percobaan ulang unduh eksponensial + jitter deterministik 0%–25%
+/// memakai ulang [`crate::sinkron_naik::hitung_jeda_ulang_ms`] (rancangan 14.1, `ADR-0027`).
+///
+/// `jitter_seed` dicampur dengan `device_id` sehingga setiap HP tidak mencoba ulang serentak.
 #[must_use]
-pub fn jeda_backoff_unduh_ms(retry_count: i64) -> i64 {
-    let geser = retry_count.saturating_sub(1).clamp(0, 6) as u32;
-    let dasar_ms: i64 = 5_000;
-    let maks_ms: i64 = 300_000;
-    dasar_ms.saturating_mul(1_i64 << geser).min(maks_ms)
+pub fn jeda_backoff_unduh_ms(retry_count: i64, device_id: &[u8; 16]) -> i64 {
+    let mut hi = [0_u8; 8];
+    let mut lo = [0_u8; 8];
+    hi.copy_from_slice(&device_id[..8]);
+    lo.copy_from_slice(&device_id[8..]);
+    let dev_mix = u64::from_be_bytes(hi) ^ u64::from_be_bytes(lo).rotate_left(17);
+    let retry_u32 = u32::try_from(retry_count.saturating_sub(1).max(0)).unwrap_or(u32::MAX);
+    let jitter_seed = dev_mix ^ u64::from(retry_u32).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    crate::sinkron_naik::hitung_jeda_ulang_ms(retry_u32, jitter_seed)
 }
 
-/// Mencatat kegagalan unduh sementara beserta jadwal percobaan ulang otomatis.
+/// Mencatat kegagalan unduh sementara beserta jadwal percobaan ulang otomatis ber-jitter.
+/// Mengembalikan waktu `next_retry_at_ms` yang baru disimpan.
 pub fn catat_error_unduh(
     conn: &Connection,
     kode_error: &str,
     sekarang_ms: i64,
-) -> Result<(), ErrorUnduh> {
-    let retry_lama: i64 = conn
+) -> Result<i64, ErrorUnduh> {
+    let baris: Option<(i64, Vec<u8>)> = conn
         .query_row(
-            "SELECT downlink_retry_count FROM device_state WHERE one = 1",
+            "SELECT downlink_retry_count, device_id FROM device_state WHERE one = 1",
             [],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
-        .map_err(|e| ErrorUnduh::Database(format!("gagal membaca downlink_retry_count: {e}")))?
-        .unwrap_or(0);
+        .map_err(|e| ErrorUnduh::Database(format!("gagal membaca downlink_retry_count: {e}")))?;
+    let (retry_lama, device_id) = match baris {
+        Some((r, dev_vec)) => {
+            let dev: [u8; 16] = dev_vec.try_into().unwrap_or([0_u8; 16]);
+            (r, dev)
+        }
+        None => (0, [0_u8; 16]),
+    };
     let retry_baru = retry_lama.saturating_add(1);
-    let next_retry_at_ms = sekarang_ms.saturating_add(jeda_backoff_unduh_ms(retry_baru));
+    let next_retry_at_ms =
+        sekarang_ms.saturating_add(jeda_backoff_unduh_ms(retry_baru, &device_id));
     conn.execute(
         "UPDATE device_state \
          SET downlink_last_error_code = ?1, \
@@ -1024,5 +1038,5 @@ pub fn catat_error_unduh(
         params![kode_error, retry_baru, next_retry_at_ms],
     )
     .map_err(|e| ErrorUnduh::Database(format!("gagal mencatat error unduh: {e}")))?;
-    Ok(())
+    Ok(next_retry_at_ms)
 }

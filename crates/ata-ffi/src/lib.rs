@@ -1056,6 +1056,13 @@ impl FfiMesinKasir {
         self.mesin.picu_unduh().map_err(peta_error)
     }
 
+    /// Memicu pekerja unduh latar saat aplikasi dibuka (boleh melewati jeda backoff).
+    pub fn picu_unduh_aplikasi_dibuka(&self) -> Result<(), FfiUiError> {
+        self.mesin
+            .picu_unduh_dengan_pemicu(ata_core::ui::PemicuUnduh::AplikasiDibuka)
+            .map_err(peta_error)
+    }
+
     /// Menunggu pekerja unduh latar selesai hingga batas milidetik tertentu.
     pub fn tunggu_unduh_selesai(&self, batas_ms: u64) -> bool {
         self.mesin
