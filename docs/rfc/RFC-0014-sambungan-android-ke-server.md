@@ -1,24 +1,41 @@
 # RFC-0014: Sambungan Android ke Server (Tugas `4.2b`)
 
 - **Tanggal:** 2026-12-27
-- **Status:** Usulan revisi 2 (pilihan `1A` `ed25519-dalek` & pemecahan tugas disetujui; belum ada ADR dan belum ada kode)
-- **Arah yang disetujui pemilik:** `1A` (library Ed25519 Rust murni `ed25519-dalek` di `ata-ffi`, diaudit `cargo-deny`), `2A` (tombol "Kirim sekarang" hanya aktif bila `sync.connected == true`), `3A` (tulis RFC dulu sebelum ADR dan kode)
+- **Status:** Usulan revisi 3 (pilihan `1A` `ed25519-dalek`, pemecahan tugas, dan unduh otomatis tanpa tombol disetujui; belum ada ADR dan belum ada kode)
+- **Arah yang disetujui pemilik:** `1A` (library Ed25519 Rust murni `ed25519-dalek` di `ata-ffi`, diaudit `cargo-deny`), `2A` (tombol "Kirim sekarang" hanya aktif bila `sync.connected == true`), `3A` (tulis RFC dulu sebelum ADR dan kode), serta **unduh data otomatis tanpa tombol**
 - **Terkait:** `docs/ROADMAP.md` tugas `4.2b`, `docs/adr/ADR-0017-daftar-perangkat.md`, `docs/adr/ADR-0020-unduh-data-kasir.md`, `docs/adr/ADR-0022-kirim-antrean-dan-status-sinkron.md`, `docs/adr/ADR-0023-sinkron-non-blocking-bug-0027.md`, `docs/BUG.md` (`BUG-0002`, `BUG-0003`, `BUG-0011`, `BUG-0026`, `BUG-0028`)
 
 ## Masalah
-Tugas `4.2` dan `BUG-0027` sudah selesai di sisi `ata-core`, `ata-server`, dan layar jujur `LayarStatusSinkron.kt`, tetapi HP Android belum bisa mendaftar dan mengirim/mengunduh ke server sungguhan. RFC ini merinci seluruh alur bootstrap server, pendaftaran HP, pemulihan saat mati mendadak, unduhan data berulang, serta pemecahan tugas kecil `4.2b.0`–`4.2b.5`.
+Tugas `4.2` dan `BUG-0027` sudah selesai di sisi `ata-core`, `ata-server`, dan layar jujur `LayarStatusSinkron.kt`, tetapi HP Android belum bisa mendaftar dan mengirim/mengunduh ke server sungguhan. RFC ini merinci seluruh alur bootstrap server, pendaftaran HP, pemulihan saat mati mendadak, unduhan data otomatis non-blocking, perilaku harga saat keranjang terisi, serta pemecahan tugas kecil `4.2b.0`–`4.2b.5`.
 
 ---
 
 ## Rincian Desain
 
-### 1. Unduh data awal dan unduh berulang (pengguna, barang, harga, peran)
+### 1. Unduh data otomatis, tanpa tombol, dan tidak memblokir kasir
 - Jalur server **`GET /v1/sync/downlink`** dan penerap lokal **`terapkan_paket_unduh`** (`ata-core::sinkron_turun`) sudah tersedia dari tugas `4.1` (`ADR-0020`).
-- **Unduh awal setelah daftar:** segera sesudah `POST /v1/devices/enroll` berhasil dan identitas perangkat tersimpan (`sync_cursor = 0`, `initial_sync_done = 0`), HP mengunduh berulang `GET /v1/sync/downlink?tenant_id=...&store_id=...&cursor=<sync_cursor>&limit=200` dan menerapkannya atomik via `terapkan_paket_unduh` sampai **`has_more == false`**.
-- **Unduh berulang (terus-menerus):** setelah `initial_sync_done == 1`, HP **tetap** menjalankan unduh arah turun secara berulang:
-  1. Saat aplikasi dibuka / kembali ke depan (`MainActivity.onStart()`).
-  2. Secara berkala setiap **30 detik** selama aplikasi aktif (`onStart` s.d. `onStop`), berdampingan dengan `PemicuSinkron::Berkala` untuk sinkron naik.
-  - Tetap memakai `sync_cursor` terakhir dan dijaga agar tidak berjalan paralel (*single-flight*), sehingga perubahan produk, barcode, harga, pengguna, dan pencabutan akses dari server terus turun ke HP kasir.
+- **Tanpa tombol unduh:** tidak ada tombol "Unduh" atau "Coba lagi" di layar kasir maupun layar "Menyiapkan data toko...". Unduhan berjalan sepenuhnya otomatis:
+  1. Segera sesudah pendaftaran (`POST /v1/devices/enroll`) berhasil (`sync_cursor = 0`, `initial_sync_done = 0`), mengunduh berulang sampai **`has_more == false`**.
+  2. Saat aplikasi dibuka / kembali ke depan (`MainActivity.onStart()`).
+  3. Secara berkala setiap **30 detik** selama aplikasi aktif (`onStart` s.d. `onStop`), berdampingan dengan `PemicuSinkron::Berkala` untuk sinkron naik.
+- **Latar belakang & tidak memblokir Scan/Bayar (pola `ADR-0023` / `BUG-0027`):**
+  - Unduhan dijalankan di thread pekerja latar, **tidak pernah** di thread UI dan **tidak pernah** memegang kunci database atau kunci `IntiMesin` saat menunggu jawaban jaringan:
+    1. Kunci DB singkat: baca `tenant_id`, `store_id`, dan `sync_cursor` terakhir.
+    2. Lepas kunci, lalu panggil HTTP `GET /v1/sync/downlink?tenant_id=...&store_id=...&cursor=<sync_cursor>&limit=200` (timeout `connectTimeout = 5_000 ms`, `readTimeout = 10_000 ms`).
+    3. Kunci DB singkat: terapkan paket secara atomik via `terapkan_paket_unduh` dan majukan `sync_cursor` (serta `initial_sync_done = 1` jika `has_more == false`).
+  - Dijaga *single-flight* (hanya satu unduhan aktif pada satu waktu; sinyal baru dicatat agar tidak hilang saat unduhan sebelumnya sedang berjalan).
+  - Akibatnya, `Scan`, `AddItem`, `PayCash`, dan aksi kasir lain tetap langsung selesai tanpa menunggu internet.
+- **Gagal unduh → coba lagi otomatis & terlihat di Status sinkron:**
+  - Bila jaringan putus, timeout, server mengembalikan error (5xx), atau isi JSON rusak: `sync_cursor` **tidak** dimajukan dan data lokal lama tetap utuh.
+  - Pekerja latar menjadwalkan percobaan ulang otomatis dengan jeda bertambah (*exponential backoff*, misalnya mulai beberapa detik hingga batas atas yang wajar) selama aplikasi terbuka, dan langsung mencoba lagi ketika aplikasi kembali dibuka (`onStart()`).
+  - Keadaan unduhan (sedang mengunduh, berhasil + waktu terakhir, atau gagal + pesan ramah awam + info akan dicoba lagi otomatis) dicatat pada state `ata-core` dan ditampilkan jujur di layar **Status sinkron** lewat `subscribe`.
+
+#### Apa yang terjadi jika harga berubah saat keranjang sedang terisi?
+Perilaku ini mengikuti kode yang sudah ada di `crates/ata-core/src/penjualan.rs`:
+1. **Baris yang sudah masuk keranjang `open` tetap pakai harga lama.** Saat barang ditambah (`penjualan.rs:355-409`), `unit_price` dikunci/disalin ke `cart_line`. Jadi unduhan harga baru di latar belakang **tidak** membuat total belanja pembeli berubah diam-diam saat hendak membayar.
+2. **Jika kasir men-scan barang yang sama lagi setelah harga baru turun:** kueri penggabungan baris (`penjualan.rs:363-366`) mencocokkan `product_id` **dan** `unit_price`, sehingga scan berikutnya akan membuat **baris terpisah dengan harga baru** (bukan digabung ke baris harga lama).
+3. **Jika keranjang ditahan (`held`) lalu dilanjutkan (`ResumeCart`):** `penjualan.rs:773-796` memperbarui `unit_price` ke harga aktif terbaru, menghitung ulang diskon baris, menyelaraskan diskon keranjang, dan mengembalikan daftar `perubahan_harga` agar layar dapat memberi tahu kasir.
+- Catatan: jika nanti pemilik menginginkan perilaku khusus saat kasir men-scan barang yang sama dengan harga beda pada keranjang `open` (misalnya tampilkan peringatan beda harga), itu bisa diusulkan sebagai tugas terpisah tanpa mengubah sifat non-blocking `4.2b`.
 
 ### 2. Tahan penjualan sampai unduhan awal lengkap (`has_more == false`)
 - Tambah migrasi lokal baru **`crates/ata-core/migrations/0007_initial_sync_done.sql`** (migrasi `0001`–`0006` tidak diubah):
@@ -28,7 +45,7 @@ Tugas `4.2` dan `BUG-0027` sudah selesai di sisi `ata-core`, `ata-server`, dan l
 - `simpan_identitas_perangkat` menulis `initial_sync_done = 0`.
 - `isi_data_contoh_dev` menyetel `initial_sync_done = 1` agar mode contoh offline tetap langsung dapat dipakai.
 - Saat unduhan awal menerima halaman terakhir dengan **`has_more == false`** (dalam transaksi SQLite yang sama dengan `terapkan_paket_unduh`), `ata-core` menyetel `initial_sync_done = 1`.
-- Selama `initial_sync_done == 0`, `ata-core` menolak `Login`, `OpenSession`, `AddItem`, dan `PayCash` dengan `UiErrorCode::DeviceNotReady`, dan UI menampilkan layar **"Menyiapkan data toko..."** (dengan progres halaman/jumlah perubahan dan tombol **"Coba lagi"** bila jaringan putus).
+- Selama `initial_sync_done == 0`, `ata-core` menolak `Login`, `OpenSession`, `AddItem`, dan `PayCash` dengan `UiErrorCode::DeviceNotReady`, dan UI menampilkan layar **"Menyiapkan data toko..."** (dengan progres halaman/jumlah perubahan serta pemberitahuan bahwa aplikasi akan mencoba lagi otomatis bila jaringan putus — tanpa tombol unduh manual).
 
 ### 3. Dari mana HP mendapat `store_code`?
 - **Temuan nyata di kode:** `BalasanDaftarPerangkat` di `crates/ata-server/src/enroll.rs:130-135` saat ini hanya mengembalikan `device_id`, `store_id`, `device_code`, dan `status` — **belum** memuat `store_code`.
@@ -95,10 +112,10 @@ Tugas `4.2` dan `BUG-0027` sudah selesai di sisi `ata-core`, `ata-server`, dan l
 ## Pemecahan Tugas `4.2b` (Usulan untuk `docs/ROADMAP.md`)
 - **`4.2b.0` Server bootstrap data induk:** CLI internal `ata-bootstrap-toko` untuk membuat `tenant`, `store`, `app_user` (PIN Argon2id memakai ulang `ata_core::sesi::buat_hash_pin`), dan `role_assignment` beserta catatan `sync_change_log` (+ tes PG 19).
 - **`4.2b.1` Server pendaftaran:** tambah `store_code` pada `BalasanDaftarPerangkat` + CLI internal `ata-buat-kode-daftar` (+ tes PG 19).
-- **`4.2b.2` Core & FFI:** migrasi lokal `0007_initial_sync_done.sql`, `simpan_identitas_perangkat`, penahanan penjualan saat `initial_sync_done == 0`, crate `ed25519-dalek` (dikunci & diaudit `cargo-deny`) di `ata-ffi`, serta ekspos `PengirimSinkron`, `pasang_pengirim_sinkron`, `picu_sinkron`, `tunggu_sinkron_selesai`, dan `terapkan_paket_unduh` ke UniFFI.
+- **`4.2b.2` Core & FFI:** migrasi lokal `0007_initial_sync_done.sql`, `simpan_identitas_perangkat`, penahanan penjualan saat `initial_sync_done == 0`, pekerja unduh latar non-blocking (baca cursor → HTTP tanpa kunci DB → terapkan atomik, single-flight, retry otomatis *backoff*, status unduh diekspos ke state UI), crate `ed25519-dalek` (dikunci & diaudit `cargo-deny`) di `ata-ffi`, serta ekspos `PengirimSinkron`, `pasang_pengirim_sinkron`, `picu_sinkron`, `tunggu_sinkron_selesai`, dan `terapkan_paket_unduh` ke UniFFI.
 - **`4.2b.3` Android jaringan dasar:** izin `INTERNET` + `KlienSinkronHttps.kt` (`HttpsURLConnection`, timeout 5 dtk / 10 dtk, 0 library Android baru) + unit test Kotlin (timeout, 503, JSON rusak).
-- **`4.2b.4` Android reaktif, unduh berulang, & berkala:** sambungkan `subscribe`/`unsubscribe` di `KasirViewModel`, pemicu `SaatAplikasiDibuka` (`onStart`), pemicu `Berkala` tiap 30 dtk (`onStart`–`onStop`, naik + turun), dan tombol **"Kirim sekarang"** di `LayarStatusSinkron.kt` hanya aktif saat `sync.connected == true`.
-- **`4.2b.5` Android pendaftaran, pemisahan DB, & unduhan awal:** biarkan `ata.db` lama utuh untuk mode contoh, pakai `ata_toko.db` untuk mode terdaftar, layar pilihan awal di APK debug, form pendaftaran HP, simpan seed Ed25519 terbungkus Android Keystore + status pemulihan `"mendaftar"`, serta layar **"Menyiapkan data toko..."** sampai `has_more == false`.
+- **`4.2b.4` Android reaktif, unduh otomatis, & berkala:** sambungkan `subscribe`/`unsubscribe` di `KasirViewModel`, pemicu `SaatAplikasiDibuka` (`onStart`), pemicu `Berkala` tiap 30 dtk (`onStart`–`onStop`, naik + turun tanpa tombol unduh), tampilkan status/error unduh di `LayarStatusSinkron.kt`, dan tombol **"Kirim sekarang"** hanya aktif saat `sync.connected == true`.
+- **`4.2b.5` Android pendaftaran, pemisahan DB, & unduhan awal:** biarkan `ata.db` lama utuh untuk mode contoh, pakai `ata_toko.db` untuk mode terdaftar, layar pilihan awal di APK debug, form pendaftaran HP, simpan seed Ed25519 terbungkus Android Keystore + status pemulihan `"mendaftar"`, serta layar **"Menyiapkan data toko..."** (otomatis coba lagi tanpa tombol) sampai `has_more == false`.
 
 ## Catatan Keamanan & Yang Belum Diuji
 - `BUG-0002`, `BUG-0011`, dan `BUG-0026` (autentikasi mTLS/tanda tangan Ed25519 per request di server) tetap **wajib** ditutup sebelum server dibuka ke internet (`5.5`).
