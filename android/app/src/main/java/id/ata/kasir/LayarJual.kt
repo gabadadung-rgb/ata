@@ -132,6 +132,7 @@ internal fun LayarJual(
                 state = state,
                 sibuk = sibuk,
                 modePendek = modePendek,
+                layarLebar = layarLebar,
                 onTutupKasir = onTutupKasir,
                 onBukaPilihTema = onBukaPilihTema,
                 onLogout = onLogout,
@@ -290,6 +291,7 @@ private fun HeaderJualRingkas(
     state: FfiViewState,
     sibuk: Boolean,
     modePendek: Boolean,
+    layarLebar: Boolean,
     onTutupKasir: () -> Unit,
     onBukaPilihTema: () -> Unit,
     onLogout: () -> Unit,
@@ -297,13 +299,9 @@ private fun HeaderJualRingkas(
     val ukuranLogo = if (modePendek) 30.dp else 34.dp
     val tinggiTombol = if (modePendek) 30.dp else 34.dp
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
+    val identitas: @Composable (Modifier) -> Unit = { modifier ->
         Row(
-            modifier = Modifier.weight(1f),
+            modifier = modifier,
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -334,6 +332,7 @@ private fun HeaderJualRingkas(
                         letterSpacing = (-0.2).sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
                     PillStatus(
                         teks = if (state.sync.online) "Online" else "Offline",
@@ -352,36 +351,64 @@ private fun HeaderJualRingkas(
                 )
             }
         }
-        Spacer(modifier = Modifier.width(6.dp))
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+    }
+
+    val tombolAksi: @Composable () -> Unit = {
+        TombolTemaKecil(onClick = onBukaPilihTema)
+        OutlinedButton(
+            onClick = onTutupKasir,
+            enabled = !sibuk,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, AtaColors.AccentBorder),
+            contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp),
+            modifier = Modifier.height(tinggiTombol),
         ) {
-            TombolTemaKecil(onClick = onBukaPilihTema)
-            OutlinedButton(
-                onClick = onTutupKasir,
-                enabled = !sibuk,
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, AtaColors.AccentBorder),
-                contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp),
-                modifier = Modifier.height(tinggiTombol),
+            Text(
+                text = "Tutup",
+                color = AtaColors.AccentText,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        OutlinedButton(
+            onClick = onLogout,
+            enabled = !sibuk,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, AtaColors.Border),
+            contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp),
+            modifier = Modifier.height(tinggiTombol),
+        ) {
+            Text(text = "Keluar", color = AtaColors.Ink, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        }
+    }
+
+    if (layarLebar) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            identitas(Modifier.weight(1f))
+            Spacer(modifier = Modifier.width(6.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(
-                    text = "Tutup",
-                    color = AtaColors.AccentText,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                tombolAksi()
             }
-            OutlinedButton(
-                onClick = onLogout,
-                enabled = !sibuk,
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, AtaColors.Border),
-                contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp),
-                modifier = Modifier.height(tinggiTombol),
+        }
+    } else {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            identitas(Modifier.fillMaxWidth())
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
             ) {
-                Text(text = "Keluar", color = AtaColors.Ink, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                tombolAksi()
             }
         }
     }

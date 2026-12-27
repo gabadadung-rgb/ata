@@ -225,6 +225,15 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Keputusan pemilik:** Menunggu keputusan pemilik (belum diperbaiki).
 - **Status:** Terbuka (terbukti dengan tes; belum dibahas di `ADR-0004`).
 
+## BUG-0025: Header `LayarJual` terjepit di layar HP sempit
+- **Gejala:** Pada layar HP sempit, `HeaderJualRingkas` menempatkan logo `A`, kode toko (`TOKO-CONTOH`), lencana `Offline`/`Online` (`PillStatus`), teks kasir (`Siti (Contoh) · Belum kirim: ...`), serta 3 tombol (`Tema`, `Tutup`, `Keluar`) dalam satu baris `Row`. Akibatnya lencana `Offline` terjepit menjadi garis vertikal tipis dan teks kasir terpotong menjadi `Siti (Contoh) · Belu...`. *(Terlihat dari screenshot uji HP pemilik `photo-20261227-074809-31ni4w.jpg`.)*
+- **Lokasi:** `android/app/src/main/java/id/ata/kasir/LayarJual.kt` (`HeaderJualRingkas`).
+- **Dampak:** **Rendah**; hanya tampilan, tidak memengaruhi uang, stok, atau data.
+- **Pilihan perbaikan:** (A) Susun header menjadi 2 baris di layar sempit (`!layarLebar`): baris 1 untuk identitas toko + status + kasir, baris 2 untuk tombol `Tema`, `Tutup`, `Keluar`; tetap 1 baris di layar lebar (`layarLebar`). (B) Biarkan dulu dan rapikan bersama polesan UI berikutnya.
+- **Keputusan pemilik:** Disetujui dengan **Pilihan A** (diperbaiki di PR terpisah setelah PR #24 di-merge).
+- **Status:** Ditutup (diperbaiki pada branch `fix/bug-0025-header-layar-jual`, diajukan ke `main` lewat pull request; menunggu izin merge).
+- **Belum diuji:** Tampilan hasil perbaikan pada HP Android pemilik (setelah APK dari CI diunduh).
+
 ---
 
 ## Catatan keputusan lain (dibiarkan)
