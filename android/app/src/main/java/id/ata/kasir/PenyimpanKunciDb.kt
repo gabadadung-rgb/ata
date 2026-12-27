@@ -29,10 +29,14 @@ class KunciDbError(message: String, cause: Throwable? = null) : Exception(messag
  * rusak, atau gagal didekripsi, class ini akan melempar [KunciDbError] dan tidak pernah
  * membuat kunci baru yang bisa menimpa data toko.
  */
-class PenyimpanKunciDb(private val noBackupDir: File) {
-    private val fileDb = File(noBackupDir, NAMA_FILE_DB)
-    private val fileKunci = File(noBackupDir, NAMA_FILE_KUNCI)
-    private val fileKunciSementara = File(noBackupDir, "$NAMA_FILE_KUNCI.tmp")
+class PenyimpanKunciDb(
+    private val noBackupDir: File,
+    private val namaFileDb: String = NAMA_FILE_DB,
+    private val namaFileKunci: String = NAMA_FILE_KUNCI,
+) {
+    private val fileDb = File(noBackupDir, namaFileDb)
+    private val fileKunci = File(noBackupDir, namaFileKunci)
+    private val fileKunciSementara = File(noBackupDir, "$namaFileKunci.tmp")
 
     val jalurDatabase: String
         get() = fileDb.absolutePath
@@ -184,11 +188,136 @@ class PenyimpanKunciDb(private val noBackupDir: File) {
         private const val PANJANG_TAG_GCM_BIT = 128
         private const val PANJANG_KUNCI_BYTE = 32
         private const val VERSI_FORMAT_KUNCI: Byte = 1
-        private const val NAMA_FILE_DB = "ata.db"
-        private const val NAMA_FILE_KUNCI = "ata_db_key.bin"
+        const val NAMA_FILE_DB = "ata.db"
+        const val NAMA_FILE_KUNCI = "ata_db_key.bin"
+        const val NAMA_FILE_DB_TOKO = "ata_toko.db"
+        const val NAMA_FILE_KUNCI_TOKO = "ata_toko_db_key.bin"
+        const val NAMA_FILE_SEED_PERANGKAT = "ata_device_seed.bin"
 
+        /** Mode contoh offline (data lama `ata.db` tidak pernah dihapus atau ditimpa). */
         fun dariContext(context: Context): PenyimpanKunciDb {
-            return PenyimpanKunciDb(context.noBackupFilesDir)
+            return PenyimpanKunciDb(context.noBackupFilesDir, NAMA_FILE_DB, NAMA_FILE_KUNCI)
+        }
+
+        /** Mode perangkat terdaftar (`ata_toko.db` dengan file kunci terpisah). */
+        fun untukToko(context: Context): PenyimpanKunciDb {
+            return PenyimpanKunciDb(context.noBackupFilesDir, NAMA_FILE_DB_TOKO, NAMA_FILE_KUNCI_TOKO)
+        }
+    }
+}
+
+/**
+ * Penyimpan seed privat Ed25519 (32 byte) terbungkus Android Keystore (AES-256-GCM),
+ * disimpan atomik di `noBackupFilesDir/ata_device_seed.bin`.
+ */
+class PenyimpanSeedAndroid(private val noBackupDir: File) : PenyimpanSeedEd25519 {
+    private val fileSeed = File(noBackupDir, PenyimpanKunciDb.NAMA_FILE_SEED_PERANGKAT)
+    private val fileSeedTmp = File(noBackupDir, "${PenyimpanKunciDb.NAMA_FILE_SEED_PERANGKAT}.tmp")
+
+    override fun buatDanSimpanSeedBaru(): ByteArray {
+        val seedBaru = ByteArray(PANJANG_SEED_BYTE)
+        SecureRandom().nextBytes(seedBaru)
+        try {
+            simpanAtomik(seedBaru)
+            return seedBaru.copyOf()
+        } finally {
+            seedBaru.fill(0)
+        }
+    }
+
+    override fun bacaSeed(): ByteArray? {
+        if (!fileSeed.exists()) return null
+        val data = try {
+            fileSeed.readBytes()
+        } catch (e: IOException) {
+            throw KunciDbError("Gagal membaca file seed perangkat.", e)
+        }
+        if (data.size < 3 || data[0] != VERSI_FORMAT) {
+            throw KunciDbError("Format file seed perangkat tidak valid.")
+        }
+        val panjangIv = data[1].toInt() and 0xFF
+        val batasHeader = 2 + panjangIv
+        if (panjangIv == 0 || data.size <= batasHeader) {
+            throw KunciDbError("Header IV file seed perangkat tidak valid.")
+        }
+        val iv = data.copyOfRange(2, batasHeader)
+        val ciphertext = data.copyOfRange(batasHeader, data.size)
+        return try {
+            val ks = KeyStore.getInstance(PROVIDER_KEYSTORE).apply { load(null) }
+            val kunciUtama = ks.getKey(ALIAS_KUNCI_UTAMA, null) as? SecretKey
+                ?: throw KunciDbError("Kunci utama Android Keystore tidak ditemukan.")
+            val cipher = Cipher.getInstance(TRANSFORMASI_AES_GCM)
+            cipher.init(Cipher.DECRYPT_MODE, kunciUtama, GCMParameterSpec(PANJANG_TAG_GCM_BIT, iv))
+            val hasil = cipher.doFinal(ciphertext)
+            if (hasil.size != PANJANG_SEED_BYTE) {
+                hasil.fill(0)
+                throw KunciDbError("Panjang seed perangkat hasil dekripsi tidak valid.")
+            }
+            hasil
+        } catch (e: KunciDbError) {
+            throw e
+        } catch (e: GeneralSecurityException) {
+            throw KunciDbError("Gagal mendekripsi seed perangkat.", e)
+        }
+    }
+
+    private fun simpanAtomik(seed: ByteArray) {
+        try {
+            val ks = KeyStore.getInstance(PROVIDER_KEYSTORE).apply { load(null) }
+            val kunciUtama = (ks.getKey(ALIAS_KUNCI_UTAMA, null) as? SecretKey) ?: run {
+                val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER_KEYSTORE)
+                gen.init(
+                    KeyGenParameterSpec.Builder(
+                        ALIAS_KUNCI_UTAMA,
+                        KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+                    )
+                        .setKeySize(256)
+                        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                        .build(),
+                )
+                gen.generateKey()
+            }
+            val cipher = Cipher.getInstance(TRANSFORMASI_AES_GCM)
+            cipher.init(Cipher.ENCRYPT_MODE, kunciUtama)
+            val iv = cipher.iv
+            val ciphertext = cipher.doFinal(seed)
+            if (!noBackupDir.exists() && !noBackupDir.mkdirs()) {
+                throw KunciDbError("Gagal menyiapkan folder seed perangkat.")
+            }
+            FileOutputStream(fileSeedTmp).use { out ->
+                out.write(VERSI_FORMAT.toInt())
+                out.write(iv.size)
+                out.write(iv)
+                out.write(ciphertext)
+                out.flush()
+                out.fd.sync()
+            }
+            if (!fileSeedTmp.renameTo(fileSeed)) {
+                throw KunciDbError("Gagal memindahkan file seed perangkat secara atomik.")
+            }
+        } catch (e: KunciDbError) {
+            fileSeedTmp.delete()
+            throw e
+        } catch (e: GeneralSecurityException) {
+            fileSeedTmp.delete()
+            throw KunciDbError("Gagal mengenkripsi seed perangkat dengan Android Keystore.", e)
+        } catch (e: IOException) {
+            fileSeedTmp.delete()
+            throw KunciDbError("Gagal menyimpan file seed perangkat.", e)
+        }
+    }
+
+    companion object {
+        private const val PROVIDER_KEYSTORE = "AndroidKeyStore"
+        private const val ALIAS_KUNCI_UTAMA = "ata_db_master_key"
+        private const val TRANSFORMASI_AES_GCM = "AES/GCM/NoPadding"
+        private const val PANJANG_TAG_GCM_BIT = 128
+        private const val PANJANG_SEED_BYTE = 32
+        private const val VERSI_FORMAT: Byte = 1
+
+        fun dariContext(context: Context): PenyimpanSeedAndroid {
+            return PenyimpanSeedAndroid(context.noBackupFilesDir)
         }
     }
 }
