@@ -108,6 +108,32 @@ internal object PengaturStateLayarKasir {
     )
 
     /**
+     * Menerapkan hasil aksi (`login`, `bukaKasir`, `pindaiAtauCari`, `cariProduk`, `kirimAksi`)
+     * ke state layar terbaru dari `_state.update`.
+     *
+     * - Bila layar sudah bukan `UiKasirState.Siap`, hasil diabaikan.
+     * - Bila `viewState == null` (aksi gagal), `viewState` terbaru dipertahankan dan `pesanError` diisi.
+     * - Bila `matikanSibuk == false` (mis. pencarian), flag `sibuk` milik aksi lain tetap terjaga.
+     * - `sinkronBerhenti` dan `bolehKembaliKePilihanAwal` terbaru selalu dipertahankan lewat [saatAksiSelesai].
+     */
+    fun terapkanHasilAksi(
+        sekarang: UiKasirState,
+        viewState: FfiViewState?,
+        pesanError: String?,
+        matikanSibuk: Boolean = true,
+        tambahTokenPin: Boolean = false,
+    ): UiKasirState {
+        if (sekarang !is UiKasirState.Siap) return sekarang
+        return saatAksiSelesai(
+            sekarang = sekarang,
+            viewState = viewState ?: sekarang.viewState,
+            sibuk = if (matikanSibuk) false else sekarang.sibuk,
+            pesanError = pesanError,
+            tambahTokenPin = tambahTokenPin,
+        )
+    }
+
+    /**
      * Jika `initialSyncDone` sudah `true` ketika hendak masuk ke `MenyiapkanDataToko`,
      * langsung kembalikan `Siap` supaya callback yang datang lebih awal tidak membuat layar macet.
      */

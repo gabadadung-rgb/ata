@@ -710,22 +710,26 @@ class KasirViewModel(
         }
 
         hasil.onSuccess { viewState ->
-            _state.value = PengaturStateLayarKasir.saatAksiSelesai(
-                sekarang = saatIni,
-                viewState = viewState,
-                sibuk = false,
-                pesanError = null,
-                tambahTokenPin = true,
-            )
+            _state.update { sekarang ->
+                PengaturStateLayarKasir.terapkanHasilAksi(
+                    sekarang = sekarang,
+                    viewState = viewState,
+                    pesanError = null,
+                    matikanSibuk = true,
+                    tambahTokenPin = true,
+                )
+            }
         }.onFailure { err ->
             val pesan = if (err is FfiUiException) terjemahkanError(err) else "Gagal memverifikasi PIN."
-            _state.value = PengaturStateLayarKasir.saatAksiSelesai(
-                sekarang = saatIni,
-                viewState = saatIni.viewState,
-                sibuk = false,
-                pesanError = pesan,
-                tambahTokenPin = true,
-            )
+            _state.update { sekarang ->
+                PengaturStateLayarKasir.terapkanHasilAksi(
+                    sekarang = sekarang,
+                    viewState = null,
+                    pesanError = pesan,
+                    matikanSibuk = true,
+                    tambahTokenPin = true,
+                )
+            }
         }
     }
 
@@ -757,17 +761,26 @@ class KasirViewModel(
         }
 
         hasil.onSuccess { viewState ->
-            _state.value = saatIni.copy(
-                viewState = viewState,
-                sibuk = false,
-                pesanError = null,
-            )
+            _state.update { sekarang ->
+                PengaturStateLayarKasir.terapkanHasilAksi(
+                    sekarang = sekarang,
+                    viewState = viewState,
+                    pesanError = null,
+                    matikanSibuk = true,
+                    tambahTokenPin = false,
+                )
+            }
         }.onFailure { err ->
             val pesan = if (err is FfiUiException) terjemahkanError(err) else "Gagal membuka sesi kasir."
-            _state.value = saatIni.copy(
-                sibuk = false,
-                pesanError = pesan,
-            )
+            _state.update { sekarang ->
+                PengaturStateLayarKasir.terapkanHasilAksi(
+                    sekarang = sekarang,
+                    viewState = null,
+                    pesanError = pesan,
+                    matikanSibuk = true,
+                    tambahTokenPin = false,
+                )
+            }
         }
     }
 
@@ -806,11 +819,15 @@ class KasirViewModel(
         val errScan = hasilScan.exceptionOrNull()
         if (hasilScan.isSuccess) {
             val viewState = hasilScan.getOrNull() ?: return false
-            _state.value = saatIni.copy(
-                viewState = viewState,
-                sibuk = false,
-                pesanError = null,
-            )
+            _state.update { sekarang ->
+                PengaturStateLayarKasir.terapkanHasilAksi(
+                    sekarang = sekarang,
+                    viewState = viewState,
+                    pesanError = null,
+                    matikanSibuk = true,
+                    tambahTokenPin = false,
+                )
+            }
             return true
         }
 
@@ -823,31 +840,45 @@ class KasirViewModel(
                 }
             }
             hasilCari.onSuccess { viewState ->
-                _state.value = saatIni.copy(
-                    viewState = viewState,
-                    sibuk = false,
-                    pesanError = null,
-                )
+                _state.update { sekarang ->
+                    PengaturStateLayarKasir.terapkanHasilAksi(
+                        sekarang = sekarang,
+                        viewState = viewState,
+                        pesanError = null,
+                        matikanSibuk = true,
+                        tambahTokenPin = false,
+                    )
+                }
             }.onFailure { err ->
                 val pesan = if (err is FfiUiException) terjemahkanError(err) else "Gagal mencari barang."
-                _state.value = saatIni.copy(
-                    sibuk = false,
-                    pesanError = pesan,
-                )
+                _state.update { sekarang ->
+                    PengaturStateLayarKasir.terapkanHasilAksi(
+                        sekarang = sekarang,
+                        viewState = null,
+                        pesanError = pesan,
+                        matikanSibuk = true,
+                        tambahTokenPin = false,
+                    )
+                }
             }
             return false
         }
 
         val pesan = if (errScan is FfiUiException) terjemahkanError(errScan) else "Gagal memindai barcode."
-        _state.value = saatIni.copy(
-            sibuk = false,
-            pesanError = pesan,
-        )
+        _state.update { sekarang ->
+            PengaturStateLayarKasir.terapkanHasilAksi(
+                sekarang = sekarang,
+                viewState = null,
+                pesanError = pesan,
+                matikanSibuk = true,
+                tambahTokenPin = false,
+            )
+        }
         return false
     }
 
     suspend fun cariProduk(query: String, page: UInt) {
-        val saatIni = _state.value as? UiKasirState.Siap ?: return
+        if (_state.value !is UiKasirState.Siap) return
         val instance = mesin ?: return
         val hasil = withContext(dispatcherIo) {
             try {
@@ -856,15 +887,27 @@ class KasirViewModel(
                 Result.failure(e)
             }
         }
-        val terbaru = _state.value as? UiKasirState.Siap ?: saatIni
         hasil.onSuccess { viewState ->
-            _state.value = terbaru.copy(
-                viewState = viewState,
-                pesanError = null,
-            )
+            _state.update { sekarang ->
+                PengaturStateLayarKasir.terapkanHasilAksi(
+                    sekarang = sekarang,
+                    viewState = viewState,
+                    pesanError = null,
+                    matikanSibuk = false,
+                    tambahTokenPin = false,
+                )
+            }
         }.onFailure { err ->
             val pesan = if (err is FfiUiException) terjemahkanError(err) else "Gagal mencari barang."
-            _state.value = terbaru.copy(pesanError = pesan)
+            _state.update { sekarang ->
+                PengaturStateLayarKasir.terapkanHasilAksi(
+                    sekarang = sekarang,
+                    viewState = null,
+                    pesanError = pesan,
+                    matikanSibuk = false,
+                    tambahTokenPin = false,
+                )
+            }
         }
     }
 
@@ -1000,17 +1043,26 @@ class KasirViewModel(
         }
 
         hasil.onSuccess { viewState ->
-            _state.value = saatIni.copy(
-                viewState = viewState,
-                sibuk = false,
-                pesanError = null,
-            )
+            _state.update { sekarang ->
+                PengaturStateLayarKasir.terapkanHasilAksi(
+                    sekarang = sekarang,
+                    viewState = viewState,
+                    pesanError = null,
+                    matikanSibuk = true,
+                    tambahTokenPin = false,
+                )
+            }
         }.onFailure { err ->
             val pesan = if (err is FfiUiException) terjemahkanError(err) else pesanGagalDefault
-            _state.value = saatIni.copy(
-                sibuk = false,
-                pesanError = pesan,
-            )
+            _state.update { sekarang ->
+                PengaturStateLayarKasir.terapkanHasilAksi(
+                    sekarang = sekarang,
+                    viewState = null,
+                    pesanError = pesan,
+                    matikanSibuk = true,
+                    tambahTokenPin = false,
+                )
+            }
         }
     }
 

@@ -445,6 +445,15 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Keputusan pemilik:** Dicatat sebagai pekerjaan lanjutan pada PR-4 (`4.2b.5d`); isi ulang URL server saat ini hanya diizinkan saat `initialSyncDone == false` dengan dialog konfirmasi.
 - **Status:** Terbuka (tingkat risiko **Sedang**; wajib diputuskan dan ditutup sebelum pilot / tugas `5.5`).
 
+## BUG-0052: Penulisan state sesudah `withContext` di `KasirViewModel` memakai salinan lama
+- **Gejala:** Di `KasirViewModel.kt`, fungsi `login`, `bukaKasir`, `pindaiAtauCari`, `cariProduk`, dan `kirimAksi` menulis `_state.value` dari salinan lama (`saatIni`/`terbaru`) sesudah `withContext(...)` selesai, sehingga perubahan status lain selagi menunggu (mis. `sinkronBerhenti`, `sibuk`, atau pergantian layar dari `Siap` ke layar lain) bisa tertimpa.
+- **Lokasi:** `android/app/src/main/java/id/ata/kasir/KasirViewModel.kt` (`login`, `bukaKasir`, `pindaiAtauCari`, `cariProduk`, `kirimAksi`) dan `android/app/src/main/java/id/ata/kasir/PengaturStateLayarKasir.kt`.
+- **Dampak:** **Rendah** (hanya menyangkut konsistensi tampilan UI Android; tidak memengaruhi perhitungan uang, stok, maupun transaksi di `ata-core`).
+- **Perbaikan yang diterapkan:** Menambahkan `PengaturStateLayarKasir.terapkanHasilAksi` (memakai `saatAksiSelesai`) dan mengubah seluruh penulisan sesudah `withContext(...)` pada kelima fungsi tersebut menjadi `_state.update { sekarang -> PengaturStateLayarKasir.terapkanHasilAksi(...) }`, dengan tes unit di `PengaturStateLayarKasirTest.kt`.
+- **Catatan lanjutan:** Urutan `viewState` antara callback `pengamatState.saatBerubah` dan hasil `dispatch` aksi belum dijamin karena `FfiViewState` belum memiliki nomor urut / versi perubahan state monoton. Jika kelak ditemukan `viewState` lama menimpa yang baru dari callback, perlu ditambahkan nomor urut state di `ata-core`/`ata-ffi` melalui RFC/ADR terpisah.
+- **Keputusan pemilik:** Disetujui untuk diperbaiki langsung pada PR #38 (`feat/4.2b.5d-android-ui-daftar`).
+- **Status:** Ditutup sebagian di PR #38 (salinan lama sudah diperbaiki lewat `_state.update` + `terapkanHasilAksi`; jaminan urutan `viewState` tanpa nomor urut tetap dicatat sebagai keterbatasan yang diketahui).
+
 ---
 
 ## Catatan keputusan lain (dibiarkan)
