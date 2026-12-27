@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use ata_server::enroll::{
     BalasanDaftarPerangkat, DaftarPerangkatRequest, MASA_BERLAKU_DEFAULT_DETIK,
-    validasi_device_code,
+    PANJANG_KUNCI_PUBLIK_ED25519, pesan_bukti_kunci, validasi_device_code,
 };
 use ata_server::handler::buat_router;
 use ata_server::proto_api::encode_hex;
@@ -168,11 +168,17 @@ async fn enroll_mengembalikan_store_code_toko() -> Result<(), String> {
     let rng = SystemRandom::new();
     let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).map_err(|e| format!("{e:?}"))?;
     let kp = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).map_err(|e| format!("{e:?}"))?;
-    let bukti = kp.sign(kode.enrollment_code.as_bytes());
+    let pub_arr: [u8; PANJANG_KUNCI_PUBLIK_ED25519] = kp
+        .public_key()
+        .as_ref()
+        .try_into()
+        .map_err(|_| "panjang public key Ed25519 bukan 32 byte".to_owned())?;
+    let pesan_bukti = pesan_bukti_kunci(tenant_id, &kode.code_hash, &pub_arr);
+    let bukti = kp.sign(&pesan_bukti);
     let req = DaftarPerangkatRequest {
         tenant_id: tenant_id.to_string(),
         enrollment_code: kode.enrollment_code,
-        public_key: encode_hex(kp.public_key().as_ref()),
+        public_key: encode_hex(&pub_arr),
         proof_signature: encode_hex(bukti.as_ref()),
     };
 
