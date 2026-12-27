@@ -179,6 +179,11 @@ pub fn bungkus_paket_online(paket: &DownlinkPacket) -> Result<DownlinkEnvelope, 
     })
 }
 
+/// Sama seperti [`bungkus_paket_online`], sekaligus mengembalikan byte Protobuf siap kirim.
+pub fn bungkus_paket_online_bytes(paket: &DownlinkPacket) -> Result<Vec<u8>, ErrorUnduh> {
+    bungkus_paket_online(paket).map(|a| a.encode_to_vec())
+}
+
 /// Memverifikasi amplop `DownlinkEnvelope` (versi, ukuran, hash BLAKE3, dan tanda tangan).
 pub fn verifikasi_dan_urai_amplop(
     amplop: &DownlinkEnvelope,

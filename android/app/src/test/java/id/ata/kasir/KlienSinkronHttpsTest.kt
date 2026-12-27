@@ -93,6 +93,24 @@ class KlienSinkronHttpsTest {
             "https://user:pass@example.com",
             "https://example.com?foo=bar",
             "https://example.com#frag",
+            "https://toko.contoh.id/{x}",
+            "https://toko.contoh.id/a|b",
+            "https://toko.contoh.id/%zz",
+            "https://-toko.id",
+            "https://toko-.id",
+            "https://toko_contoh.id",
+            "https://tökö.id",
+            "https://toko.contoh.id/kafé",
+            "https://toko..contoh.id",
+            "https://.toko.contoh.id",
+            "https://192.168.1.300",
+            "https://999.999.999.999",
+            "https://1.2.3",
+            "https://toko.123",
+            "https://[abc]",
+            "https://[:::]",
+            "https://[1.2.3.4]",
+            "https://example.com/a b",
         )
         for (url in tidakValid) {
             try {
@@ -101,6 +119,14 @@ class KlienSinkronHttpsTest {
             } catch (_: IllegalArgumentException) {
                 // Diharapkan.
             }
+        }
+
+        val valid = listOf(
+            "https://192.168.1.10",
+            "https://[::1]",
+        )
+        for (url in valid) {
+            assertEquals(url, KlienSinkronHttps.validasiBaseUrlHttps(url))
         }
     }
 
