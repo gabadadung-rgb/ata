@@ -433,6 +433,7 @@ pub struct SyncView {
     pub last_sync_at_ms: Option<i64>,
     pub held_status: Option<String>,
     pub last_error_code: Option<String>,
+    pub device_registered: bool,
     pub initial_sync_done: bool,
     pub downlink_in_progress: bool,
     pub downlink_last_at_ms: Option<i64>,
@@ -608,6 +609,7 @@ struct KoordUnduh {
     perlu_jalan: bool,
     lewati_backoff: bool,
     jadwal_bangun_ms: Option<i64>,
+    dijeda: bool,
     berhenti: bool,
 }
 
@@ -693,7 +695,10 @@ impl IntiMesin {
                 Err(_) => break,
             };
             for obs in penerima {
-                obs.saat_berubah(kini.1.clone());
+                let state_salin = kini.1.clone();
+                let _ = catch_unwind(AssertUnwindSafe(|| {
+                    obs.saat_berubah(state_salin);
+                }));
             }
 
             let lanjut = {
@@ -996,7 +1001,14 @@ fn jalankan_pekerja_unduh(inti: Arc<IntiMesin>) {
             let Ok(mut k) = inti.koord_unduh.lock() else {
                 return;
             };
-            while !k.berhenti && (!k.perlu_jalan || k.berjalan) {
+            while !k.berhenti && (k.dijeda || !k.perlu_jalan || k.berjalan) {
+                if k.dijeda {
+                    match inti.cv_unduh.wait(k) {
+                        Ok(guard) => k = guard,
+                        Err(_) => return,
+                    }
+                    continue;
+                }
                 if let Some(jadwal_ms) = k.jadwal_bangun_ms {
                     let sekarang_ms = inti.jam.sekarang_ms();
                     let sisa_ms = jadwal_ms.saturating_sub(sekarang_ms);
@@ -1069,6 +1081,10 @@ impl IntiMesin {
         self.koord_unduh.lock().is_ok_and(|k| k.berhenti)
     }
 
+    fn sedang_dijeda_unduh(&self) -> bool {
+        self.koord_unduh.lock().is_ok_and(|k| k.dijeda)
+    }
+
     fn setel_unduh_berjalan(&self, berjalan: bool) {
         let snap = {
             let Ok(mut dalam) = self.dalam.lock() else {
@@ -1136,6 +1152,9 @@ impl IntiMesin {
         loop {
             if self.sedang_berhenti_unduh() {
                 return Ok(HasilSiklusUnduh::Selesai);
+            }
+            if self.sedang_dijeda_unduh() {
+                return Ok(HasilSiklusUnduh::LanjutGelombang);
             }
             // Kunci DB singkat: baca parameter unduh terkini.
             let permintaan = {
@@ -1331,6 +1350,7 @@ impl MesinKasir {
                 perlu_jalan: false,
                 lewati_backoff: false,
                 jadwal_bangun_ms: None,
+                dijeda: false,
                 berhenti: false,
             }),
             cv_unduh: Condvar::new(),
@@ -1395,6 +1415,32 @@ impl MesinKasir {
             k.lewati_backoff = true;
             k.jadwal_bangun_ms = None;
         }
+        self.inti.cv_unduh.notify_all();
+        Ok(())
+    }
+
+    /// Menjeda pekerja unduh latar (mis. saat aplikasi Android masuk latar belakang / `onStop`).
+    ///
+    /// Selama dijeda, tidak ada percobaan ulang backoff maupun gelombang baru yang dimulai.
+    pub fn jeda_unduh(&self) -> Result<(), UiError> {
+        let mut k = self
+            .inti
+            .koord_unduh
+            .lock()
+            .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
+        k.dijeda = true;
+        self.inti.cv_unduh.notify_all();
+        Ok(())
+    }
+
+    /// Melanjutkan kembali pekerja unduh latar (mis. saat aplikasi kembali ke depan / `onStart`).
+    pub fn lanjutkan_unduh(&self) -> Result<(), UiError> {
+        let mut k = self
+            .inti
+            .koord_unduh
+            .lock()
+            .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
+        k.dijeda = false;
         self.inti.cv_unduh.notify_all();
         Ok(())
     }
@@ -2396,7 +2442,7 @@ fn susun_view_state(dalam: &KonteksDalam, sekarang_ms: i64) -> Result<ViewState,
         payment: dalam.last_payment.clone(),
         search: dalam.last_search.clone(),
         sync: {
-            let (initial_sync_done, downlink_last_at_ms, downlink_last_error_db) =
+            let (device_registered, initial_sync_done, downlink_last_at_ms, downlink_last_error_db) =
                 baca_status_unduh_lokal(dalam.db.conn())?;
             SyncView {
                 online,
@@ -2408,6 +2454,7 @@ fn susun_view_state(dalam: &KonteksDalam, sekarang_ms: i64) -> Result<ViewState,
                 last_sync_at_ms: status_sync.last_sync_at_ms,
                 held_status: status_sync.held_status.map(|s| s.ke_str().to_owned()),
                 last_error_code: status_sync.last_error_code,
+                device_registered,
                 initial_sync_done,
                 downlink_in_progress: dalam.downlink_in_progress,
                 downlink_last_at_ms,
@@ -2422,7 +2469,7 @@ fn susun_view_state(dalam: &KonteksDalam, sekarang_ms: i64) -> Result<ViewState,
 
 fn baca_status_unduh_lokal(
     conn: &rusqlite::Connection,
-) -> Result<(bool, Option<i64>, Option<String>), UiError> {
+) -> Result<(bool, bool, Option<i64>, Option<String>), UiError> {
     let baris: Option<(i64, Option<i64>, Option<String>)> = conn
         .query_row(
             "SELECT initial_sync_done, downlink_last_at_ms, downlink_last_error_code \
@@ -2433,8 +2480,8 @@ fn baca_status_unduh_lokal(
         .optional()
         .map_err(peta_error_sqlite)?;
     Ok(match baris {
-        Some((done, last_at, err_code)) => (done != 0, last_at, err_code),
-        None => (false, None, None),
+        Some((done, last_at, err_code)) => (true, done != 0, last_at, err_code),
+        None => (false, false, None, None),
     })
 }
 

@@ -338,8 +338,8 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Lokasi:** `crates/ata-core/src/ui.rs` (`baca_status_unduh_lokal`).
 - **Dampak:** **Sedang** (membingungkan alur UI layar awal jika UI hanya memeriksa `initial_sync_done`).
 - **Pilihan perbaikan:** Pisahkan status perangkat terdaftar (`device_registered: bool`) dari `initial_sync_done`, atau gunakan enum status kesiapan perangkat.
-- **Keputusan pemilik:** Dicatat saja, **jangan diperbaiki sekarang**.
-- **Status:** Terbuka (wajib diputuskan sebelum `4.2b.4`).
+- **Keputusan pemilik:** Disetujui dengan **Pilihan A** (tambah `device_registered: bool` pada `SyncView`/`FfiSyncView`; `initial_sync_done: bool` tetap utuh agar kompatibel dengan migrasi `0007` dan tes lama).
+- **Status:** Ditutup di tugas `4.2b.4` (`ADR-0028`).
 
 ## BUG-0039: Pembuat pesan bukti pendaftaran hanya ada di server, belum ada di core/FFI
 - **Gejala:** Fungsi `pesan_bukti_kunci` hanya tersedia di `crates/ata-server/src/enroll.rs` dan belum tersedia di `ata-core` maupun `ata-ffi` untuk dipakai Android saat `POST /v1/devices/enroll`.
@@ -415,11 +415,27 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 
 ## BUG-0048: Belum ada cara menjeda pekerja unduh saat aplikasi di latar
 - **Gejala:** Pekerja unduh latar (`jalankan_pekerja_unduh`) terus menunggu `jadwal_bangun_ms` lewat `Condvar::wait_timeout` dan tetap menjalankan percobaan ulang otomatis selama objek `MesinKasir` hidup, belum ada API untuk menjeda/mengaktifkan kembali saat aplikasi Android berada di latar belakang (`onStop`/`onStart`).
-- **Lokasi:** `crates/ata-core/src/ui.rs` (`jalankan_pekerja_unduh`, `KoordUnduh`, `picu_unduh_dengan_pemicu`).
+- **Lokasi:** `crates/ata-core/src/ui.rs` (`jalankan_pekerja_unduh`, `KoordUnduh`, `jeda_unduh`, `lanjutkan_unduh`).
 - **Dampak:** **Rendah** (berpotensi boros baterai dan kuota internet di latar belakang; tidak merusak uang, stok, atau data).
 - **Pilihan perbaikan:** (A) Tambahkan kontrol jeda/lanjut (`jeda_unduh` / `lanjutkan_unduh`) yang dipanggil dari `MainActivity.onStop()`/`onStart()`. (B) Biarkan hidup bila pengujian Android di `4.2b.4` menunjukkan dampaknya kecil.
+- **Keputusan pemilik:** Disetujui dengan **Pilihan A** (tidak ada coba ulang atau gelombang baru selama dijeda, dan `lanjutkan_unduh` meneruskannya).
+- **Status:** Ditutup di tugas `4.2b.4` (`ADR-0028`).
+
+## BUG-0049: Timeout baca (`readTimeout`) bukan batas waktu total satu respons HTTP
+- **Gejala:** `HttpsURLConnection.readTimeout` (`10_000 ms`) hanya membatasi jeda antar panggilan `stream.read(...)`, bukan total durasi pengunduhan satu respons. Bila server mengirim data sangat lambat (*drip-feed* tiap beberapa detik), pembacaan di `bacaDenganBatas` bisa tertahan jauh melampaui 10 detik.
+- **Lokasi:** `android/app/src/main/java/id/ata/kasir/KlienSinkronHttps.kt` (`bacaDenganBatas`, `TIMEOUT_BACA_MS`).
+- **Dampak:** **Sedang** (pekerja sinkron/unduh bisa tertahan lama saat jaringan atau server bermasalah; tidak merusak data lokal atau memblokir tombol Bayar).
+- **Pilihan perbaikan:** (A) Pasang batas tenggat total berbasis `System.nanoTime()` di dalam loop `bacaDenganBatas` (dan hentikan koneksi bila lewat tenggat). (B) Tangani saat pengerasan produksi (`5.5`).
 - **Keputusan pemilik:** Dicatat saja, **jangan diperbaiki sekarang**.
-- **Status:** Terbuka (tingkat risiko **Rendah**; diputuskan di tugas `4.2b.4`).
+- **Status:** Terbuka (tingkat risiko **Sedang**; wajib ditutup sebelum pilot / tugas `5.5`).
+
+## BUG-0050: `openConnection()` dipanggil di luar blok `try` pada `KlienSinkronHttps.kt`
+- **Gejala:** Pada `unduhHalaman`, `tanyaStatus`, dan `kirimPerintah`, `siapkanKoneksi(url, ...)` yang memanggil `pembuatKoneksi(url)` (`url.openConnection()`) dan menyetel properti koneksi berada di luar blok `try { ... } finally { conn.disconnect() }`. Jika terjadi `IOException` saat membuka koneksi atau menyetel properti, error mentah tidak dibungkus ke `FfiErrorUnduhJaringan` / `ErrorKirimJaringan` dan `disconnect()` tidak terpanggil bila objek koneksi sudah sempat dibuat.
+- **Lokasi:** `android/app/src/main/java/id/ata/kasir/KlienSinkronHttps.kt` (`unduhHalaman`, `tanyaStatus`, `kirimPerintah`).
+- **Dampak:** **Rendah** (kegagalan awal membuka koneksi bisa membocorkan error IO mentah ke pemanggil dan melewati `disconnect()`).
+- **Pilihan perbaikan:** (A) Pindahkan `siapkanKoneksi(url, ...)` dan konfigurasi properti ke dalam blok `try` dengan `var conn: HttpURLConnection? = null` dan `finally { conn?.disconnect() }`.
+- **Keputusan pemilik:** **Perbaiki di PR tugas `4.2b.4`**.
+- **Status:** Ditutup di tugas `4.2b.4`.
 
 ---
 

@@ -16,7 +16,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
+import uniffi.ata_ffi.FfiErrorKirimJaringan
 import uniffi.ata_ffi.FfiErrorUnduhJaringan
+import uniffi.ata_ffi.FfiPerintahKirim
+import uniffi.ata_ffi.FfiStatusBalasanPerintah
+import uniffi.ata_ffi.FfiStatusPerangkat
 
 class KlienSinkronHttpsTest {
     private lateinit var server: HttpServer
@@ -326,6 +330,87 @@ class KlienSinkronHttpsTest {
         assertEquals(5uL, b.lastSeq)
         assertEquals(2uL, b.durableSeq)
         assertNull(b.detail)
+    }
+
+    @Test
+    fun bug0050_open_connection_gagal_dibungkus_dan_disconnect_terpanggil() {
+        val klienGagalBuka = KlienSinkronHttps(
+            baseUrl = baseUrlHttps,
+            timeoutSambungMs = 1_000,
+            timeoutBacaMs = 1_000,
+            pembuatKoneksi = { throw java.io.IOException("gagal membuka soket") },
+        )
+
+        try {
+            klienGagalBuka.unduhHalaman(tenantId, storeId, 0L, 200u)
+            fail("downlink seharusnya melempar FfiErrorUnduhJaringan.Sementara")
+        } catch (_: FfiErrorUnduhJaringan.Sementara) {
+            // Diharapkan.
+        }
+
+        try {
+            klienGagalBuka.tanyaStatus(tenantId, deviceId)
+            fail("tanyaStatus seharusnya melempar ErrorKirimJaringan.Jaringan")
+        } catch (_: ErrorKirimJaringan.Jaringan) {
+            // Diharapkan.
+        }
+
+        try {
+            klienGagalBuka.kirimPerintah(permintaanContoh())
+            fail("kirimPerintah seharusnya melempar ErrorKirimJaringan.Jaringan")
+        } catch (_: ErrorKirimJaringan.Jaringan) {
+            // Diharapkan.
+        }
+    }
+
+    @Test
+    fun adapter_ffi_pengirim_sinkron_sukses_dan_peta_error() {
+        val adapter = buatKlien().sebagaiFfiPengirim()
+        val status = adapter.tanyaStatus(tenantId, deviceId)
+        assertArrayEquals(deviceId, status.deviceId)
+        assertEquals(FfiStatusPerangkat.ACTIVE, status.status)
+        assertEquals(7uL, status.lastSeq)
+        assertEquals(0uL, status.durableSeq)
+
+        val perintah = FfiPerintahKirim(
+            deviceSeq = 1uL,
+            commandId = ByteArray(16) { 1 },
+            header = byteArrayOf(0x0A, 0x0B),
+            body = byteArrayOf(0x0C, 0x0D),
+            prevHash = prevHash,
+            hash = hash,
+        )
+        val balasan = adapter.kirimPerintah(perintah)
+        assertEquals(FfiStatusBalasanPerintah.ACCEPTED, balasan.status)
+        assertEquals(1uL, balasan.lastSeq)
+
+        handlerStatus.set { ex -> kirimJson(ex, 503, """{"error":"DOWN"}""") }
+        try {
+            adapter.tanyaStatus(tenantId, deviceId)
+            fail("503 pada adapter FFI harus jadi ServerSementara")
+        } catch (_: FfiErrorKirimJaringan.ServerSementara) {
+            // Diharapkan.
+        }
+
+        // Syarat #6: exception tak terduga dari platform tidak boleh lolos mentah keluar callback FFI.
+        val klienRusak = KlienSinkronHttps(
+            baseUrl = baseUrlHttps,
+            timeoutSambungMs = 1_000,
+            timeoutBacaMs = 1_000,
+            pembuatKoneksi = { throw IllegalStateException("simulasi error tak terduga") },
+        ).sebagaiFfiPengirim()
+        try {
+            klienRusak.tanyaStatus(tenantId, deviceId)
+            fail("exception tak terduga wajib dibungkus FfiErrorKirimJaringan.Jaringan")
+        } catch (_: FfiErrorKirimJaringan.Jaringan) {
+            // Diharapkan.
+        }
+        try {
+            klienRusak.kirimPerintah(perintah)
+            fail("exception tak terduga wajib dibungkus FfiErrorKirimJaringan.Jaringan")
+        } catch (_: FfiErrorKirimJaringan.Jaringan) {
+            // Diharapkan.
+        }
     }
 
     private fun kirimJson(ex: HttpExchange, code: Int, body: String) {

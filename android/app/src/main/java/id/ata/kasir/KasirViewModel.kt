@@ -11,12 +11,14 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import uniffi.ata_ffi.FfiAction
 import uniffi.ata_ffi.FfiMesinKasir
+import uniffi.ata_ffi.FfiPengamatState
 import uniffi.ata_ffi.FfiScreen
-import uniffi.ata_ffi.FfiUiException
 import uniffi.ata_ffi.FfiUiErrorCode
+import uniffi.ata_ffi.FfiUiException
 import uniffi.ata_ffi.FfiViewState
 
 /**
@@ -50,10 +52,33 @@ class KasirViewModel(
     private val executorIo = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "ata-core-io").apply { isDaemon = true }
     }
+    private val executorSinkron = Executors.newSingleThreadScheduledExecutor { runnable ->
+        Thread(runnable, "ata-sync-trigger").apply { isDaemon = true }
+    }
     private val dispatcherIo = executorIo.asCoroutineDispatcher()
 
     private var mesin: FfiMesinKasir? = null
+    private var idPengamat: ULong? = null
     private var sudahMulai = false
+    @Volatile
+    private var aplikasiAktif = false
+    @Volatile
+    private var pengendaliSinkron: PengendaliSiklusSinkron? = null
+
+    private val pengamatState = object : FfiPengamatState {
+        override fun saatBerubah(state: FfiViewState) {
+            try {
+                _state.update { sekarang ->
+                    when (sekarang) {
+                        is UiKasirState.Siap -> sekarang.copy(viewState = state)
+                        else -> UiKasirState.Siap(viewState = state)
+                    }
+                }
+            } catch (_: Throwable) {
+                // Syarat #6: kesalahan callback tidak boleh mematikan aplikasi atau pekerja latar.
+            }
+        }
+    }
 
     private val _state = MutableStateFlow<UiKasirState>(UiKasirState.Memuat)
     val state: StateFlow<UiKasirState> = _state.asStateFlow()
@@ -86,8 +111,9 @@ class KasirViewModel(
                     )
                 }
                 DataContohDev.isiJikaPerlu(instance)
+                val subId = instance.subscribe(pengamatState)
                 val awal = instance.stateSaatIni()
-                Result.success(instance to awal)
+                Result.success(Triple(instance, subId, awal))
             } catch (e: KunciDbError) {
                 Result.failure(e)
             } catch (e: FfiUiException) {
@@ -97,9 +123,27 @@ class KasirViewModel(
             }
         }
 
-        hasil.onSuccess { (instance, viewState) ->
+        hasil.onSuccess { (instance, subId, viewState) ->
             mesin = instance
+            idPengamat = subId
+            pengendaliSinkron = PengendaliSiklusSinkron(
+                executor = executorSinkron,
+                intervalMs = INTERVAL_SINKRON_BERKALA_MS,
+                onLanjutkanUnduh = { instance.lanjutkanUnduh() },
+                onJedaUnduh = { instance.jedaUnduh() },
+                onPicuUnduh = { lewatiBackoff ->
+                    if (lewatiBackoff) {
+                        instance.picuUnduhAplikasiDibuka()
+                    } else {
+                        instance.picuUnduh()
+                    }
+                },
+                onPicuSinkron = { pemicu -> instance.picuSinkron(pemicu) },
+            )
             _state.value = UiKasirState.Siap(viewState = viewState)
+            if (aplikasiAktif) {
+                saatAplikasiDibuka()
+            }
         }.onFailure { err ->
             val pesan = when (err) {
                 is KunciDbError -> err.message ?: "Kunci database tidak dapat dibuka."
@@ -108,6 +152,44 @@ class KasirViewModel(
             }
             _state.value = UiKasirState.GagalFatal(pesan)
         }
+    }
+
+    /**
+     * Memasang pengirim & pengunduh HTTPS untuk perangkat terdaftar (dipanggil oleh alur `4.2b.5`).
+     *
+     * Sengaja TIDAK dipanggil pada mode data contoh.
+     */
+    fun pasangKlienSinkron(klien: KlienSinkronHttps) {
+        val instance = mesin ?: return
+        val pengendali = pengendaliSinkron ?: return
+        executorSinkron.execute {
+            try {
+                instance.pasangPengirimSinkron(klien.sebagaiFfiPengirim())
+                instance.pasangPengunduhSinkron(klien)
+                pengendali.tandaiKlienTerpasang(true)
+                pengendali.saatKlienSiapDiDepan()
+            } catch (_: Throwable) {
+                // Jangan menjatuhkan aplikasi bila pemasangan klien gagal.
+            }
+        }
+    }
+
+    /** Dipanggil dari `MainActivity.onStart()` untuk melanjutkan unduh langsung & menyalakan pemicu 30 detik. */
+    fun saatAplikasiDibuka() {
+        aplikasiAktif = true
+        pengendaliSinkron?.saatAplikasiDibuka()
+    }
+
+    /** Dipanggil dari `MainActivity.onStop()` untuk menghentikan pemicu 30 detik & menjeda unduh langsung. */
+    fun saatAplikasiDiLatar() {
+        aplikasiAktif = false
+        pengendaliSinkron?.saatAplikasiDiLatar()
+    }
+
+    /** Menjalankan pemicu sinkronisasi naik manual di luar Main thread saat `sync.connected == true`. */
+    fun kirimSekarang() {
+        val saatIni = _state.value as? UiKasirState.Siap ?: return
+        pengendaliSinkron?.kirimSekarang(saatIni.viewState.sync.connected)
     }
 
     suspend fun login(userId: ByteArray, pin: String) {
@@ -435,12 +517,26 @@ class KasirViewModel(
     }
 
     override fun onCleared() {
+        aplikasiAktif = false
+        pengendaliSinkron?.saatAplikasiDiLatar()
+        val instance = mesin
+        val subId = idPengamat
+        idPengamat = null
+        if (instance != null && subId != null) {
+            try {
+                instance.unsubscribe(subId)
+            } catch (_: Throwable) {
+                // Abaikan error saat pelepasan ViewModel.
+            }
+        }
+        executorSinkron.shutdownNow()
         executorIo.shutdown()
         super.onCleared()
     }
 
     companion object {
         private const val VERSI_KATALOG_AWAL: ULong = 1uL
+        private const val INTERVAL_SINKRON_BERKALA_MS: Long = 30_000L
         private val FORMAT_JAM: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
         fun factory(context: Context): ViewModelProvider.Factory =

@@ -360,6 +360,7 @@ pub struct FfiSyncView {
     pub last_sync_at_ms: Option<i64>,
     pub held_status: Option<String>,
     pub last_error_code: Option<String>,
+    pub device_registered: bool,
     pub initial_sync_done: bool,
     pub downlink_in_progress: bool,
     pub downlink_last_at_ms: Option<i64>,
@@ -820,6 +821,7 @@ fn peta_sync(s: SyncView) -> FfiSyncView {
         last_sync_at_ms: s.last_sync_at_ms,
         held_status: s.held_status,
         last_error_code: s.last_error_code,
+        device_registered: s.device_registered,
         initial_sync_done: s.initial_sync_done,
         downlink_in_progress: s.downlink_in_progress,
         downlink_last_at_ms: s.downlink_last_at_ms,
@@ -1063,16 +1065,337 @@ impl FfiMesinKasir {
             .map_err(peta_error)
     }
 
+    /// Menjeda pekerja unduh latar (mis. saat aplikasi Android masuk latar belakang / `onStop`).
+    pub fn jeda_unduh(&self) -> Result<(), FfiUiError> {
+        self.mesin.jeda_unduh().map_err(peta_error)
+    }
+
+    /// Melanjutkan kembali pekerja unduh latar (mis. saat aplikasi kembali ke depan / `onStart`).
+    pub fn lanjutkan_unduh(&self) -> Result<(), FfiUiError> {
+        self.mesin.lanjutkan_unduh().map_err(peta_error)
+    }
+
     /// Menunggu pekerja unduh latar selesai hingga batas milidetik tertentu.
     pub fn tunggu_unduh_selesai(&self, batas_ms: u64) -> bool {
         self.mesin
             .tunggu_unduh_selesai(std::time::Duration::from_millis(batas_ms))
     }
 
+    /// Memasang callback pengirim sinkronisasi arah naik dari Kotlin/Android.
+    pub fn pasang_pengirim_sinkron(&self, pengirim: Arc<dyn FfiPengirimSinkron>) {
+        self.mesin
+            .pasang_pengirim_sinkron(Arc::new(AdaptorPengirim { inner: pengirim }));
+    }
+
+    /// Menjalankan satu siklus sinkronisasi arah naik secara non-blocking terhadap kunci state/DB.
+    ///
+    /// Pemanggil Android wajib menjalankan metode ini di luar Main thread.
+    pub fn picu_sinkron(
+        &self,
+        pemicu: FfiPemicuSinkron,
+    ) -> Result<FfiRingkasanSinkron, FfiUiError> {
+        self.mesin
+            .picu_sinkron(peta_pemicu_ke_core(pemicu))
+            .map(peta_ringkasan_sinkron)
+            .map_err(peta_error)
+    }
+
+    /// Mendaftarkan pengamat perubahan [`FfiViewState`] dan mengembalikan ID langganan.
+    pub fn subscribe(&self, pengamat: Arc<dyn FfiPengamatState>) -> u64 {
+        self.mesin
+            .subscribe(Arc::new(AdaptorPengamat { inner: pengamat }))
+    }
+
+    /// Menghapus langganan pengamat berdasarkan ID dari [`Self::subscribe`].
+    pub fn unsubscribe(&self, id: u64) {
+        self.mesin.unsubscribe(id);
+    }
+
     /// Menunggu pekerja sinkron naik selesai hingga batas milidetik tertentu.
     pub fn tunggu_sinkron_selesai(&self, batas_ms: u64) -> bool {
         self.mesin
             .tunggu_sinkron_selesai(std::time::Duration::from_millis(batas_ms))
+    }
+}
+
+/// Callback Kotlin/Android untuk menerima perubahan [`FfiViewState`] dari pekerja latar.
+#[uniffi::export(with_foreign)]
+pub trait FfiPengamatState: Send + Sync {
+    fn saat_berubah(&self, state: FfiViewState);
+}
+
+struct AdaptorPengamat {
+    inner: Arc<dyn FfiPengamatState>,
+}
+
+impl ata_core::ui::PengamatState for AdaptorPengamat {
+    fn saat_berubah(&self, state: ViewState) {
+        self.inner.saat_berubah(peta_view_state(state));
+    }
+}
+
+/// Pemicu pelaksanaan sinkronisasi arah naik.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiPemicuSinkron {
+    Manual,
+    SaatAplikasiDibuka,
+    SetelahTransaksi,
+    Berkala,
+}
+
+/// Status balasan dari `POST /v1/commands`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiStatusBalasanPerintah {
+    Accepted,
+    Duplicate,
+    Gap,
+    HashMismatch,
+    Quarantined,
+    DeviceRejected,
+    UnsupportedVersion,
+}
+
+/// Status perangkat dari `GET /v1/devices/status`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiStatusPerangkat {
+    Active,
+    Draining,
+    Revoked,
+    Lost,
+}
+
+/// Hasil satu siklus sinkronisasi arah naik.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiStatusHasilSinkron {
+    Selesai,
+    DilewatiBelumWaktunya,
+    DilewatiSedangBerjalan,
+    DilewatiOffline,
+    Tertahan,
+    GagalSementara,
+}
+
+/// Satu perintah berantai yang siap dikirim ke `POST /v1/commands`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiPerintahKirim {
+    pub device_seq: u64,
+    pub command_id: Vec<u8>,
+    pub header: Vec<u8>,
+    pub body: Vec<u8>,
+    pub prev_hash: Vec<u8>,
+    pub hash: Vec<u8>,
+}
+
+/// Balasan terstruktur dari `POST /v1/commands`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiBalasanKirim {
+    pub status: FfiStatusBalasanPerintah,
+    pub last_seq: u64,
+    pub durable_seq: u64,
+    pub detail: Option<String>,
+}
+
+/// Balasan terstruktur dari `GET /v1/devices/status`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiBalasanStatusServer {
+    pub device_id: Vec<u8>,
+    pub status: FfiStatusPerangkat,
+    pub last_seq: u64,
+    pub durable_seq: u64,
+}
+
+/// Ringkasan hasil satu siklus sinkronisasi arah naik.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiRingkasanSinkron {
+    pub status: FfiStatusHasilSinkron,
+    pub terkirim: u32,
+    pub sent_seq: u64,
+    pub durable_seq: u64,
+    pub dibuang: u64,
+    pub held_status: Option<String>,
+    pub last_error_code: Option<String>,
+    pub next_retry_at_ms: Option<i64>,
+}
+
+/// Error yang boleh dilempar callback pengirim Kotlin/Android.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
+pub enum FfiErrorKirimJaringan {
+    Jaringan { pesan: String },
+    Timeout { pesan: String },
+    ServerSementara { pesan: String },
+    BalasanRusak { pesan: String },
+}
+
+impl fmt::Display for FfiErrorKirimJaringan {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Jaringan { pesan }
+            | Self::Timeout { pesan }
+            | Self::ServerSementara { pesan }
+            | Self::BalasanRusak { pesan } => write!(f, "{pesan}"),
+        }
+    }
+}
+
+/// Callback Kotlin/Android untuk sinkronisasi arah naik (`GET /v1/devices/status` & `POST /v1/commands`).
+#[uniffi::export(with_foreign)]
+pub trait FfiPengirimSinkron: Send + Sync {
+    fn tanya_status(
+        &self,
+        tenant_id: Vec<u8>,
+        device_id: Vec<u8>,
+    ) -> Result<FfiBalasanStatusServer, FfiErrorKirimJaringan>;
+
+    fn kirim_perintah(
+        &self,
+        perintah: FfiPerintahKirim,
+    ) -> Result<FfiBalasanKirim, FfiErrorKirimJaringan>;
+}
+
+struct AdaptorPengirim {
+    inner: Arc<dyn FfiPengirimSinkron>,
+}
+
+impl ata_core::sinkron_naik::PengirimSinkron for AdaptorPengirim {
+    fn tanya_status(
+        &self,
+        tenant_id: &[u8; 16],
+        device_id: &[u8; 16],
+    ) -> Result<ata_core::sinkron_naik::BalasanStatusServer, ata_core::sinkron_naik::ErrorKirim>
+    {
+        let balasan = self
+            .inner
+            .tanya_status(tenant_id.to_vec(), device_id.to_vec())
+            .map_err(peta_error_kirim_ke_core)?;
+        let device_id_arr = <[u8; 16]>::try_from(balasan.device_id.as_slice()).map_err(|_| {
+            ata_core::sinkron_naik::ErrorKirim::BalasanRusak(
+                "device_id balasan wajib 16 byte".to_owned(),
+            )
+        })?;
+        Ok(ata_core::sinkron_naik::BalasanStatusServer {
+            device_id: device_id_arr,
+            status: peta_status_perangkat_ke_core(balasan.status),
+            last_seq: balasan.last_seq,
+            durable_seq: balasan.durable_seq,
+        })
+    }
+
+    fn kirim_perintah(
+        &self,
+        perintah: &ata_core::sinkron_naik::PerintahKirim,
+    ) -> Result<ata_core::sinkron_naik::BalasanKirim, ata_core::sinkron_naik::ErrorKirim> {
+        let req = FfiPerintahKirim {
+            device_seq: perintah.device_seq,
+            command_id: perintah.command_id.to_vec(),
+            header: perintah.header.clone(),
+            body: perintah.body.clone(),
+            prev_hash: perintah.prev_hash.to_vec(),
+            hash: perintah.hash.to_vec(),
+        };
+        let balasan = self
+            .inner
+            .kirim_perintah(req)
+            .map_err(peta_error_kirim_ke_core)?;
+        Ok(ata_core::sinkron_naik::BalasanKirim {
+            status: peta_status_balasan_ke_core(balasan.status),
+            last_seq: balasan.last_seq,
+            durable_seq: balasan.durable_seq,
+            detail: balasan.detail,
+        })
+    }
+}
+
+const fn peta_pemicu_ke_core(p: FfiPemicuSinkron) -> ata_core::sinkron_naik::PemicuSinkron {
+    match p {
+        FfiPemicuSinkron::Manual => ata_core::sinkron_naik::PemicuSinkron::Manual,
+        FfiPemicuSinkron::SaatAplikasiDibuka => {
+            ata_core::sinkron_naik::PemicuSinkron::SaatAplikasiDibuka
+        }
+        FfiPemicuSinkron::SetelahTransaksi => {
+            ata_core::sinkron_naik::PemicuSinkron::SetelahTransaksi
+        }
+        FfiPemicuSinkron::Berkala => ata_core::sinkron_naik::PemicuSinkron::Berkala,
+    }
+}
+
+const fn peta_status_perangkat_ke_core(
+    s: FfiStatusPerangkat,
+) -> ata_core::sinkron_naik::StatusPerangkatServer {
+    match s {
+        FfiStatusPerangkat::Active => ata_core::sinkron_naik::StatusPerangkatServer::Active,
+        FfiStatusPerangkat::Draining => ata_core::sinkron_naik::StatusPerangkatServer::Draining,
+        FfiStatusPerangkat::Revoked => ata_core::sinkron_naik::StatusPerangkatServer::Revoked,
+        FfiStatusPerangkat::Lost => ata_core::sinkron_naik::StatusPerangkatServer::Lost,
+    }
+}
+
+const fn peta_status_balasan_ke_core(
+    s: FfiStatusBalasanPerintah,
+) -> ata_core::sinkron_naik::StatusBalasanServer {
+    match s {
+        FfiStatusBalasanPerintah::Accepted => ata_core::sinkron_naik::StatusBalasanServer::Accepted,
+        FfiStatusBalasanPerintah::Duplicate => {
+            ata_core::sinkron_naik::StatusBalasanServer::Duplicate
+        }
+        FfiStatusBalasanPerintah::Gap => ata_core::sinkron_naik::StatusBalasanServer::Gap,
+        FfiStatusBalasanPerintah::HashMismatch => {
+            ata_core::sinkron_naik::StatusBalasanServer::HashMismatch
+        }
+        FfiStatusBalasanPerintah::Quarantined => {
+            ata_core::sinkron_naik::StatusBalasanServer::Quarantined
+        }
+        FfiStatusBalasanPerintah::DeviceRejected => {
+            ata_core::sinkron_naik::StatusBalasanServer::DeviceRejected
+        }
+        FfiStatusBalasanPerintah::UnsupportedVersion => {
+            ata_core::sinkron_naik::StatusBalasanServer::UnsupportedVersion
+        }
+    }
+}
+
+fn peta_error_kirim_ke_core(e: FfiErrorKirimJaringan) -> ata_core::sinkron_naik::ErrorKirim {
+    match e {
+        FfiErrorKirimJaringan::Jaringan { pesan } => {
+            ata_core::sinkron_naik::ErrorKirim::Jaringan(pesan)
+        }
+        FfiErrorKirimJaringan::Timeout { pesan } => {
+            ata_core::sinkron_naik::ErrorKirim::Timeout(pesan)
+        }
+        FfiErrorKirimJaringan::ServerSementara { pesan } => {
+            ata_core::sinkron_naik::ErrorKirim::ServerSementara(pesan)
+        }
+        FfiErrorKirimJaringan::BalasanRusak { pesan } => {
+            ata_core::sinkron_naik::ErrorKirim::BalasanRusak(pesan)
+        }
+    }
+}
+
+fn peta_ringkasan_sinkron(r: ata_core::sinkron_naik::RingkasanSinkron) -> FfiRingkasanSinkron {
+    let status = match r.status {
+        ata_core::sinkron_naik::StatusHasilSinkron::Selesai => FfiStatusHasilSinkron::Selesai,
+        ata_core::sinkron_naik::StatusHasilSinkron::DilewatiBelumWaktunya => {
+            FfiStatusHasilSinkron::DilewatiBelumWaktunya
+        }
+        ata_core::sinkron_naik::StatusHasilSinkron::DilewatiSedangBerjalan => {
+            FfiStatusHasilSinkron::DilewatiSedangBerjalan
+        }
+        ata_core::sinkron_naik::StatusHasilSinkron::DilewatiOffline => {
+            FfiStatusHasilSinkron::DilewatiOffline
+        }
+        ata_core::sinkron_naik::StatusHasilSinkron::Tertahan => FfiStatusHasilSinkron::Tertahan,
+        ata_core::sinkron_naik::StatusHasilSinkron::GagalSementara => {
+            FfiStatusHasilSinkron::GagalSementara
+        }
+    };
+    FfiRingkasanSinkron {
+        status,
+        terkirim: r.terkirim,
+        sent_seq: r.sent_seq,
+        durable_seq: r.durable_seq,
+        dibuang: r.dibuang,
+        held_status: r.held_status.map(|s| s.ke_str().to_owned()),
+        last_error_code: r.last_error_code,
+        next_retry_at_ms: r.next_retry_at_ms,
     }
 }
 
@@ -1115,5 +1438,151 @@ mod tests {
     fn ed25519_menolak_seed_bukan_32_byte() {
         assert!(ed25519_public_key(vec![1_u8; 16]).is_err());
         assert!(ed25519_sign(vec![1_u8; 31], b"x".to_vec()).is_err());
+    }
+
+    struct JamFfi;
+    impl FfiSumberJam for JamFfi {
+        fn sekarang_ms(&self) -> i64 {
+            1_760_000_000_000
+        }
+        fn tanggal_bisnis(&self) -> u32 {
+            20_261_227
+        }
+    }
+
+    struct IdFfi(std::sync::atomic::AtomicU64);
+    impl FfiPembuatId for IdFfi {
+        fn id_baru(&self) -> Vec<u8> {
+            let n = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let mut out = vec![0u8; 16];
+            out[8..].copy_from_slice(&n.to_be_bytes());
+            out
+        }
+    }
+
+    struct PengamatFfiHitung(std::sync::atomic::AtomicUsize);
+    impl FfiPengamatState for PengamatFfiHitung {
+        fn saat_berubah(&self, _state: FfiViewState) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    struct PengirimFfiTiruan {
+        gagal: std::sync::atomic::AtomicBool,
+    }
+
+    impl FfiPengirimSinkron for PengirimFfiTiruan {
+        fn tanya_status(
+            &self,
+            _tenant_id: Vec<u8>,
+            device_id: Vec<u8>,
+        ) -> Result<FfiBalasanStatusServer, FfiErrorKirimJaringan> {
+            if self.gagal.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(FfiErrorKirimJaringan::Jaringan {
+                    pesan: "offline".to_owned(),
+                });
+            }
+            Ok(FfiBalasanStatusServer {
+                device_id,
+                status: FfiStatusPerangkat::Active,
+                last_seq: 0,
+                durable_seq: 0,
+            })
+        }
+
+        fn kirim_perintah(
+            &self,
+            perintah: FfiPerintahKirim,
+        ) -> Result<FfiBalasanKirim, FfiErrorKirimJaringan> {
+            Ok(FfiBalasanKirim {
+                status: FfiStatusBalasanPerintah::Accepted,
+                last_seq: perintah.device_seq,
+                durable_seq: 0,
+                detail: None,
+            })
+        }
+    }
+
+    #[test]
+    fn ffi_subscribe_unsubscribe_pengirim_sinkron_dan_jeda_unduh() {
+        let dir = std::env::temp_dir().join(format!(
+            "ata_ffi_42b4_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let db_path = dir.join("ffi.db");
+
+        let mesin = match FfiMesinKasir::buka(
+            db_path.to_string_lossy().into_owned(),
+            vec![0x33u8; 32],
+            Arc::new(JamFfi),
+            Arc::new(IdFfi(std::sync::atomic::AtomicU64::new(1))),
+            1,
+        ) {
+            Ok(m) => m,
+            Err(e) => panic!("gagal membuka FfiMesinKasir: {e}"),
+        };
+
+        let awal = match mesin.state_saat_ini() {
+            Ok(s) => s,
+            Err(e) => panic!("gagal baca state awal: {e}"),
+        };
+        assert!(!awal.sync.device_registered);
+        assert!(!awal.sync.connected);
+
+        let hitung = Arc::new(PengamatFfiHitung(std::sync::atomic::AtomicUsize::new(0)));
+        let id = mesin.subscribe(Arc::clone(&hitung) as Arc<dyn FfiPengamatState>);
+
+        let sesudah = match mesin.simpan_identitas_perangkat(FfiIdentitasPerangkatBaru {
+            tenant_id: vec![1u8; 16],
+            store_id: vec![2u8; 16],
+            device_id: vec![3u8; 16],
+            store_code: "T01".to_owned(),
+            device_code: "K01".to_owned(),
+        }) {
+            Ok(s) => s,
+            Err(e) => panic!("gagal simpan identitas: {e}"),
+        };
+        assert!(sesudah.sync.device_registered);
+        assert!(!sesudah.sync.initial_sync_done);
+        assert_eq!(hitung.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        mesin.unsubscribe(id);
+
+        let pengirim = Arc::new(PengirimFfiTiruan {
+            gagal: std::sync::atomic::AtomicBool::new(false),
+        });
+        mesin.pasang_pengirim_sinkron(Arc::clone(&pengirim) as Arc<dyn FfiPengirimSinkron>);
+
+        let ringkasan_ok = match mesin.picu_sinkron(FfiPemicuSinkron::Manual) {
+            Ok(r) => r,
+            Err(e) => panic!("picu_sinkron sukses gagal: {e}"),
+        };
+        assert_eq!(ringkasan_ok.status, FfiStatusHasilSinkron::Selesai);
+
+        pengirim
+            .gagal
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let ringkasan_gagal = match mesin.picu_sinkron(FfiPemicuSinkron::Manual) {
+            Ok(r) => r,
+            Err(e) => panic!("picu_sinkron gagal mengembalikan Err: {e}"),
+        };
+        assert_eq!(
+            ringkasan_gagal.status,
+            FfiStatusHasilSinkron::GagalSementara
+        );
+        assert_eq!(
+            ringkasan_gagal.last_error_code.as_deref(),
+            Some("NETWORK_ERROR")
+        );
+
+        assert!(mesin.jeda_unduh().is_ok());
+        assert!(mesin.lanjutkan_unduh().is_ok());
+        // Setelah unsubscribe, hitungan tidak naik lagi.
+        assert_eq!(hitung.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

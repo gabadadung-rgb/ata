@@ -12,8 +12,15 @@ import java.nio.charset.StandardCharsets
 import javax.net.ssl.HttpsURLConnection
 import org.json.JSONException
 import org.json.JSONObject
+import uniffi.ata_ffi.FfiBalasanKirim
+import uniffi.ata_ffi.FfiBalasanStatusServer
+import uniffi.ata_ffi.FfiErrorKirimJaringan
 import uniffi.ata_ffi.FfiErrorUnduhJaringan
+import uniffi.ata_ffi.FfiPengirimSinkron
 import uniffi.ata_ffi.FfiPengunduhSinkron
+import uniffi.ata_ffi.FfiPerintahKirim
+import uniffi.ata_ffi.FfiStatusBalasanPerintah
+import uniffi.ata_ffi.FfiStatusPerangkat
 
 /** Status balasan `POST /v1/commands` sesuai teknis bagian 2.4 dan `ata-server/src/handler.rs`. */
 enum class StatusBalasanPerintah {
@@ -124,17 +131,19 @@ class KlienSinkronHttps internal constructor(
         val url = URL(
             "$baseUrlBersih/v1/sync/downlink?tenant_id=$tenantUuid&store_id=$storeUuid&cursor=$cursor&limit=$limit",
         )
-        val conn = siapkanKoneksi(url, "GET")
+        var conn: HttpURLConnection? = null
         try {
-            val statusCode = conn.responseCode
+            val koneksi = siapkanKoneksi(url, "GET")
+            conn = koneksi
+            val statusCode = koneksi.responseCode
             if (statusCode != HttpURLConnection.HTTP_OK) {
                 throw FfiErrorUnduhJaringan.Sementara("server unduh membalas HTTP $statusCode")
             }
-            val contentLength = conn.contentLengthLong
+            val contentLength = koneksi.contentLengthLong
             if (contentLength > BATAS_MAKS_BYTE_DOWNLINK.toLong()) {
                 throw FfiErrorUnduhJaringan.Sementara("ukuran paket unduh melebihi batas")
             }
-            val stream = conn.inputStream
+            val stream = koneksi.inputStream
                 ?: throw FfiErrorUnduhJaringan.Sementara("balasan unduh kosong")
             return stream.use { bacaDenganBatas(it, BATAS_MAKS_BYTE_DOWNLINK) }
         } catch (e: FfiErrorUnduhJaringan.Sementara) {
@@ -146,7 +155,7 @@ class KlienSinkronHttps internal constructor(
         } catch (e: IOException) {
             throw FfiErrorUnduhJaringan.Sementara("gangguan jaringan unduh")
         } finally {
-            conn.disconnect()
+            conn?.disconnect()
         }
     }
 
@@ -161,9 +170,11 @@ class KlienSinkronHttps internal constructor(
             ?: throw ErrorKirimJaringan.PermintaanDitolak("device_id wajib 16 byte", "INVALID_DEVICE_ID")
 
         val url = URL("$baseUrlBersih/v1/devices/status?tenant_id=$tenantUuid&device_id=$deviceUuid")
-        val conn = siapkanKoneksi(url, "GET")
+        var conn: HttpURLConnection? = null
         try {
-            val code = conn.responseCode
+            val koneksi = siapkanKoneksi(url, "GET")
+            conn = koneksi
+            val code = koneksi.responseCode
             if (code in 300..399) {
                 throw ErrorKirimJaringan.Jaringan("redirect HTTP $code ditolak")
             }
@@ -171,7 +182,7 @@ class KlienSinkronHttps internal constructor(
                 throw ErrorKirimJaringan.ServerSementara("server status membalas HTTP $code", code)
             }
             if (code == HttpURLConnection.HTTP_BAD_REQUEST || code == HttpURLConnection.HTTP_NOT_FOUND) {
-                val objError = bacaJsonAman(conn.errorStream)
+                val objError = bacaJsonAman(koneksi.errorStream)
                 val kodeError = objError?.optString("error", "")?.takeIf { it.isNotBlank() }
                     ?: "HTTP_$code"
                 throw ErrorKirimJaringan.PermintaanDitolak("permintaan status ditolak (HTTP $code)", kodeError)
@@ -180,7 +191,7 @@ class KlienSinkronHttps internal constructor(
                 throw ErrorKirimJaringan.BalasanRusak("kode HTTP status tidak dikenali: $code")
             }
 
-            val obj = parseObjekJson(bacaTeksTerbatas(conn.inputStream, BATAS_MAKS_BYTE_JSON))
+            val obj = parseObjekJson(bacaTeksTerbatas(koneksi.inputStream, BATAS_MAKS_BYTE_JSON))
             val devId = bacaStringWajib(obj, "device_id")
             val statusStr = bacaStringWajib(obj, "status")
             val status = when (statusStr) {
@@ -207,7 +218,7 @@ class KlienSinkronHttps internal constructor(
         } catch (e: IOException) {
             throw ErrorKirimJaringan.Jaringan("gangguan jaringan tanya status", e)
         } finally {
-            conn.disconnect()
+            conn?.disconnect()
         }
     }
 
@@ -222,15 +233,17 @@ class KlienSinkronHttps internal constructor(
             .toByteArray(StandardCharsets.UTF_8)
 
         val url = URL("$baseUrlBersih/v1/commands")
-        val conn = siapkanKoneksi(url, "POST")
-        conn.doOutput = true
-        conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-        conn.setFixedLengthStreamingMode(payloadJson.size)
-
+        var conn: HttpURLConnection? = null
         try {
-            conn.outputStream.use { it.write(payloadJson) }
+            val koneksi = siapkanKoneksi(url, "POST")
+            conn = koneksi
+            koneksi.doOutput = true
+            koneksi.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            koneksi.setFixedLengthStreamingMode(payloadJson.size)
 
-            val code = conn.responseCode
+            koneksi.outputStream.use { it.write(payloadJson) }
+
+            val code = koneksi.responseCode
             if (code in 300..399) {
                 throw ErrorKirimJaringan.Jaringan("redirect HTTP $code ditolak")
             }
@@ -239,12 +252,12 @@ class KlienSinkronHttps internal constructor(
             }
 
             val stream = when (code) {
-                HttpURLConnection.HTTP_OK -> conn.inputStream
+                HttpURLConnection.HTTP_OK -> koneksi.inputStream
                 HttpURLConnection.HTTP_CONFLICT,
                 HTTP_UNPROCESSABLE_ENTITY,
                 HttpURLConnection.HTTP_FORBIDDEN,
                 HttpURLConnection.HTTP_BAD_REQUEST,
-                -> conn.errorStream
+                -> koneksi.errorStream
                 else -> throw ErrorKirimJaringan.BalasanRusak("kode HTTP perintah tidak dikenali: $code")
             }
 
@@ -280,8 +293,84 @@ class KlienSinkronHttps internal constructor(
         } catch (e: IOException) {
             throw ErrorKirimJaringan.Jaringan("gangguan jaringan kirim perintah", e)
         } finally {
-            conn.disconnect()
+            conn?.disconnect()
         }
+    }
+
+    /** Menghasilkan adapter `FfiPengirimSinkron` untuk dipasang ke `FfiMesinKasir`. */
+    fun sebagaiFfiPengirim(): FfiPengirimSinkron = object : FfiPengirimSinkron {
+        override fun tanyaStatus(
+            tenantId: ByteArray,
+            deviceId: ByteArray,
+        ): FfiBalasanStatusServer = try {
+            val balasan = this@KlienSinkronHttps.tanyaStatus(tenantId, deviceId)
+            val devBytes = parseUuidKeBytes(balasan.deviceId)
+                ?: throw FfiErrorKirimJaringan.BalasanRusak("device_id balasan bukan UUID valid")
+            val statusFfi = when (balasan.status) {
+                StatusPerangkat.ACTIVE -> FfiStatusPerangkat.ACTIVE
+                StatusPerangkat.DRAINING -> FfiStatusPerangkat.DRAINING
+                StatusPerangkat.REVOKED -> FfiStatusPerangkat.REVOKED
+                StatusPerangkat.LOST -> FfiStatusPerangkat.LOST
+            }
+            FfiBalasanStatusServer(
+                deviceId = devBytes,
+                status = statusFfi,
+                lastSeq = balasan.lastSeq,
+                durableSeq = balasan.durableSeq,
+            )
+        } catch (e: FfiErrorKirimJaringan) {
+            throw e
+        } catch (e: ErrorKirimJaringan) {
+            throw petaErrorKirimKeFfi(e)
+        } catch (_: Throwable) {
+            throw FfiErrorKirimJaringan.Jaringan("kesalahan tak terduga saat tanya status")
+        }
+
+        override fun kirimPerintah(
+            perintah: FfiPerintahKirim,
+        ): FfiBalasanKirim = try {
+            val balasan = this@KlienSinkronHttps.kirimPerintah(
+                PermintaanKirimPerintah(
+                    header = perintah.header,
+                    body = perintah.body,
+                    prevHash = perintah.prevHash,
+                    hash = perintah.hash,
+                ),
+            )
+            val statusFfi = when (balasan.status) {
+                StatusBalasanPerintah.ACCEPTED -> FfiStatusBalasanPerintah.ACCEPTED
+                StatusBalasanPerintah.DUPLICATE -> FfiStatusBalasanPerintah.DUPLICATE
+                StatusBalasanPerintah.GAP -> FfiStatusBalasanPerintah.GAP
+                StatusBalasanPerintah.HASH_MISMATCH -> FfiStatusBalasanPerintah.HASH_MISMATCH
+                StatusBalasanPerintah.QUARANTINED -> FfiStatusBalasanPerintah.QUARANTINED
+                StatusBalasanPerintah.DEVICE_REJECTED -> FfiStatusBalasanPerintah.DEVICE_REJECTED
+                StatusBalasanPerintah.UNSUPPORTED_VERSION -> FfiStatusBalasanPerintah.UNSUPPORTED_VERSION
+            }
+            FfiBalasanKirim(
+                status = statusFfi,
+                lastSeq = balasan.lastSeq,
+                durableSeq = balasan.durableSeq,
+                detail = balasan.detail,
+            )
+        } catch (e: FfiErrorKirimJaringan) {
+            throw e
+        } catch (e: ErrorKirimJaringan) {
+            throw petaErrorKirimKeFfi(e)
+        } catch (_: Throwable) {
+            throw FfiErrorKirimJaringan.Jaringan("kesalahan tak terduga saat kirim perintah")
+        }
+    }
+
+    private fun petaErrorKirimKeFfi(e: ErrorKirimJaringan): FfiErrorKirimJaringan = when (e) {
+        is ErrorKirimJaringan.Timeout -> FfiErrorKirimJaringan.Timeout(e.message ?: "timeout")
+        is ErrorKirimJaringan.ServerSementara ->
+            FfiErrorKirimJaringan.ServerSementara(e.message ?: "server sementara tidak tersedia")
+        is ErrorKirimJaringan.BalasanRusak ->
+            FfiErrorKirimJaringan.BalasanRusak(e.message ?: "balasan server rusak")
+        is ErrorKirimJaringan.PermintaanDitolak ->
+            FfiErrorKirimJaringan.BalasanRusak(e.message ?: "permintaan ditolak")
+        is ErrorKirimJaringan.Jaringan ->
+            FfiErrorKirimJaringan.Jaringan(e.message ?: "gangguan jaringan")
     }
 
     private fun siapkanKoneksi(url: URL, method: String): HttpURLConnection {
@@ -464,6 +553,23 @@ class KlienSinkronHttps internal constructor(
                 sb.append(KARAKTER_HEX[v and 0x0F])
             }
             return sb.toString()
+        }
+
+        internal fun parseUuidKeBytes(raw: String): ByteArray? {
+            val bersih = raw.trim().lowercase()
+            if (bersih.length != 36) return null
+            if (bersih[8] != '-' || bersih[13] != '-' || bersih[18] != '-' || bersih[23] != '-') {
+                return null
+            }
+            val hex = bersih.replace("-", "")
+            if (hex.length != 32) return null
+            val hasil = ByteArray(16)
+            for (i in 0 until 16) {
+                val hi = hex[i * 2].digitToIntOrNull(16) ?: return null
+                val lo = hex[i * 2 + 1].digitToIntOrNull(16) ?: return null
+                hasil[i] = ((hi shl 4) or lo).toByte()
+            }
+            return hasil
         }
 
         internal fun keHexKecil(bytes: ByteArray): String {
