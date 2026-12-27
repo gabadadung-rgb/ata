@@ -1,7 +1,13 @@
 package id.ata.kasir
 
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -43,6 +49,7 @@ class PengaturDaftarPerangkatTest {
         var status: StatusDaftar = StatusDaftar.BELUM,
         var serverUrl: String? = null,
         var mode: ModeAplikasi = ModeAplikasi.BELUM_DIPILIH,
+        var errorSaatSimpanStatus: ((StatusDaftar) -> Throwable?)? = null,
     ) : PenyimpanStatusDaftar {
         override fun muat(): DataStatusDaftar = DataStatusDaftar(
             modeAktif = mode,
@@ -52,6 +59,7 @@ class PengaturDaftarPerangkatTest {
 
         override fun simpanStatus(statusBaru: StatusDaftar, urlBaru: String?, modeBaru: ModeAplikasi?) {
             jejak.add("status:${statusBaru.nilai}")
+            errorSaatSimpanStatus?.invoke(statusBaru)?.let { throw it }
             status = statusBaru
             if (urlBaru != null) serverUrl = urlBaru
             if (modeBaru != null) mode = modeBaru
@@ -109,10 +117,14 @@ class PengaturDaftarPerangkatTest {
         override fun statusPerangkat(): Pair<Boolean, Boolean> = deviceRegistered to initialSyncDone
     }
 
-    private class FakePemasang(val jejak: MutableList<String>) : PemasangKlienSinkron {
+    private class FakePemasang(
+        val jejak: MutableList<String>,
+        var errorPasang: Throwable? = null,
+    ) : PemasangKlienSinkron {
         var urlDipasang: String? = null
         override fun pasang(serverUrl: String) {
             jejak.add("pasang_klien:$serverUrl")
+            errorPasang?.let { throw it }
             urlDipasang = serverUrl
         }
     }
@@ -297,5 +309,214 @@ class PengaturDaftarPerangkatTest {
         )
         assertEquals(KeputusanAwalPendaftaran.SIAP_MASUK, p4.evaluasiSaatDibuka())
         assertEquals("https://toko.contoh.id", pemasang4.urlDipasang)
+    }
+
+    @Test
+    fun daftarkan_menolak_saat_device_state_sudah_ada_tanpa_timpa_seed_atau_enroll() {
+        val jejak = mutableListOf<String>()
+        val db = FakeDb(jejak, deviceRegistered = true, initialSyncDone = false)
+        val pengatur = PengaturDaftarPerangkat(
+            FakeSeedStore(jejak),
+            FakeStatusStore(jejak, status = StatusDaftar.TERDAFTAR, serverUrl = "https://toko.contoh.id"),
+            FakeBukti(jejak),
+            FakeKlien(jejak) { balasanValid },
+            db,
+            FakePemasang(jejak),
+        )
+
+        val hasil = pengatur.daftarkan(qr)
+        assertTrue(hasil is HasilDaftarPerangkat.GagalSudahTerdaftar)
+        assertFalse(jejak.contains("simpan_seed"))
+        assertFalse(jejak.contains("status:mendaftar"))
+        assertFalse(jejak.contains("enroll"))
+    }
+
+    @Test
+    fun daftarkan_panggilan_ganda_serentak_enroll_hanya_sekali_dan_seed_tidak_tertimpa() {
+        val jejak = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val masukEnroll = CountDownLatch(1)
+        val lepasEnroll = CountDownLatch(1)
+        val klien = FakeKlien(jejak) {
+            masukEnroll.countDown()
+            assertTrue("latch lepasEnroll tidak boleh timeout", lepasEnroll.await(5, TimeUnit.SECONDS))
+            balasanValid
+        }
+        val pengatur = PengaturDaftarPerangkat(
+            FakeSeedStore(jejak),
+            FakeStatusStore(jejak),
+            FakeBukti(jejak),
+            klien,
+            FakeDb(jejak),
+            FakePemasang(jejak),
+        )
+
+        val hasil1 = AtomicReference<HasilDaftarPerangkat?>()
+        val thread1 = Thread {
+            hasil1.set(pengatur.daftarkan(qr))
+        }
+        thread1.start()
+
+        assertTrue("thread1 harus masuk enroll", masukEnroll.await(5, TimeUnit.SECONDS))
+        val hasil2 = pengatur.daftarkan(qr)
+        lepasEnroll.countDown()
+        thread1.join(5_000)
+
+        assertTrue("panggilan pertama harus berhasil", hasil1.get() is HasilDaftarPerangkat.Berhasil)
+        assertTrue("panggilan kedua harus ditolak", hasil2 is HasilDaftarPerangkat.GagalSedangBerjalan)
+        assertEquals(1, jejak.count { it == "enroll" })
+        assertEquals(1, jejak.count { it == "simpan_seed" })
+    }
+
+    @Test
+    fun sesudah_simpan_identitas_berhasil_gagal_simpan_status_tidak_meminta_kode_baru() {
+        val jejak = mutableListOf<String>()
+        val statusStore = FakeStatusStore(
+            jejak,
+            errorSaatSimpanStatus = { statusBaru ->
+                if (statusBaru == StatusDaftar.TERDAFTAR) IOException("disk penuh") else null
+            },
+        )
+        val db = FakeDb(jejak)
+        val pemasang = FakePemasang(jejak)
+        val pengatur = PengaturDaftarPerangkat(
+            FakeSeedStore(jejak),
+            statusStore,
+            FakeBukti(jejak),
+            FakeKlien(jejak) { balasanValid },
+            db,
+            pemasang,
+        )
+
+        val hasil = pengatur.daftarkan(qr)
+        assertTrue(
+            "tidak boleh meminta kode baru sesudah identitas tersimpan",
+            hasil is HasilDaftarPerangkat.BerhasilDenganPeringatan,
+        )
+        val peringatan = hasil as HasilDaftarPerangkat.BerhasilDenganPeringatan
+        assertFalse(peringatan.statusTersimpan)
+        assertTrue(peringatan.klienTerpasang)
+        assertTrue(db.deviceRegistered)
+    }
+
+    @Test
+    fun sesudah_simpan_identitas_berhasil_gagal_pasang_klien_tidak_meminta_kode_baru() {
+        val jejak = mutableListOf<String>()
+        val statusStore = FakeStatusStore(jejak)
+        val db = FakeDb(jejak)
+        val pemasang = FakePemasang(jejak, errorPasang = IllegalStateException("gagal pasang klien"))
+        val pengatur = PengaturDaftarPerangkat(
+            FakeSeedStore(jejak),
+            statusStore,
+            FakeBukti(jejak),
+            FakeKlien(jejak) { balasanValid },
+            db,
+            pemasang,
+        )
+
+        val hasil = pengatur.daftarkan(qr)
+        assertTrue(
+            "tidak boleh meminta kode baru sesudah identitas tersimpan",
+            hasil is HasilDaftarPerangkat.BerhasilDenganPeringatan,
+        )
+        val peringatan = hasil as HasilDaftarPerangkat.BerhasilDenganPeringatan
+        assertTrue(peringatan.statusTersimpan)
+        assertFalse(peringatan.klienTerpasang)
+        assertEquals(StatusDaftar.TERDAFTAR, statusStore.status)
+        assertTrue(db.deviceRegistered)
+    }
+
+    @Test
+    fun saat_terdaftar_tetapi_server_url_hilang_tidak_kembali_siap_masuk() {
+        for (urlHilang in listOf(null, "", "   ")) {
+            val jejak = mutableListOf<String>()
+            val pemasang = FakePemasang(jejak)
+            val pengatur = PengaturDaftarPerangkat(
+                FakeSeedStore(jejak),
+                FakeStatusStore(jejak, status = StatusDaftar.TERDAFTAR, serverUrl = urlHilang),
+                FakeBukti(jejak),
+                FakeKlien(jejak) { balasanValid },
+                FakeDb(jejak, deviceRegistered = true, initialSyncDone = true),
+                pemasang,
+            )
+
+            assertEquals(
+                KeputusanAwalPendaftaran.ERROR_STATUS_ATAU_URL_HILANG,
+                pengatur.evaluasiSaatDibuka(),
+            )
+            assertNull(pemasang.urlDipasang)
+        }
+    }
+
+    @Test
+    fun saat_file_status_rusak_terdeteksi_dan_tidak_kembali_siap_masuk() {
+        val dir = File.createTempFile("ata-status-rusak", "").apply {
+            delete()
+            mkdirs()
+        }
+        try {
+            File(dir, PenyimpanStatusDaftarFile.NAMA_FILE).writeText("{rusak", Charsets.UTF_8)
+            val store = PenyimpanStatusDaftarFile(dir)
+            val muat = store.muat()
+            assertTrue("fileRusak wajib true saat JSON rusak", muat.fileRusak)
+
+            val jejak = mutableListOf<String>()
+            val pemasang = FakePemasang(jejak)
+            val pengatur = PengaturDaftarPerangkat(
+                FakeSeedStore(jejak),
+                store,
+                FakeBukti(jejak),
+                FakeKlien(jejak) { balasanValid },
+                FakeDb(jejak, deviceRegistered = true, initialSyncDone = true),
+                pemasang,
+            )
+            assertEquals(
+                KeputusanAwalPendaftaran.ERROR_STATUS_ATAU_URL_HILANG,
+                pengatur.evaluasiSaatDibuka(),
+            )
+            assertNull(pemasang.urlDipasang)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun adapter_klien_daftar_dan_pemasang_klien_sinkron() {
+        var klienDipasang: KlienSinkronHttps? = null
+        val pemasang = PemasangKlienSinkronKasir(pasangKlien = { klienDipasang = it })
+        pemasang.pasang("https://toko.contoh.id")
+        assertNotNull(klienDipasang)
+
+        var gagalHttp = false
+        try {
+            pemasang.pasang("http://toko.contoh.id")
+        } catch (_: IllegalArgumentException) {
+            gagalHttp = true
+        }
+        assertTrue("pemasang wajib menolak URL http://", gagalHttp)
+
+        var urlDipanggil: String? = null
+        val klienAdapter = KlienDaftarPerangkatHttps { url ->
+            urlDipanggil = url
+            KlienSinkronHttps(
+                baseUrl = url,
+                timeoutSambungMs = 1_000,
+                timeoutBacaMs = 1_000,
+                pembuatKoneksi = { _ -> throw java.net.UnknownHostException("uji") },
+            )
+        }
+        var kenaPastiBelumTerkirim = false
+        try {
+            klienAdapter.daftarPerangkat(
+                serverUrl = "https://toko.contoh.id",
+                tenantId = tenantId,
+                enrollmentCode = code,
+                publicKey = ByteArray(32),
+                proofSignature = ByteArray(64),
+            )
+        } catch (_: ErrorDaftar.PastiBelumTerkirim) {
+            kenaPastiBelumTerkirim = true
+        }
+        assertEquals("https://toko.contoh.id", urlDipanggil)
+        assertTrue(kenaPastiBelumTerkirim)
     }
 }
