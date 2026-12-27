@@ -41,7 +41,7 @@ class ParserQrDaftarTest {
             """{"v":1,"url":"https://toko.id/${"a".repeat(1_025)}","tenant_id":"$tenantValid","code":"$codeValid"}""",
         )
 
-        for input in kasusBuruk {
+        for (input in kasusBuruk) {
             try {
                 ParserQrDaftar.parse(input)
                 fail("Input harus ditolak: ${input.take(80)}")
