@@ -1,8 +1,8 @@
 # RFC-0015: Pendaftaran QR, Pemisahan Database, dan Unduhan Awal (`4.2b.5`)
 
 - **Tanggal:** 2026-12-27
-- **Status:** Diusulkan (belum disetujui)
-- **Terkait:** `docs/ROADMAP.md` tugas `4.2b.5`, `docs/Rancangan_Ata_teknis.md` bagian 2 dan 4, `docs/Rancangan_Ata_revisi.md` bagian 4.3, 6, 13, dan 17, `docs/rfc/RFC-0014-sambungan-android-ke-server.md`, `docs/adr/ADR-0017-daftar-perangkat.md`, `docs/adr/ADR-0024-sambungan-android-ke-server.md`, `docs/adr/ADR-0026-kode-daftar-dan-device-code.md`, `docs/adr/ADR-0027-status-unduh-dan-backoff-otomatis.md`, `docs/adr/ADR-0028-ekspor-ffi-sinkron-device-registered-dan-jeda-unduh.md`, `docs/BUG.md` (`BUG-0039`, `BUG-0042`, `BUG-0045`)
+- **Status:** Disetujui dengan 1 tambahan (dituangkan ke `docs/adr/ADR-0029-pendaftaran-qr-dan-pemisahan-db.md`)
+- **Terkait:** `docs/ROADMAP.md` tugas `4.2b.5`, `docs/Rancangan_Ata_teknis.md` bagian 2 dan 4, `docs/Rancangan_Ata_revisi.md` bagian 4.3, 6, 13, dan 17, `docs/rfc/RFC-0014-sambungan-android-ke-server.md`, `docs/adr/ADR-0017-daftar-perangkat.md`, `docs/adr/ADR-0024-sambungan-android-ke-server.md`, `docs/adr/ADR-0026-kode-daftar-dan-device-code.md`, `docs/adr/ADR-0027-status-unduh-dan-backoff-otomatis.md`, `docs/adr/ADR-0028-ekspor-ffi-sinkron-device-registered-dan-jeda-unduh.md`, `docs/adr/ADR-0029-pendaftaran-qr-dan-pemisahan-db.md`, `docs/BUG.md` (`BUG-0039`, `BUG-0042`, `BUG-0045`)
 
 ## Masalah
 Setelah PR `#33` (`4.2b.4`) selesai, Android sudah bisa bereaksi otomatis terhadap perubahan `ata-core` (`subscribe`/`unsubscribe`), menjeda/melanjutkan pekerja unduh, dan menjalankan pemicu berkala tiap 30 detik. Namun HP belum bisa mendaftar ke server tanpa mengetik `tenant_id` dan kode daftar secara manual, belum memisahkan `ata.db` (mode contoh) dari `ata_toko.db` (mode terdaftar), belum memiliki layar **"Menyiapkan data toko..."**, serta masih terdapat prasyarat `BUG-0039`, `BUG-0042`, dan `BUG-0045`.
