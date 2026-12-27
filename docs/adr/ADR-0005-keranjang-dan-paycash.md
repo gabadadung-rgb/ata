@@ -40,3 +40,7 @@ Pemilik proyek telah menyetujui tanpa penambahan library baru, dengan keputusan:
 - Perangkat yang akan menerima pembayaran tunai wajib memiliki `device_state.store_code` yang tidak kosong.
 - `ata-core::penjualan` bebas dari `unsafe`, `unwrap()`, `expect()`, `panic!`, `todo!()`, dan `unimplemented!()`.
 - `sale` dan `SaleCompleteBody` belum memiliki kolom terpisah khusus `cart_discount`; hanya `total` akhir (yang sudah dikurangi `cart.discount`) dan `sale_line.discount` (diskon per baris). Jika pusat nanti membutuhkan rincian diskon keranjang terpisah di luar `total`, perlu RFC/ADR baru untuk versi format perintah berikutnya.
+
+## Catatan Pembaruan
+- Bagian `cart_discount` pada ADR ini (Keputusan #5 dan Akibat #3) **sudah berubah oleh `BUG-0015`**: `SaleCompleteBody` kini memiliki field `int64 cart_discount = 9;` (`format_version` tetap `1`), dan server menyimpan kolom `sale.cart_discount` lewat migrasi `0009_cart_discount_dan_review_uang.sql`. Sementara itu, tabel `sale` di SQLite lokal (`ata-core`) masih belum memiliki kolom `cart_discount` (dicatat di `BUG-0019`).
+

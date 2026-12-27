@@ -177,6 +177,46 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Keputusan pemilik:** Dicatat saja (tidak dicampur ke `BUG-0015`).
 - **Status:** Terbuka (ditunda).
 
+## BUG-0020: Kunci PIN bisa dilewati dengan memajukan jam HP
+- **Gejala:** `login_pin` menyimpan `locked_until` sebagai waktu jam dinding (`sekarang_ms.saturating_add(durasi)`) dan hanya membandingkan `sekarang_ms < batas`. Jika jam HP dimajukan melewati `locked_until`, akun yang sedang terkunci langsung bisa login dengan PIN benar dan `failed_tries` direset ke `0`. *(Terbukti lewat tes `verifikasi_temuan_fase1::temuan_1_kunci_pin_bisa_dilewati_dengan_memajukan_jam`.)*
+- **Lokasi:** `crates/ata-core/src/sesi.rs` (`verifikasi_login_tx`, baris 343–370) dan `crates/ata-core/src/ui.rs` (`Action::Login`, baris 776–778).
+- **Dampak:** **Sedang**; penguncian bertahap (`ADR-0004` aturan A1) menjadi tidak efektif jika pengguna mengubah tanggal/jam perangkat ke depan untuk menebak PIN terus-menerus tanpa menunggu.
+- **Pilihan perbaikan:** (A) Simpan waktu kunci memakai sumber waktu *monotonic* (mis. `elapsedRealtime()` Android sejak boot) yang digabung dengan jam dinding saat perangkat di-reboot (simpan sisa durasi + tanda *boot*), atau kunci permanen sampai dibuka atasan (`buka_kunci_pengguna`) jika terdeteksi jam melompat mundur/maju tidak wajar. (B) Tambah deteksi lompatan jam (*clock skew* dibanding waktu terakhir yang tersimpan di DB) dan tetap anggap terkunci bila jam melompat maju drastis sebelum diverifikasi server/atasan.
+- **Keputusan pemilik:** Menunggu keputusan pemilik (belum diperbaiki).
+- **Status:** Terbuka (terbukti dengan tes; tidak ada keputusan terkait manipulasi jam di `ADR-0004`).
+
+## BUG-0021: Keranjang `open`/`held` tetap bisa dibayar setelah tutup kasir, dengan harga lama
+- **Gejala:** `Action::CloseSession` hanya menutup sesi kasir dan mengosongkan `active_cart_id` di memori, tanpa membatalkan atau menyegarkan keranjang `open`/`held` di tabel `cart`. Saat sesi baru dibuka (bahkan setelah harga produk berubah di tabel `price`), keranjang `open` dari sesi lama masih bisa langsung dibayar (`PayCash`), dan keranjang `held` masih bisa dilanjutkan (`ResumeCart`) lalu dibayar memakai `cart_line.unit_price` lama. *(Terbukti lewat tes `verifikasi_temuan_fase1::temuan_2_keranjang_open_dan_held_bisa_dibayar_setelah_tutup_kasir_harga_lama`.)*
+- **Lokasi:** `crates/ata-core/src/ui.rs` (`Action::CloseSession`, baris 1030–1058) dan `crates/ata-core/src/penjualan.rs` (`tambah_barang`, baris 343–357; `bayar_tunai`, baris 670–705).
+- **Dampak:** **Tinggi**; toko bisa menjual barang dengan harga lama yang sudah kedaluwarsa (bahkan lintas hari/sesi), dan keranjang yang tertinggal saat tutup kasir diam-diam masuk ke sesi berikutnya.
+- **Pilihan perbaikan:** (A) Saat `tutup_kasir`, otomatis tandai seluruh keranjang `open`/`held` menjadi `dropped` (atau tahan sampai diputuskan). (B) Saat `ResumeCart` atau `PayCash` lintas sesi/tanggal bisnis, segarkan `unit_price` dari tabel `price` aktif dan naikkan revisi (`STALE_CART`) agar kasir mengonfirmasi harga baru sebelum membayar. (C) Gabungkan (A) untuk keranjang `open` dan (B) untuk keranjang `held`.
+- **Keputusan pemilik:** Menunggu keputusan pemilik (belum diperbaiki).
+- **Status:** Terbuka (terbukti dengan tes; belum diputuskan di `ADR-0005`).
+
+## BUG-0022: Diskon persen tidak dihitung ulang saat jumlah barang berubah
+- **Gejala:** `atur_diskon_baris` dan `atur_diskon_keranjang` langsung mengubah `Diskon::PersenBps(bps)` menjadi nominal rupiah bulat dan hanya menyimpan rupiahnya di `cart_line.discount` / `cart.discount`. Saat `ubah_jumlah_baris` dijalankan (naik maupun turun), nilai diskon persen tidak dihitung ulang (hanya dipotong jika melebihi nilai kotor baru). Contoh: 2 × 10.000 dengan diskon baris 10% (`2.000`) dan diskon keranjang 10% (`1.800`); saat qty diubah ke 4 (`40.000`), diskon tetap `2.000` & `1.800` (bukan `4.000` & `3.600`); saat qty diubah ke 1 (`10.000`), diskon tetap `2.000` & `1.800` (efektif > 20%). *(Terbukti lewat tes `verifikasi_temuan_fase1::temuan_3_diskon_persen_tidak_dihitung_ulang_saat_jumlah_berubah`.)*
+- **Lokasi:** `crates/ata-core/src/penjualan.rs` (`ubah_jumlah_baris`, baris 451–469; `atur_diskon_baris`, baris 538–549; `atur_diskon_keranjang`, baris 572–582; `selaraskan_diskon_keranjang`, baris 1015–1030).
+- **Dampak:** **Sedang**; total bayar bisa salah (rugi karena diskon terlalu besar saat qty turun, atau merugikan pembeli karena diskon terlalu kecil saat qty naik) apabila kasir mengubah jumlah barang setelah memberi diskon persen.
+- **Pilihan perbaikan:** (A) Tambah kolom jenis/nilai diskon (mis. `discount_kind` + `discount_bps`) lewat migrasi SQLite baru di `cart_line` dan `cart` agar diskon persen selalu dihitung ulang tiap kali qty, baris, atau diskon baris berubah. (B) Hapus/reset diskon persen otomatis setiap kali qty atau isi keranjang berubah dan minta kasir memasukkan ulang.
+- **Keputusan pemilik:** Menunggu keputusan pemilik (belum diperbaiki).
+- **Status:** Terbuka (terbukti dengan tes; belum diputuskan di `ADR-0005`).
+
+## BUG-0023: `catat_kas` tidak memeriksa tanda `amount` terhadap kategori
+- **Gejala:** `catat_kas` hanya menolak `amount == 0`, tetapi tidak memeriksa tanda positif/negatif terhadap `CashMoveCategory`. Seluruh 6 kategori kas keluar (`ListrikAir`, `Gaji`, `Sewa`, `Perlengkapan`, `AmbilPribadi`, `SetorBank`) menerima nilai positif (`+25.000`), yang justru **menambah** `expected_cash` saat tutup kasir. *(Terbukti lewat tes `verifikasi_temuan_fase1::temuan_4_catat_kas_tidak_memeriksa_tanda_amount_terhadap_kategori`.)*
+- **Lokasi:** `crates/ata-core/src/sesi.rs` (`catat_kas`, baris 512–525).
+- **Dampak:** **Sedang**; kasir atau UI yang salah kirim tanda positif pada kategori biaya/setoran membuat `expected_cash` dan jurnal akuntansi (`4B`) menjadi kebalik (kas laci tampak bertambah, bukan berkurang).
+- **Pilihan perbaikan:** (A) Tolak `amount >= 0` untuk kategori kas keluar (`ListrikAir`, `Gaji`, `Sewa`, `Perlengkapan`, `AmbilPribadi`, `SetorBank`) dan tetap izinkan positif/negatif untuk `Lainnya` (wajib alasan). (B) Buat `ata-core` otomatis memaksa tanda negatif untuk 6 kategori kas keluar bila API menerima besaran absolut positif (perlu dipastikan kontrak dengan UI/Android agar tidak terjadi ganda balik).
+- **Keputusan pemilik:** Menunggu keputusan pemilik (belum diperbaiki).
+- **Status:** Terbuka (terbukti dengan tes; tidak dibahas di `ADR-0004`).
+
+## BUG-0024: `Action::CashMove` yang di-dispatch dua kali tercatat dua kali
+- **Gejala:** `Action::CashMove` tidak menerima kunci idempotensi (`command_id`/`movement_id` atau *request id*) dari pemanggil; setiap `dispatch` selalu membuat UUID baru lewat `id_gen.id_baru()`. Akibatnya, dua `dispatch(Action::CashMove { ... })` yang identik (mis. ketuk ganda di UI) menyimpan 2 baris di `cash_movement`, 2 perintah `CASH_MOVE` di tabel `command`, dan memotong `expected_cash` dua kali lipat (`100.000 -> 60.000` untuk kas keluar `20.000`). *(Terbukti lewat tes `verifikasi_temuan_fase1::temuan_5_cash_move_dispatch_dua_kali_tercatat_dua_kali`.)*
+- **Lokasi:** `crates/ata-core/src/ui.rs` (`Action::CashMove`, baris 265–269 dan 1008–1029).
+- **Dampak:** **Sedang** (layar kas belum ada); ketuk ganda pada tombol kas keluar/masuk nantinya akan menggandakan mutasi kas laci, rantai perintah, dan jurnal akuntansi.
+- **Pilihan perbaikan:** (A) Tambahkan `command_id` / `movement_id` opsional atau wajib pada `Action::CashMove` (idempotensi seperti `PayCash`, dibantu pengecekan `UNIQUE` pada `command.command_id` dan `cash_movement.movement_id`) agar ulangan permintaan yang sama mengembalikan hasil pertama tanpa mencatat ulang. (B) Terapkan kunci/nonce *idempotency* per layar form kas di UI + `ata-core`.
+- **Keputusan pemilik:** Menunggu keputusan pemilik (belum diperbaiki).
+- **Status:** Terbuka (terbukti dengan tes; belum dibahas di `ADR-0004`).
+
 ---
 
 ## Catatan keputusan lain (dibiarkan)
