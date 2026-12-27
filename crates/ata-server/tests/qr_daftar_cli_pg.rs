@@ -184,6 +184,29 @@ async fn cli_qr_https_valid_tanpa_url_dan_tolak_url_salah() -> Result<(), String
         "CLI harus menolak --server-url non-HTTPS"
     );
 
+    // 4) Jalankan dengan URL valid tetapi panjang JSON QR > 1.024 byte -> harus gagal tanpa menambah baris.
+    let url_panjang = format!("https://toko.contoh.id/{}", "a".repeat(1_000));
+    let out_panjang = Command::new(bin)
+        .env("ATA_DATABASE_URL", &app_url)
+        .args([
+            "--tenant-id",
+            &tenant_id.to_string(),
+            "--store-id",
+            &store_id.to_string(),
+            "--device-code",
+            "KSR-QR-04",
+            "--created-by",
+            &owner_id.to_string(),
+            "--server-url",
+            &url_panjang,
+        ])
+        .output()
+        .map_err(|e| format!("gagal menjalankan CLI dengan URL panjang: {e}"))?;
+    assert!(
+        !out_panjang.status.success(),
+        "CLI harus menolak URL yang membuat teks QR melebihi batas 1024 byte"
+    );
+
     let admin = admin_pool.get().await.map_err(|e| e.to_string())?;
     let jumlah: i64 = admin
         .query_one(
@@ -195,7 +218,7 @@ async fn cli_qr_https_valid_tanpa_url_dan_tolak_url_salah() -> Result<(), String
         .get(0);
     assert_eq!(
         jumlah, 2,
-        "hanya 2 panggilan valid yang boleh tersimpan; URL salah tidak boleh menambah baris"
+        "hanya 2 panggilan valid yang boleh tersimpan; URL salah maupun terlalu panjang tidak boleh menambah baris"
     );
 
     Ok(())

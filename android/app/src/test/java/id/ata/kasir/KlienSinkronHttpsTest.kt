@@ -93,6 +93,17 @@ class KlienSinkronHttpsTest {
             "https://user:pass@example.com",
             "https://example.com?foo=bar",
             "https://example.com#frag",
+            "https://toko.contoh.id/{x}",
+            "https://toko.contoh.id/a|b",
+            "https://toko.contoh.id/%zz",
+            "https://-toko.id",
+            "https://toko-.id",
+            "https://toko_contoh.id",
+            "https://tökö.id",
+            "https://toko.contoh.id/kafé",
+            "https://toko..contoh.id",
+            "https://.toko.contoh.id",
+            "https://example.com/a b",
         )
         for (url in tidakValid) {
             try {

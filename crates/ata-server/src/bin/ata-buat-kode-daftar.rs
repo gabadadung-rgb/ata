@@ -17,7 +17,7 @@ use std::process::ExitCode;
 use ata_server::bootstrap::pastikan_peran_bukan_admin;
 use ata_server::enroll::MASA_BERLAKU_DEFAULT_DETIK;
 use ata_server::qr_daftar::{
-    PERINGATAN_TANPA_SERVER_URL, buat_paket_qr_daftar, validasi_server_url_https,
+    PERINGATAN_TANPA_SERVER_URL, buat_paket_qr_daftar, validasi_panjang_teks_qr,
 };
 use ata_server::store::StorePg;
 use deadpool_postgres::{Config, Runtime};
@@ -47,9 +47,9 @@ async fn main() -> ExitCode {
 
 async fn jalankan() -> Result<(), String> {
     let args = parse_argumen(env::args().skip(1))?;
-    // Validasi --server-url sebelum membuka koneksi DB supaya kode daftar tidak terbuang bila URL salah.
+    // Validasi --server-url dan panjang teks QR sebelum membuka koneksi DB supaya kode daftar tidak terbuang.
     let server_url_valid = match args.server_url.as_deref() {
-        Some(raw) => Some(validasi_server_url_https(raw)?),
+        Some(raw) => Some(validasi_panjang_teks_qr(raw, args.tenant_id)?),
         None => None,
     };
 

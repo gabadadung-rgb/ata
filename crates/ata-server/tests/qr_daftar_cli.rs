@@ -14,8 +14,9 @@ use serde_json::Value;
 use uuid::Uuid;
 
 #[test]
-fn validasi_server_url_sama_dengan_android() {
-    // Daftar kasus tidak valid mengikuti KlienSinkronHttpsTest.kt:87-96.
+fn validasi_server_url_ketat_dengan_contoh_bersama_android() {
+    // Daftar kasus tidak valid selaras dengan KlienSinkronHttpsTest.kt.
+    // Catatan: CLI sengaja lebih ketat karena menolak karakter kontrol sebelum trim().
     let tidak_valid = [
         "",
         "   ",
@@ -25,6 +26,16 @@ fn validasi_server_url_sama_dengan_android() {
         "https://user:pass@example.com",
         "https://example.com?foo=bar",
         "https://example.com#frag",
+        "https://toko.contoh.id/{x}",
+        "https://toko.contoh.id/a|b",
+        "https://toko.contoh.id/%zz",
+        "https://-toko.id",
+        "https://toko-.id",
+        "https://toko_contoh.id",
+        "https://tökö.id",
+        "https://toko.contoh.id/kafé",
+        "https://toko..contoh.id",
+        "https://.toko.contoh.id",
         "https://example.com/a b",
         "https://example.com\n",
         "https://example.com/path\t",
@@ -36,7 +47,7 @@ fn validasi_server_url_sama_dengan_android() {
         );
     }
 
-    // Skema tidak peka huruf besar/kecil, path diperbolehkan, trailing '/' dirapikan.
+    // Skema tidak peka huruf besar/kecil, path & port diperbolehkan, trailing '/' dirapikan.
     assert_eq!(
         validasi_server_url_https("https://toko.contoh.id").ok(),
         Some("https://toko.contoh.id".to_owned())
@@ -48,6 +59,28 @@ fn validasi_server_url_sama_dengan_android() {
     assert_eq!(
         validasi_server_url_https("Https://toko.contoh.id/ata/v1/").ok(),
         Some("Https://toko.contoh.id/ata/v1".to_owned())
+    );
+    assert_eq!(
+        validasi_server_url_https("https://toko.contoh.id:8443/ata/toko_1").ok(),
+        Some("https://toko.contoh.id:8443/ata/toko_1".to_owned())
+    );
+    assert_eq!(
+        validasi_server_url_https("https://toko.contoh.id/ata%20toko").ok(),
+        Some("https://toko.contoh.id/ata%20toko".to_owned())
+    );
+    assert_eq!(
+        validasi_server_url_https("https://[::1]:8443/ata").ok(),
+        Some("https://[::1]:8443/ata".to_owned())
+    );
+}
+
+#[test]
+fn validasi_panjang_teks_qr_menolak_url_terlalu_panjang() {
+    let tenant_id = Uuid::from_bytes([0x12; 16]);
+    let url_panjang = format!("https://toko.contoh.id/{}", "a".repeat(1_000));
+    assert!(
+        ata_server::qr_daftar::validasi_panjang_teks_qr(&url_panjang, tenant_id).is_err(),
+        "URL panjang yang menghasilkan JSON > 1024 byte wajib ditolak sebelum masuk DB"
     );
 }
 

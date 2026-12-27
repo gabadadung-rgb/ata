@@ -511,6 +511,9 @@ class KlienSinkronHttps internal constructor(
             require(nilai.none { it.isISOControl() || it.isWhitespace() }) {
                 "baseUrl mengandung karakter tidak valid"
             }
+            require(nilai.all { it.code in 0x20..0x7E }) {
+                "baseUrl wajib karakter ASCII saja"
+            }
             val uri = try {
                 URI(nilai)
             } catch (e: Exception) {
@@ -519,10 +522,50 @@ class KlienSinkronHttps internal constructor(
             require(uri.scheme != null && uri.scheme.equals("https", ignoreCase = true)) {
                 "baseUrl wajib menggunakan https://"
             }
-            require(!uri.host.isNullOrBlank()) { "baseUrl wajib memiliki host" }
+            val host = uri.host
+            require(!host.isNullOrBlank()) { "baseUrl wajib memiliki host" }
+            require(host.all { it.code in 0x20..0x7E }) { "host wajib karakter ASCII saja" }
+            if (host.startsWith("[") && host.endsWith("]")) {
+                val dalam = host.substring(1, host.length - 1)
+                require(dalam.isNotEmpty() && dalam.all { it.isLetterOrDigit() || it == ':' || it == '.' }) {
+                    "format host IPv6 pada baseUrl tidak valid"
+                }
+            } else {
+                require(host.length <= 253) { "panjang host melebihi 253 karakter" }
+                val labels = host.split('.')
+                for (label in labels) {
+                    require(label.isNotEmpty() && label.length <= 63) { "label host tidak valid" }
+                    val awal = label.first()
+                    val akhir = label.last()
+                    require(awal.isLetterOrDigit() && akhir.isLetterOrDigit()) {
+                        "label host tidak boleh diawali atau diakhiri '-'"
+                    }
+                    require(label.all { it.isLetterOrDigit() || it == '-' }) {
+                        "label host hanya boleh huruf, angka, dan '-'"
+                    }
+                }
+            }
             require(uri.rawUserInfo == null) { "baseUrl tidak boleh memuat kredensial" }
             require(uri.rawQuery == null) { "baseUrl tidak boleh memuat query" }
             require(uri.rawFragment == null) { "baseUrl tidak boleh memuat fragment" }
+            val rawPath = uri.rawPath.orEmpty()
+            var i = 0
+            while (i < rawPath.length) {
+                val c = rawPath[i]
+                if (c == '%') {
+                    require(
+                        i + 2 < rawPath.length &&
+                            rawPath[i + 1].digitToIntOrNull(16) != null &&
+                            rawPath[i + 2].digitToIntOrNull(16) != null,
+                    ) { "percent-encoding pada path baseUrl tidak valid" }
+                    i += 3
+                } else {
+                    val aman = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' ||
+                        c in "-._~!\$&'()*+,;=:@/"
+                    require(aman) { "path pada baseUrl mengandung karakter tidak valid" }
+                    i += 1
+                }
+            }
             return nilai.trimEnd('/')
         }
 

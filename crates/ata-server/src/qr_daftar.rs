@@ -35,13 +35,16 @@ pub struct PaketQrDaftar {
     pub qr_terminal: String,
 }
 
-/// Memvalidasi alamat server pendaftaran sesuai aturan `validasiBaseUrlHttps` di Android:
+/// Memvalidasi alamat server pendaftaran (selaras dengan `validasiBaseUrlHttps` di Android,
+/// dengan CLI sengaja lebih ketat karena menolak karakter kontrol sebelum `trim()`):
+/// - menolak karakter kontrol di mana pun (termasuk di ujung input),
 /// - wajib tidak kosong setelah `trim()`,
-/// - tidak boleh mengandung spasi atau karakter kontrol,
+/// - tidak boleh mengandung spasi,
 /// - skema wajib `https` (tidak peka huruf besar/kecil),
-/// - host wajib tidak kosong,
+/// - host ASCII ketat (label `1..=63` huruf/angka/tanda hubung, tidak boleh diawali/diakhiri `-`,
+///   tanpa `_`, tanpa non-ASCII; literal IPv6 `[...]` diizinkan),
 /// - tanpa kredensial (`user:pass@`), tanpa *query* (`?`), dan tanpa *fragment* (`#`),
-/// - *path* diperbolehkan; tanda `/` di akhir dirapikan.
+/// - *path* ASCII ketat (hanya karakter `pchar`/`/` dan escape `%XX` hex valid); tanda `/` di akhir dirapikan.
 pub fn validasi_server_url_https(raw: &str) -> Result<String, String> {
     if raw.chars().any(char::is_control) {
         return Err("server_url mengandung karakter kontrol".to_owned());
@@ -52,6 +55,9 @@ pub fn validasi_server_url_https(raw: &str) -> Result<String, String> {
     }
     if nilai.chars().any(char::is_whitespace) {
         return Err("server_url mengandung karakter tidak valid".to_owned());
+    }
+    if !nilai.is_ascii() {
+        return Err("server_url wajib karakter ASCII saja".to_owned());
     }
 
     let (skema, sisa) = nilai
@@ -67,14 +73,16 @@ pub fn validasi_server_url_https(raw: &str) -> Result<String, String> {
         return Err("server_url tidak boleh memuat fragment".to_owned());
     }
 
-    let otoritas = sisa.split('/').next().unwrap_or("");
+    let (otoritas, path) = match sisa.find('/') {
+        Some(idx) => (&sisa[..idx], &sisa[idx..]),
+        None => (sisa, ""),
+    };
     if otoritas.contains('@') {
         return Err("server_url tidak boleh memuat kredensial".to_owned());
     }
     let host = pisah_host_dari_otoritas(otoritas)?;
-    if host.is_empty() {
-        return Err("server_url wajib memiliki host".to_owned());
-    }
+    validasi_host_ketat(host)?;
+    validasi_path_ascii(path)?;
 
     Ok(nilai.trim_end_matches('/').to_owned())
 }
@@ -92,7 +100,9 @@ fn pisah_host_dari_otoritas(otoritas: &str) -> Result<&str, String> {
         } else if !setelah.is_empty() {
             return Err("format port pada server_url tidak valid".to_owned());
         }
-        return Ok(host);
+        return Ok(otoritas
+            .split_once(']')
+            .map_or(host, |(awal, _)| &otoritas[..=awal.len()]));
     }
 
     if let Some((host, port)) = otoritas.split_once(':') {
@@ -106,6 +116,88 @@ fn pisah_host_dari_otoritas(otoritas: &str) -> Result<&str, String> {
     Ok(otoritas)
 }
 
+fn validasi_host_ketat(host: &str) -> Result<(), String> {
+    if host.is_empty() {
+        return Err("server_url wajib memiliki host".to_owned());
+    }
+    if let Some(dalam) = host.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        if dalam.is_empty()
+            || !dalam
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() || b == b':' || b == b'.')
+        {
+            return Err("format host IPv6 pada server_url tidak valid".to_owned());
+        }
+        return Ok(());
+    }
+
+    if host.len() > 253 {
+        return Err("panjang host pada server_url melebihi batas 253 karakter".to_owned());
+    }
+    for label in host.split('.') {
+        if label.is_empty() || label.len() > 63 {
+            return Err("label host pada server_url tidak valid".to_owned());
+        }
+        let bytes = label.as_bytes();
+        let awal = bytes[0];
+        let akhir = bytes[bytes.len() - 1];
+        if !awal.is_ascii_alphanumeric() || !akhir.is_ascii_alphanumeric() {
+            return Err("label host tidak boleh diawali atau diakhiri '-'".to_owned());
+        }
+        if !bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'-')
+        {
+            return Err("label host hanya boleh huruf, angka, dan '-'".to_owned());
+        }
+    }
+    Ok(())
+}
+
+fn validasi_path_ascii(path: &str) -> Result<(), String> {
+    let bytes = path.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'%' {
+            if i + 2 >= bytes.len()
+                || !bytes[i + 1].is_ascii_hexdigit()
+                || !bytes[i + 2].is_ascii_hexdigit()
+            {
+                return Err("percent-encoding pada path server_url tidak valid".to_owned());
+            }
+            i += 3;
+            continue;
+        }
+        let aman = b.is_ascii_alphanumeric()
+            || matches!(
+                b,
+                b'-' | b'.'
+                    | b'_'
+                    | b'~'
+                    | b'!'
+                    | b'$'
+                    | b'&'
+                    | b'\''
+                    | b'('
+                    | b')'
+                    | b'*'
+                    | b'+'
+                    | b','
+                    | b';'
+                    | b'='
+                    | b':'
+                    | b'@'
+                    | b'/'
+            );
+        if !aman {
+            return Err("path pada server_url mengandung karakter tidak valid".to_owned());
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
 fn validasi_port(port: &str) -> Result<(), String> {
     if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
         return Err("port pada server_url tidak valid".to_owned());
@@ -117,6 +209,27 @@ fn validasi_port(port: &str) -> Result<(), String> {
         return Err("port pada server_url tidak boleh 0".to_owned());
     }
     Ok(())
+}
+
+/// Memvalidasi URL HTTPS sekaligus memastikan panjang JSON QR akhir `<= MAKS_PANJANG_TEKS_QR`
+/// **sebelum** CLI membuka koneksi DB atau membuat kode daftar di database.
+pub fn validasi_panjang_teks_qr(server_url: &str, tenant_id: Uuid) -> Result<String, String> {
+    let url = validasi_server_url_https(server_url)?;
+    let contoh_kode = "00000000000000000000000000000000";
+    let payload = PayloadQrDaftar {
+        v: 1,
+        url: &url,
+        tenant_id: tenant_id.to_string(),
+        code: contoh_kode,
+    };
+    let teks = serde_json::to_string(&payload)
+        .map_err(|e| format!("gagal menghitung panjang JSON QR pendaftaran: {e}"))?;
+    if teks.len() > MAKS_PANJANG_TEKS_QR {
+        return Err(format!(
+            "ukuran teks QR melebihi batas {MAKS_PANJANG_TEKS_QR} byte"
+        ));
+    }
+    Ok(url)
 }
 
 /// Menyusun teks cadangan JSON satu baris (`1A`) dan QR Unicode terminal dari string yang sama.
