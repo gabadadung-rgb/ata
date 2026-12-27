@@ -7,8 +7,6 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.Executors
-import java.util.concurrent.ScheduledFuture
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,7 +15,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import uniffi.ata_ffi.FfiAction
 import uniffi.ata_ffi.FfiMesinKasir
-import uniffi.ata_ffi.FfiPemicuSinkron
 import uniffi.ata_ffi.FfiPengamatState
 import uniffi.ata_ffi.FfiScreen
 import uniffi.ata_ffi.FfiUiErrorCode
@@ -66,8 +63,7 @@ class KasirViewModel(
     @Volatile
     private var aplikasiAktif = false
     @Volatile
-    private var klienSinkronTerpasang = false
-    private var tugasBerkala: ScheduledFuture<*>? = null
+    private var pengendaliSinkron: PengendaliSiklusSinkron? = null
 
     private val pengamatState = object : FfiPengamatState {
         override fun saatBerubah(state: FfiViewState) {
@@ -130,6 +126,20 @@ class KasirViewModel(
         hasil.onSuccess { (instance, subId, viewState) ->
             mesin = instance
             idPengamat = subId
+            pengendaliSinkron = PengendaliSiklusSinkron(
+                executor = executorSinkron,
+                intervalMs = INTERVAL_SINKRON_BERKALA_MS,
+                onLanjutkanUnduh = { instance.lanjutkanUnduh() },
+                onJedaUnduh = { instance.jedaUnduh() },
+                onPicuUnduh = { lewatiBackoff ->
+                    if (lewatiBackoff) {
+                        instance.picuUnduhAplikasiDibuka()
+                    } else {
+                        instance.picuUnduh()
+                    }
+                },
+                onPicuSinkron = { pemicu -> instance.picuSinkron(pemicu) },
+            )
             _state.value = UiKasirState.Siap(viewState = viewState)
             if (aplikasiAktif) {
                 saatAplikasiDibuka()
@@ -151,103 +161,35 @@ class KasirViewModel(
      */
     fun pasangKlienSinkron(klien: KlienSinkronHttps) {
         val instance = mesin ?: return
+        val pengendali = pengendaliSinkron ?: return
         executorSinkron.execute {
             try {
                 instance.pasangPengirimSinkron(klien.sebagaiFfiPengirim())
                 instance.pasangPengunduhSinkron(klien)
-                klienSinkronTerpasang = true
-                if (aplikasiAktif) {
-                    jalankanPemicuLatar(instance, FfiPemicuSinkron.SAAT_APLIKASI_DIBUKA, lewatiBackoffUnduh = true)
-                    mulaiJadwalBerkalaJikaPerlu(instance)
-                }
+                pengendali.tandaiKlienTerpasang(true)
+                pengendali.saatKlienSiapDiDepan()
             } catch (_: Throwable) {
                 // Jangan menjatuhkan aplikasi bila pemasangan klien gagal.
             }
         }
     }
 
-    /** Dipanggil dari `MainActivity.onStart()` untuk melanjutkan unduh & menyalakan pemicu 30 detik. */
+    /** Dipanggil dari `MainActivity.onStart()` untuk melanjutkan unduh langsung & menyalakan pemicu 30 detik. */
     fun saatAplikasiDibuka() {
         aplikasiAktif = true
-        val instance = mesin ?: return
-        executorSinkron.execute {
-            try {
-                instance.lanjutkanUnduh()
-            } catch (_: Throwable) {
-                // Abaikan error sementara agar layar tetap terbuka.
-            }
-            if (klienSinkronTerpasang) {
-                jalankanPemicuLatar(instance, FfiPemicuSinkron.SAAT_APLIKASI_DIBUKA, lewatiBackoffUnduh = true)
-                mulaiJadwalBerkalaJikaPerlu(instance)
-            }
-        }
+        pengendaliSinkron?.saatAplikasiDibuka()
     }
 
-    /** Dipanggil dari `MainActivity.onStop()` untuk menghentikan pemicu 30 detik & menjeda unduh. */
+    /** Dipanggil dari `MainActivity.onStop()` untuk menghentikan pemicu 30 detik & menjeda unduh langsung. */
     fun saatAplikasiDiLatar() {
         aplikasiAktif = false
-        hentikanJadwalBerkala()
-        val instance = mesin ?: return
-        executorSinkron.execute {
-            try {
-                instance.jedaUnduh()
-            } catch (_: Throwable) {
-                // Abaikan error sementara saat aplikasi masuk latar.
-            }
-        }
+        pengendaliSinkron?.saatAplikasiDiLatar()
     }
 
     /** Menjalankan pemicu sinkronisasi naik manual di luar Main thread saat `sync.connected == true`. */
     fun kirimSekarang() {
         val saatIni = _state.value as? UiKasirState.Siap ?: return
-        val instance = mesin ?: return
-        if (!saatIni.viewState.sync.connected) return
-        executorSinkron.execute {
-            try {
-                instance.picuSinkron(FfiPemicuSinkron.MANUAL)
-            } catch (_: Throwable) {
-                // Error sinkron dicatat di state ata-core; UI tidak crash.
-            }
-        }
-    }
-
-    private fun mulaiJadwalBerkalaJikaPerlu(instance: FfiMesinKasir) {
-        if (tugasBerkala != null || !aplikasiAktif || !klienSinkronTerpasang) return
-        tugasBerkala = executorSinkron.scheduleAtFixedRate(
-            {
-                if (!aplikasiAktif || !klienSinkronTerpasang) return@scheduleAtFixedRate
-                jalankanPemicuLatar(instance, FfiPemicuSinkron.BERKALA, lewatiBackoffUnduh = false)
-            },
-            INTERVAL_SINKRON_BERKALA_DETIK,
-            INTERVAL_SINKRON_BERKALA_DETIK,
-            TimeUnit.SECONDS,
-        )
-    }
-
-    private fun hentikanJadwalBerkala() {
-        tugasBerkala?.cancel(false)
-        tugasBerkala = null
-    }
-
-    private fun jalankanPemicuLatar(
-        instance: FfiMesinKasir,
-        pemicu: FfiPemicuSinkron,
-        lewatiBackoffUnduh: Boolean,
-    ) {
-        try {
-            if (lewatiBackoffUnduh) {
-                instance.picuUnduhAplikasiDibuka()
-            } else {
-                instance.picuUnduh()
-            }
-        } catch (_: Throwable) {
-            // Jangan menghentikan pemicu sinkron naik bila pemicu unduh gagal.
-        }
-        try {
-            instance.picuSinkron(pemicu)
-        } catch (_: Throwable) {
-            // Jangan mematikan thread penjadwal bila sinkron naik gagal.
-        }
+        pengendaliSinkron?.kirimSekarang(saatIni.viewState.sync.connected)
     }
 
     suspend fun login(userId: ByteArray, pin: String) {
@@ -576,7 +518,7 @@ class KasirViewModel(
 
     override fun onCleared() {
         aplikasiAktif = false
-        hentikanJadwalBerkala()
+        pengendaliSinkron?.saatAplikasiDiLatar()
         val instance = mesin
         val subId = idPengamat
         idPengamat = null
@@ -594,7 +536,7 @@ class KasirViewModel(
 
     companion object {
         private const val VERSI_KATALOG_AWAL: ULong = 1uL
-        private const val INTERVAL_SINKRON_BERKALA_DETIK: Long = 30L
+        private const val INTERVAL_SINKRON_BERKALA_MS: Long = 30_000L
         private val FORMAT_JAM: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
         fun factory(context: Context): ViewModelProvider.Factory =
