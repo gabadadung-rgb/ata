@@ -27,7 +27,7 @@ class PengendaliSiklusSinkronTest {
                 onJedaUnduh = { jumlahJeda.incrementAndGet() },
                 onPicuUnduh = {},
                 onPicuSinkron = { pemicu ->
-                    if (pemicu == FfiPemicuSinkron.MANUAL) {
+                    if (pemicu == FfiPemicuSinkron.SAAT_APLIKASI_DIBUKA) {
                         sedangDiJaringan.countDown()
                         lepasJaringan.await(5, TimeUnit.SECONDS)
                     }
@@ -35,8 +35,8 @@ class PengendaliSiklusSinkronTest {
             )
             pengendali.tandaiKlienTerpasang(true)
 
-            // Blokir executorSinkron seolah picuSinkron sedang menunggu jaringan lama.
-            pengendali.kirimSekarang(terhubung = true)
+            // Blokir executorSinkron seolah pemicu otomatis sedang menunggu jaringan lama.
+            pengendali.saatAplikasiDibuka()
             assertTrue("picuSinkron harus sudah masuk simulasi jaringan", sedangDiJaringan.await(2, TimeUnit.SECONDS))
 
             // jedaUnduh() dan lanjutkanUnduh() wajib langsung berjalan walau executor masih diblokir.
@@ -44,7 +44,7 @@ class PengendaliSiklusSinkronTest {
             assertEquals(1, jumlahJeda.get())
 
             pengendali.saatAplikasiDibuka()
-            assertEquals(1, jumlahLanjut.get())
+            assertEquals(2, jumlahLanjut.get())
 
             lepasJaringan.countDown()
         } finally {
@@ -184,6 +184,47 @@ class PengendaliSiklusSinkronTest {
 
             assertTrue("pemicu sinkron harus langsung berjalan", selesai.await(2, TimeUnit.SECONDS))
             assertEquals(1, jumlahLanjut.get())
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun saat_jaringan_putus_jadwal_berkala_tetap_mencoba_lagi() {
+        val executor = Executors.newSingleThreadScheduledExecutor()
+        try {
+            val percobaan = AtomicInteger(0)
+            val pulih = CountDownLatch(1)
+
+            val pengendali = PengendaliSiklusSinkron(
+                executor = executor,
+                intervalMs = 60L,
+                aplikasiAktifAwal = true,
+                onLanjutkanUnduh = {},
+                onJedaUnduh = {},
+                onPicuUnduh = {
+                    if (percobaan.get() == 0) {
+                        throw IllegalStateException("simulasi jaringan putus saat unduh")
+                    }
+                },
+                onPicuSinkron = {
+                    val ke = percobaan.incrementAndGet()
+                    if (ke == 1) {
+                        throw IllegalStateException("simulasi jaringan putus saat kirim")
+                    }
+                    if (ke >= 2) {
+                        pulih.countDown()
+                    }
+                },
+            )
+            pengendali.tandaiKlienTerpasang(true)
+            pengendali.saatKlienSiapDiDepan()
+
+            assertTrue(
+                "sesudah jaringan putus, jadwal berkala wajib tetap mencoba lagi otomatis",
+                pulih.await(3, TimeUnit.SECONDS),
+            )
+            assertTrue(percobaan.get() >= 2)
         } finally {
             executor.shutdownNow()
         }
