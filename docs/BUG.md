@@ -269,6 +269,54 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Keputusan pemilik:** Dicatat saja di `docs/BUG.md`, **jangan diperbaiki sekarang**.
 - **Status:** Terbuka (ditunda sesuai arahan pemilik).
 
+## BUG-0030: `pastikan_peran_bukan_admin` belum memeriksa table owner dan hak warisan peran (`INHERIT`)
+- **Gejala:** Pemeriksaan peran database hanya mengecek `rolsuper` dan `rolbypassrls` pada `current_user`, belum mengecek apakah peran tersebut adalah pemilik tabel (yang dapat melewati RLS tanpa `FORCE ROW LEVEL SECURITY`) atau mewarisi hak istimewa dari peran lain.
+- **Lokasi:** `crates/ata-server/src/bootstrap.rs` (`pastikan_peran_bukan_admin`).
+- **Dampak:** **Rendah** (selama CLI dijalankan memakai `ata_app` sesuai panduan; berpotensi melewati RLS jika salah konfigurasi peran).
+- **Pilihan perbaikan:** Perluas kueri pemeriksaan ke hak kepemilikan tabel dan keanggotaan peran (`pg_auth_members`) atau aktifkan `FORCE ROW LEVEL SECURITY` bila diperlukan.
+- **Keputusan pemilik:** Dicatat dan ditunda.
+- **Status:** Terbuka (wajib ditutup sebelum produksi / tugas `5.5`).
+
+## BUG-0031: `ata-bootstrap-toko` membaca PIN dari variabel lingkungan, belum mendukung stdin
+- **Gejala:** `ATA_BOOTSTRAP_PIN` aman dari daftar argumen `ps`, tetapi masih dapat dibaca oleh user OS yang sama/root melalui `/proc/<pid>/environ` selama proses hidup.
+- **Lokasi:** `crates/ata-server/src/bin/ata-bootstrap-toko.rs` (`jalankan`).
+- **Dampak:** **Rendah** (hanya berisiko bila ada user/proses lain tak tepercaya pada host server operator yang sama).
+- **Pilihan perbaikan:** Tambahkan opsi membaca PIN dari stdin / prompt terminal tersembunyi.
+- **Keputusan pemilik:** Dicatat dan ditunda.
+- **Status:** Terbuka (opsional sebelum produksi / tugas `5.5`).
+
+## BUG-0032: `ata-bootstrap-toko` mengizinkan `role` non-owner diberi `--store-scope all`
+- **Gejala:** Bila operator menulis `--role cashier --store-scope all`, CLI tidak menolaknya sehingga pengguna non-owner dapat memperoleh akses semua toko.
+- **Lokasi:** `crates/ata-server/src/bin/ata-bootstrap-toko.rs` (`jalankan`, `parse_argumen`).
+- **Dampak:** **Rendah** (operator internal, tetapi berisiko salah konfigurasi izin).
+- **Pilihan perbaikan:** Batasi `--store-scope all` hanya untuk `owner` (atau minta konfirmasi eksplisit).
+- **Keputusan pemilik:** Dicatat dan ditunda.
+- **Status:** Terbuka (wajib ditutup saat alat admin/manajemen pengguna dibuat, `5.1` / web pemilik).
+
+## BUG-0033: `store_code` bisa berupa `"-"` saja dan tidak dinormalisasi huruf besar/kecil
+- **Gejala:** Validasi `store_code` mengizinkan nilai seperti `"---"`, serta menganggap `"T01"` dan `"t01"` berbeda di `UNIQUE(tenant_id, store_code)`.
+- **Lokasi:** `crates/ata-server/src/bootstrap.rs` (`validasi_store_code`).
+- **Dampak:** **Rendah** (membingungkan operasional bila salah ketik kapitalisasi atau tanda hubung).
+- **Pilihan perbaikan:** Wajibkan minimal satu huruf/angka dan normalisasi ke huruf kapital atau indeks `lower(store_code)`.
+- **Keputusan pemilik:** Dicatat dan ditunda.
+- **Status:** Terbuka (opsional sebelum produksi / tugas `5.5`).
+
+## BUG-0034: `pg_timezone_names` menerima nama POSIX/singkatan seperti `GMT+7`
+- **Gejala:** Pengecekan ke `pg_timezone_names` meloloskan nama zona POSIX/singkatan (misalnya `GMT+7` yang tanda plus/minusnya terbalik dari ISO-8601).
+- **Lokasi:** `crates/ata-server/src/bootstrap.rs` (`StorePg::bootstrap_toko`).
+- **Dampak:** **Rendah** (risiko salah jam bila operator keliru memakai notasi `GMT+7` alih-alih `Asia/Jakarta`).
+- **Pilihan perbaikan:** Batasi format zona waktu ke nama IANA (`Region/City`) selain `UTC`.
+- **Keputusan pemilik:** Dicatat dan ditunda.
+- **Status:** Terbuka (opsional sebelum produksi / tugas `5.5`).
+
+## BUG-0035: Binary CLI `ata-bootstrap-toko` dan isolasi RLS `store`/`role_assignment` belum diuji langsung di PG 19
+- **Gejala:** Tes `bootstrap_toko_pg.rs` baru memanggil `StorePg::bootstrap_toko` (belum menjalankan binary `ata-bootstrap-toko` langsung ke PG 19), belum menguji jalur `--store-scope store`, belum menguji peran non-superuser `BYPASSRLS` secara terpisah, dan tes RLS lintas tenant baru mengecek `app_user` serta `sync_change_log` (belum `store` dan `role_assignment`). Selain itu, flag CLI duplikat diam-diam menimpa nilai sebelumnya dan `InputBootstrapToko.tenant_id = Some(Uuid::nil())` belum ditolak.
+- **Lokasi:** `crates/ata-server/tests/bootstrap_toko_pg.rs`, `crates/ata-server/src/bin/ata-bootstrap-toko.rs`.
+- **Dampak:** **Sedang** (risiko regresi kecil pada parsing CLI atau kesalahan tak terduga saat dijalankan langsung di terminal produksi).
+- **Pilihan perbaikan:** Tambah tes eksekusi binary `ata-bootstrap-toko` langsung ke PG 19, cek `store`/`role_assignment` pada tes RLS, dan tolak flag duplikat serta `Uuid::nil()`.
+- **Keputusan pemilik:** Dicatat dan ditunda.
+- **Status:** Terbuka (wajib ditutup sebelum produksi / tugas `5.5`).
+
 ---
 
 ## Catatan keputusan lain (dibiarkan)

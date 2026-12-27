@@ -33,7 +33,7 @@ const MIN_PANJANG_PIN: usize = 6;
 const MAKS_PANJANG_PIN: usize = 12;
 
 /// Input untuk membuat tenant, toko, pengguna pertama, dan perannya.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct InputBootstrapToko {
     pub tenant_id: Option<Uuid>,
     pub shard_id: i32,
@@ -45,6 +45,22 @@ pub struct InputBootstrapToko {
     pub role: String,
     /// Jika `true`, `role_assignment.store_id` diisi `NULL` (berlaku untuk semua toko).
     pub semua_toko: bool,
+}
+
+impl fmt::Debug for InputBootstrapToko {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("InputBootstrapToko")
+            .field("tenant_id", &self.tenant_id)
+            .field("shard_id", &self.shard_id)
+            .field("tenant_name", &self.tenant_name)
+            .field("store_code", &self.store_code)
+            .field("timezone", &self.timezone)
+            .field("user_name", &self.user_name)
+            .field("pin", &"***")
+            .field("role", &self.role)
+            .field("semua_toko", &self.semua_toko)
+            .finish()
+    }
 }
 
 /// Hasil validasi input beserta hash PIN Argon2id siap simpan.
