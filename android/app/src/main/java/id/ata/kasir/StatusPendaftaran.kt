@@ -36,6 +36,7 @@ data class DataStatusDaftar(
     val modeAktif: ModeAplikasi,
     val serverUrl: String?,
     val statusDaftar: StatusDaftar,
+    val fileRusak: Boolean = false,
 )
 
 /** Kontrak penyimpanan status pendaftaran agar dapat disuntik di unit test JVM. */
@@ -63,6 +64,7 @@ class PenyimpanStatusDaftarFile(private val noBackupDir: File) : PenyimpanStatus
                 modeAktif = ModeAplikasi.BELUM_DIPILIH,
                 serverUrl = null,
                 statusDaftar = StatusDaftar.BELUM,
+                fileRusak = false,
             )
         }
         return try {
@@ -75,12 +77,13 @@ class PenyimpanStatusDaftarFile(private val noBackupDir: File) : PenyimpanStatus
                 modeAktif = mode,
                 serverUrl = url,
                 statusDaftar = status,
+                fileRusak = false,
             )
         } catch (_: IOException) {
-            // Fail-closed: anggap status perlu diperiksa ulang bila file konfigurasi rusak.
-            DataStatusDaftar(ModeAplikasi.BELUM_DIPILIH, null, StatusDaftar.BELUM)
+            // Fail-closed: beri tanda jelas agar pemanggil tidak menganggap status aman.
+            DataStatusDaftar(ModeAplikasi.BELUM_DIPILIH, null, StatusDaftar.BELUM, fileRusak = true)
         } catch (_: JSONException) {
-            DataStatusDaftar(ModeAplikasi.BELUM_DIPILIH, null, StatusDaftar.BELUM)
+            DataStatusDaftar(ModeAplikasi.BELUM_DIPILIH, null, StatusDaftar.BELUM, fileRusak = true)
         }
     }
 

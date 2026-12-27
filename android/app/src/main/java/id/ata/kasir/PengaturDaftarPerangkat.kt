@@ -1,5 +1,6 @@
 package id.ata.kasir
 
+import java.util.concurrent.atomic.AtomicBoolean
 import uniffi.ata_ffi.FfiIdentitasPerangkatBaru
 
 /** Hasil pembuatan bukti kepemilikan kunci Ed25519 dari `ata-ffi`. */
@@ -52,11 +53,20 @@ enum class KeputusanAwalPendaftaran {
     PULIHKAN_MINTA_KODE_BARU,
     SIAPKAN_DATA_TOKO,
     SIAP_MASUK,
+    ERROR_STATUS_ATAU_URL_HILANG,
 }
 
 /** Hasil menjalankan alur pendaftaran satu kali. */
 sealed interface HasilDaftarPerangkat {
     data class Berhasil(val balasan: BalasanDaftarPerangkat) : HasilDaftarPerangkat
+    data class BerhasilDenganPeringatan(
+        val balasan: BalasanDaftarPerangkat,
+        val statusTersimpan: Boolean,
+        val klienTerpasang: Boolean,
+        val pesanAman: String,
+    ) : HasilDaftarPerangkat
+    data class GagalSudahTerdaftar(val pesanAman: String) : HasilDaftarPerangkat
+    data class GagalSedangBerjalan(val pesanAman: String) : HasilDaftarPerangkat
     data class GagalBolehUlangQr(val pesanAman: String) : HasilDaftarPerangkat
     data class GagalMintaKodeBaru(val pesanAman: String) : HasilDaftarPerangkat
 }
@@ -83,28 +93,42 @@ class PengaturDaftarPerangkat(
     private val penyimpanDb: PenyimpanIdentitasDb,
     private val pemasangKlien: PemasangKlienSinkron,
 ) {
+    private val sedangMendaftar = AtomicBoolean(false)
+
     /** Mengevaluasi kondisi pemulihan 3 titik saat aplikasi dibuka dan memasang klien bila sudah terdaftar. */
     fun evaluasiSaatDibuka(): KeputusanAwalPendaftaran {
         val status = penyimpanStatus.muat()
         val (deviceRegistered, initialSyncDone) = penyimpanDb.statusPerangkat()
 
         if (deviceRegistered) {
-            if (status.statusDaftar != StatusDaftar.TERDAFTAR) {
-                penyimpanStatus.simpanStatus(
-                    statusBaru = StatusDaftar.TERDAFTAR,
-                    urlBaru = status.serverUrl,
-                    modeBaru = ModeAplikasi.TOKO,
-                )
+            if (status.fileRusak) {
+                return KeputusanAwalPendaftaran.ERROR_STATUS_ATAU_URL_HILANG
             }
             val url = status.serverUrl
-            if (!url.isNullOrBlank()) {
+            if (url.isNullOrBlank()) {
+                return KeputusanAwalPendaftaran.ERROR_STATUS_ATAU_URL_HILANG
+            }
+            try {
+                if (status.statusDaftar != StatusDaftar.TERDAFTAR) {
+                    penyimpanStatus.simpanStatus(
+                        statusBaru = StatusDaftar.TERDAFTAR,
+                        urlBaru = url,
+                        modeBaru = ModeAplikasi.TOKO,
+                    )
+                }
                 pemasangKlien.pasang(url)
+            } catch (_: Throwable) {
+                return KeputusanAwalPendaftaran.ERROR_STATUS_ATAU_URL_HILANG
             }
             return if (initialSyncDone) {
                 KeputusanAwalPendaftaran.SIAP_MASUK
             } else {
                 KeputusanAwalPendaftaran.SIAPKAN_DATA_TOKO
             }
+        }
+
+        if (status.fileRusak) {
+            return KeputusanAwalPendaftaran.ERROR_STATUS_ATAU_URL_HILANG
         }
 
         return when (status.statusDaftar) {
@@ -116,6 +140,32 @@ class PengaturDaftarPerangkat(
 
     /** Menjalankan pendaftaran perangkat dengan urutan tahan mati mendadak (`ADR-0029`). */
     fun daftarkan(qr: DataQrDaftar): HasilDaftarPerangkat {
+        if (!sedangMendaftar.compareAndSet(false, true)) {
+            return HasilDaftarPerangkat.GagalSedangBerjalan(
+                "Pendaftaran sedang berjalan. Tunggu hingga selesai.",
+            )
+        }
+        return try {
+            daftarkanInternal(qr)
+        } finally {
+            sedangMendaftar.set(false)
+        }
+    }
+
+    private fun daftarkanInternal(qr: DataQrDaftar): HasilDaftarPerangkat {
+        val sudahTerdaftar = try {
+            penyimpanDb.statusPerangkat().first
+        } catch (_: Throwable) {
+            return HasilDaftarPerangkat.GagalBolehUlangQr(
+                "Gagal membaca status perangkat lokal. Anda dapat mencoba ulang QR yang sama.",
+            )
+        }
+        if (sudahTerdaftar) {
+            return HasilDaftarPerangkat.GagalSudahTerdaftar(
+                "Perangkat ini sudah terdaftar di toko.",
+            )
+        }
+
         val seed = penyimpanSeed.buatDanSimpanSeedBaru()
         val bukti = try {
             penyimpanStatus.simpanStatus(
@@ -212,7 +262,7 @@ class PengaturDaftarPerangkat(
                 "Data perangkat dari server tidak valid. Demi keamanan, minta kode daftar baru dari admin.",
             )
 
-        return try {
+        try {
             penyimpanDb.simpanIdentitasPerangkat(
                 FfiIdentitasPerangkatBaru(
                     tenantId = qr.tenantIdBytes,
@@ -222,17 +272,49 @@ class PengaturDaftarPerangkat(
                     deviceCode = balasan.deviceCode,
                 ),
             )
+        } catch (_: Throwable) {
+            // 201 sudah diterima tetapi simpan DB gagal -> status tetap MENDAFTAR.
+            return HasilDaftarPerangkat.GagalMintaKodeBaru(
+                "Gagal menyimpan identitas perangkat. Demi keamanan, minta kode daftar baru dari admin.",
+            )
+        }
+
+        // Sesudah simpan_identitas_perangkat berhasil, perangkat SUDAH terdaftar di ata_toko.db.
+        // Kegagalan simpan status atau pasang klien TIDAK boleh meminta kode daftar baru.
+        val statusTersimpan = try {
             penyimpanStatus.simpanStatus(
                 statusBaru = StatusDaftar.TERDAFTAR,
                 urlBaru = qr.serverUrl,
                 modeBaru = ModeAplikasi.TOKO,
             )
-            pemasangKlien.pasang(qr.serverUrl)
-            HasilDaftarPerangkat.Berhasil(balasan)
+            true
         } catch (_: Throwable) {
-            // 201 sudah diterima tetapi simpan DB gagal -> status tetap MENDAFTAR.
-            HasilDaftarPerangkat.GagalMintaKodeBaru(
-                "Gagal menyimpan identitas perangkat. Demi keamanan, minta kode daftar baru dari admin.",
+            false
+        }
+
+        val klienTerpasang = try {
+            pemasangKlien.pasang(qr.serverUrl)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+
+        return if (statusTersimpan && klienTerpasang) {
+            HasilDaftarPerangkat.Berhasil(balasan)
+        } else {
+            val pesan = when {
+                !statusTersimpan && !klienTerpasang ->
+                    "Perangkat sudah terdaftar, tetapi status lokal dan koneksi sinkron gagal disiapkan. Jangan minta kode baru; buka ulang aplikasi."
+                !statusTersimpan ->
+                    "Perangkat sudah terdaftar, tetapi gagal menyimpan file status lokal. Jangan minta kode baru; periksa penyimpanan lalu buka ulang aplikasi."
+                else ->
+                    "Perangkat sudah terdaftar, tetapi koneksi sinkron gagal dipasang. Jangan minta kode baru; buka ulang aplikasi."
+            }
+            HasilDaftarPerangkat.BerhasilDenganPeringatan(
+                balasan = balasan,
+                statusTersimpan = statusTersimpan,
+                klienTerpasang = klienTerpasang,
+                pesanAman = pesan,
             )
         }
     }
