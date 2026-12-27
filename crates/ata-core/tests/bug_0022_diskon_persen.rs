@@ -4,11 +4,11 @@
 //! - Diskon nominal (`Diskon::Nominal`) tetap bernilai rupiah yang sama saat qty naik.
 
 use std::sync::{
-    atomic::{AtomicI64, AtomicU64, Ordering},
     Arc,
+    atomic::{AtomicI64, AtomicU64, Ordering},
 };
 
-use ata_core::db::{buka_db, KunciDb};
+use ata_core::db::{KunciDb, buka_db};
 use ata_core::perintah::hash_awal;
 use ata_core::sesi::buat_hash_pin;
 use ata_core::uang::{Diskon, Rupiah, SKALA_MILLI};
@@ -105,8 +105,8 @@ fn siapkan_db_awal(jalur: &std::path::Path) -> Result<(), Box<dyn std::error::Er
 }
 
 #[test]
-fn diskon_persen_baris_dan_keranjang_dihitung_ulang_saat_qty_berubah(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn diskon_persen_baris_dan_keranjang_dihitung_ulang_saat_qty_berubah()
+-> Result<(), Box<dyn std::error::Error>> {
     let dir = tempdir()?;
     let jalur = dir.path().join("bug22_qty.db");
     siapkan_db_awal(&jalur)?;
@@ -225,8 +225,8 @@ fn diskon_nominal_tetap_saat_qty_naik() -> Result<(), Box<dyn std::error::Error>
 }
 
 #[test]
-fn diskon_persen_keranjang_dihitung_ulang_saat_baris_dihapus(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn diskon_persen_keranjang_dihitung_ulang_saat_baris_dihapus()
+-> Result<(), Box<dyn std::error::Error>> {
     let dir = tempdir()?;
     let jalur = dir.path().join("bug22_hapus.db");
     siapkan_db_awal(&jalur)?;
@@ -275,8 +275,8 @@ fn diskon_persen_keranjang_dihitung_ulang_saat_baris_dihapus(
 }
 
 #[test]
-fn diskon_persen_keranjang_dihitung_ulang_saat_tambah_barang(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn diskon_persen_keranjang_dihitung_ulang_saat_tambah_barang()
+-> Result<(), Box<dyn std::error::Error>> {
     let dir = tempdir()?;
     let jalur = dir.path().join("bug22_tambah.db");
     siapkan_db_awal(&jalur)?;
