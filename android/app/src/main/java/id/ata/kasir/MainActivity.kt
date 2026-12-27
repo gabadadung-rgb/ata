@@ -218,6 +218,9 @@ class MainActivity : ComponentActivity() {
                                         onTutupKasir = {
                                             scope.launch { viewModel.bukaTutupKasir() }
                                         },
+                                        onStatusSinkron = {
+                                            scope.launch { viewModel.bukaStatusSinkron() }
+                                        },
                                         onBukaPilihTema = { bukaPilihTema = true },
                                         onLogout = {
                                             scope.launch { viewModel.logout() }
@@ -249,6 +252,17 @@ class MainActivity : ComponentActivity() {
                                             scope.launch { viewModel.tutupKasir(dihitung, disetor) }
                                         },
                                         onKembaliKeJual = {
+                                            scope.launch { viewModel.kembaliKeJual() }
+                                        },
+                                        onBukaPilihTema = { bukaPilihTema = true },
+                                        modifier = Modifier.padding(innerPadding),
+                                    )
+
+                                    FfiScreen.STATUS_SINKRON -> LayarStatusSinkron(
+                                        state = s.viewState,
+                                        sibuk = s.sibuk,
+                                        versiCore = versi,
+                                        onKembali = {
                                             scope.launch { viewModel.kembaliKeJual() }
                                         },
                                         onBukaPilihTema = { bukaPilihTema = true },

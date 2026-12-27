@@ -8,6 +8,7 @@
 
 use core::fmt;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use rusqlite::OptionalExtension;
@@ -24,6 +25,10 @@ use crate::perintah::{CashMoveCategory, PANJANG_ID};
 use crate::sesi::{
     ErrorSesi, InputBukaKasir, InputKasGerak, InputTutupKasir, PenggunaAktif, Peran, buka_kasir,
     catat_kas, login_pin, tutup_kasir,
+};
+use crate::sinkron_naik::{
+    PemicuSinkron, PengirimSinkron, RingkasanSinkron, StatusHasilSinkron,
+    baca_status_sinkron_lokal, jalankan_sinkron,
 };
 use crate::uang::{
     BarisKeranjang, Diskon, ErrorUang, JumlahMilli, Rupiah, SKALA_MILLI, hitung_rincian_baris,
@@ -79,10 +84,12 @@ pub enum AlertLevel {
 /// Kode peringatan tetap tanpa teks bahasa UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AlertCode {
-    /// Perangkat bekerja dalam mode offline (Fase 1 belum ada sinkronisasi).
+    /// Perangkat bekerja dalam mode offline atau belum terhubung ke server.
     OfflineMode,
-    /// Ada transaksi/perintah yang belum tersinkron ke pusat.
+    /// Ada transaksi/perintah yang belum terkirim ke server pusat.
     UnsentCommands,
+    /// Ada perintah yang ditahan server/kasir (mis. hash tidak cocok, karantina, ditolak).
+    SyncHeld,
     /// Ada pekerjaan cetak struk yang gagal.
     PrintFailed,
 }
@@ -403,12 +410,21 @@ pub struct SearchView {
     pub items: Vec<SearchItemView>,
 }
 
-/// Keadaan sinkronisasi saat ini (Fase 1 selalu offline).
+/// Keadaan sinkronisasi saat ini.
+///
+/// Memisahkan perintah **belum terkirim** (`device_seq > sent_seq`) dari
+/// perintah **belum aman tersalin** (`device_seq > durable_seq`) sesuai `ADR-0022`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncView {
     pub online: bool,
+    pub connected: bool,
+    pub sent_seq: u64,
+    pub durable_seq: u64,
     pub unsent_count: u64,
+    pub undurable_count: u64,
     pub last_sync_at_ms: Option<i64>,
+    pub held_status: Option<String>,
+    pub last_error_code: Option<String>,
 }
 
 /// Satu pekerjaan cetak struk dalam antrean.
@@ -474,6 +490,7 @@ struct KonteksDalam {
     last_close: Option<LastCloseView>,
     last_search: SearchView,
     has_print_failure: bool,
+    connected_sync: bool,
 }
 
 struct DaftarPengamat {
@@ -485,6 +502,8 @@ struct DaftarPengamat {
 pub struct MesinKasir {
     dalam: Mutex<KonteksDalam>,
     pengamat: Mutex<DaftarPengamat>,
+    pengirim_sinkron: Mutex<Option<Arc<dyn PengirimSinkron>>>,
+    sinkron_berjalan: AtomicBool,
     jam: Arc<dyn SumberJam>,
     id_gen: Arc<dyn PembuatId>,
 }
@@ -544,6 +563,7 @@ impl MesinKasir {
                 items: Vec::new(),
             },
             has_print_failure,
+            connected_sync: false,
         };
         Ok(Self {
             dalam: Mutex::new(konteks),
@@ -551,9 +571,120 @@ impl MesinKasir {
                 berikutnya_id: 1,
                 items: Vec::new(),
             }),
+            pengirim_sinkron: Mutex::new(None),
+            sinkron_berjalan: AtomicBool::new(false),
             jam,
             id_gen,
         })
+    }
+
+    /// Memasang implementasi transport sinkronisasi (mis. klien HTTPS platform atau tiruan tes).
+    pub fn pasang_pengirim_sinkron(&self, pengirim: Arc<dyn PengirimSinkron>) {
+        if let Ok(mut slot) = self.pengirim_sinkron.lock() {
+            *slot = Some(pengirim);
+        }
+        if let Ok(mut dalam) = self.dalam.lock() {
+            dalam.connected_sync = true;
+        }
+    }
+
+    /// Menjalankan satu siklus sinkronisasi naik sesuai pemicu dengan guard *single-flight*.
+    ///
+    /// # Errors
+    /// Mengembalikan [`UiError`] bila gagal mengunci state atau membaca/menulis database lokal.
+    pub fn picu_sinkron(&self, pemicu: PemicuSinkron) -> Result<RingkasanSinkron, UiError> {
+        let pengirim = {
+            let slot = self
+                .pengirim_sinkron
+                .lock()
+                .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
+            slot.as_ref().map(Arc::clone)
+        };
+        let Some(pengirim) = pengirim else {
+            let lokal = {
+                let dalam = self
+                    .dalam
+                    .lock()
+                    .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
+                baca_status_sinkron_lokal(dalam.db.conn()).map_err(peta_error_db)?
+            };
+            return Ok(RingkasanSinkron {
+                status: StatusHasilSinkron::DilewatiOffline,
+                terkirim: 0,
+                sent_seq: lokal.sent_seq,
+                durable_seq: lokal.durable_seq,
+                dibuang: 0,
+                held_status: lokal.held_status,
+                last_error_code: lokal.last_error_code,
+                next_retry_at_ms: lokal.next_retry_at_ms,
+            });
+        };
+
+        if self
+            .sinkron_berjalan
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            let lokal = {
+                let dalam = self
+                    .dalam
+                    .lock()
+                    .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
+                baca_status_sinkron_lokal(dalam.db.conn()).map_err(peta_error_db)?
+            };
+            return Ok(RingkasanSinkron {
+                status: StatusHasilSinkron::DilewatiSedangBerjalan,
+                terkirim: 0,
+                sent_seq: lokal.sent_seq,
+                durable_seq: lokal.durable_seq,
+                dibuang: 0,
+                held_status: lokal.held_status,
+                last_error_code: lokal.last_error_code,
+                next_retry_at_ms: lokal.next_retry_at_ms,
+            });
+        }
+
+        let sekarang_ms = self.jam.sekarang_ms();
+        let jitter_seed = u64::from_ne_bytes(sekarang_ms.to_ne_bytes());
+        let hasil = {
+            let mut dalam = self
+                .dalam
+                .lock()
+                .map_err(|_| UiError::kode(UiErrorCode::InternalLock));
+            match dalam {
+                Ok(ref mut d) => jalankan_sinkron(
+                    &mut d.db,
+                    pengirim.as_ref(),
+                    pemicu,
+                    sekarang_ms,
+                    jitter_seed,
+                )
+                .map_err(|e| UiError::dengan_detail(UiErrorCode::DbError, e.to_string())),
+                Err(e) => Err(e),
+            }
+        };
+        self.sinkron_berjalan.store(false, Ordering::Release);
+
+        let ringkasan = hasil?;
+        if let Ok(state) = self.state_saat_ini() {
+            self.kirim_ke_pengamat(&state);
+        }
+        Ok(ringkasan)
+    }
+
+    /// Menjalankan fungsi pembaca/penulis database lokal untuk kebutuhan pengujian atau alat internal.
+    ///
+    /// # Errors
+    /// Mengembalikan [`UiError`] bila gagal mengunci state atau closure mengembalikan error.
+    pub fn dengan_db<T>(
+        &self,
+        f: impl FnOnce(&mut Database) -> Result<T, UiError>,
+    ) -> Result<T, UiError> {
+        let mut dalam = self
+            .dalam
+            .lock()
+            .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
+        f(&mut dalam.db)
     }
 
     /// Mendaftarkan pengamat perubahan `ViewState` dan mengembalikan ID langganan.
@@ -742,6 +873,20 @@ impl MesinKasir {
     /// # Errors
     /// Mengembalikan [`UiError`] dengan kode tetap apabila aksi ditolak atau gagal.
     pub fn dispatch(&self, action: Action) -> Result<ViewState, UiError> {
+        if matches!(action, Action::SyncNow) {
+            let ada_pengirim = self
+                .pengirim_sinkron
+                .lock()
+                .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?
+                .is_some();
+            if !ada_pengirim {
+                return Err(UiError::kode(UiErrorCode::FeatureNotAvailable));
+            }
+            let _ = self.picu_sinkron(PemicuSinkron::Manual)?;
+            return self.state_saat_ini();
+        }
+
+        let adalah_bayar = matches!(action, Action::PayCash { .. });
         let (hasil, berubah) = {
             let mut dalam = self
                 .dalam
@@ -755,7 +900,19 @@ impl MesinKasir {
             )
         };
 
-        let state = hasil?;
+        let mut state = hasil?;
+        if adalah_bayar
+            && self
+                .pengirim_sinkron
+                .lock()
+                .is_ok_and(|slot| slot.is_some())
+        {
+            // Kegagalan jaringan tidak pernah boleh menggagalkan transaksi tunai.
+            let _ = self.picu_sinkron(PemicuSinkron::SetelahTransaksi);
+            if let Ok(terbaru) = self.state_saat_ini() {
+                state = terbaru;
+            }
+        }
         if berubah {
             self.kirim_ke_pengamat(&state);
         }
@@ -1249,17 +1406,27 @@ fn susun_view_state(dalam: &KonteksDalam, sekarang_ms: i64) -> Result<ViewState,
     };
     let held_carts = baca_daftar_keranjang_held(&dalam.db)?;
     let open_cart_count = hitung_keranjang_terbuka(conn)?;
-    let unsent_count = hitung_belum_terkirim(conn)?;
+    let status_sync = baca_status_sinkron_lokal(conn).map_err(peta_error_db)?;
     let print_queue = baca_antrean_cetak(conn)?;
+    let online = dalam.connected_sync && status_sync.last_error_code.is_none();
 
-    let mut alerts = vec![AlertItem {
-        level: AlertLevel::Info,
-        code: AlertCode::OfflineMode,
-    }];
-    if unsent_count > 0 {
+    let mut alerts = Vec::new();
+    if !online {
+        alerts.push(AlertItem {
+            level: AlertLevel::Info,
+            code: AlertCode::OfflineMode,
+        });
+    }
+    if status_sync.unsent_count > 0 {
         alerts.push(AlertItem {
             level: AlertLevel::Warning,
             code: AlertCode::UnsentCommands,
+        });
+    }
+    if status_sync.held_status.is_some() {
+        alerts.push(AlertItem {
+            level: AlertLevel::Critical,
+            code: AlertCode::SyncHeld,
         });
     }
     if dalam.has_print_failure {
@@ -1285,9 +1452,15 @@ fn susun_view_state(dalam: &KonteksDalam, sekarang_ms: i64) -> Result<ViewState,
         payment: dalam.last_payment.clone(),
         search: dalam.last_search.clone(),
         sync: SyncView {
-            online: false,
-            unsent_count,
-            last_sync_at_ms: None,
+            online,
+            connected: dalam.connected_sync,
+            sent_seq: status_sync.sent_seq,
+            durable_seq: status_sync.durable_seq,
+            unsent_count: status_sync.unsent_count,
+            undurable_count: status_sync.undurable_count,
+            last_sync_at_ms: status_sync.last_sync_at_ms,
+            held_status: status_sync.held_status.map(|s| s.ke_str().to_owned()),
+            last_error_code: status_sync.last_error_code,
         },
         alerts,
         print_queue,
@@ -1602,26 +1775,6 @@ fn cari_produk_berhalaman(
         has_next,
         items,
     })
-}
-
-fn hitung_belum_terkirim(conn: &rusqlite::Connection) -> Result<u64, UiError> {
-    let durable_seq: Option<i64> = conn
-        .query_row(
-            "SELECT durable_seq FROM device_state WHERE one = 1",
-            [],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(peta_error_sqlite)?;
-    let acuan = durable_seq.unwrap_or(0);
-    let jumlah: i64 = conn
-        .query_row(
-            "SELECT count(*) FROM command WHERE device_seq > ?1",
-            [acuan],
-            |r| r.get(0),
-        )
-        .map_err(peta_error_sqlite)?;
-    u64::try_from(jumlah).map_err(|_| UiError::kode(UiErrorCode::DbError))
 }
 
 fn baca_antrean_cetak(conn: &rusqlite::Connection) -> Result<Vec<PrintJobView>, UiError> {

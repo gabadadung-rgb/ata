@@ -43,6 +43,22 @@ pub struct BalasanPerintah {
     pub detail: Option<String>,
 }
 
+/// Parameter query untuk `GET /v1/devices/status`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct StatusPerangkatQuery {
+    pub tenant_id: String,
+    pub device_id: String,
+}
+
+/// Balasan JSON baca-saja dari `GET /v1/devices/status` (ADR-0022).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BalasanStatusPerangkat {
+    pub device_id: String,
+    pub status: String,
+    pub last_seq: u64,
+    pub durable_seq: u64,
+}
+
 impl BalasanPerintah {
     #[must_use]
     pub fn accepted(last_seq: u64) -> Self {

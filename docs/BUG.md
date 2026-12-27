@@ -234,6 +234,14 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Status:** Ditutup (diperbaiki pada branch `fix/bug-0025-header-layar-jual`, diajukan ke `main` lewat pull request; menunggu izin merge).
 - **Belum diuji:** Tampilan hasil perbaikan pada HP Android pemilik (setelah APK dari CI diunduh).
 
+## BUG-0026: `GET /v1/devices/status` belum mengautentikasi perangkat dengan kunci publik / mTLS
+- **Gejala:** Sama seperti `POST /v1/commands` (`BUG-0002`) dan `GET /v1/sync/downlink` (`BUG-0011`), endpoint tanya status `GET /v1/devices/status` membaca `tenant_id` dan `device_id` dari query parameter tanpa memverifikasi mTLS atau tanda tangan Ed25519 perangkat per permintaan HTTP.
+- **Lokasi:** `crates/ata-server/src/handler.rs` (`status_perangkat`) dan `crates/ata-server/src/store.rs` (`status_perangkat`).
+- **Dampak:** **Tinggi** jika server dibuka ke internet publik (siapa pun yang tahu `tenant_id` dan `device_id` bisa membaca `status`, `last_seq`, dan `durable_seq` perangkat tersebut); aman selama hanya dipakai untuk dev/CI/jaringan privat.
+- **Pilihan perbaikan:** (A) Pasang autentikasi perangkat mTLS / tanda tangan Ed25519 bersama `BUG-0002` dan `BUG-0011` pada tugas `5.5` (wajib sebelum server dibuka ke internet / pilot). (B) Pasang lebih awal sebelum `5.5`.
+- **Keputusan pemilik:** Wajib ditutup sebelum server dibuka ke internet (dicatat di tugas `4.2`).
+- **Status:** Terbuka (wajib sebelum server dibuka ke internet / tugas `5.5`).
+
 ---
 
 ## Catatan keputusan lain (dibiarkan)

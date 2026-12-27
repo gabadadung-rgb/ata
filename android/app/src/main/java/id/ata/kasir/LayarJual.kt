@@ -82,6 +82,7 @@ internal fun LayarJual(
     onBatalkanKeranjang: (ByteArray, Long) -> Unit,
     onBayar: () -> Unit,
     onTutupKasir: () -> Unit,
+    onStatusSinkron: () -> Unit,
     onBukaPilihTema: () -> Unit,
     onLogout: () -> Unit,
     modifier: Modifier = Modifier,
@@ -134,6 +135,7 @@ internal fun LayarJual(
                 modePendek = modePendek,
                 layarLebar = layarLebar,
                 onTutupKasir = onTutupKasir,
+                onStatusSinkron = onStatusSinkron,
                 onBukaPilihTema = onBukaPilihTema,
                 onLogout = onLogout,
             )
@@ -293,6 +295,7 @@ private fun HeaderJualRingkas(
     modePendek: Boolean,
     layarLebar: Boolean,
     onTutupKasir: () -> Unit,
+    onStatusSinkron: () -> Unit,
     onBukaPilihTema: () -> Unit,
     onLogout: () -> Unit,
 ) {
@@ -355,6 +358,21 @@ private fun HeaderJualRingkas(
 
     val tombolAksi: @Composable () -> Unit = {
         TombolTemaKecil(onClick = onBukaPilihTema)
+        OutlinedButton(
+            onClick = onStatusSinkron,
+            enabled = !sibuk,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, AtaColors.Border),
+            contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp),
+            modifier = Modifier.height(tinggiTombol),
+        ) {
+            Text(
+                text = "Status",
+                color = AtaColors.Ink,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
         OutlinedButton(
             onClick = onTutupKasir,
             enabled = !sibuk,
