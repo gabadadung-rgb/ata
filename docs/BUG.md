@@ -251,7 +251,15 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Dampak:** **Tinggi** saat pengirim jaringan Android (`4.2b`) dipasang — melanggar target performa `simpan transaksi p99 < 20 ms` dan `cari barcode p99 < 5 ms`, serta dapat membuat layar kasir macet/ANR ketika internet lambat atau terputus. Tidak merusak transaksi lokal yang sudah ter-commit.
 - **Pilihan perbaikan:** (A) Pecah `jalankan_sinkron` menjadi langkah baca/tulis pendek yang melepas kunci `self.dalam` **sebelum** setiap panggilan jaringan (`tanya_status` dan `kirim_perintah`), dan jalankan pemicu sinkron dari `PayCash` di thread latar belakang (pekerja sinkron terpisah). (B) Sama seperti (A) tetapi dengan koneksi SQLite kedua khusus pekerja latar belakang (lebih kompleks; butuh uji WAL concurrency).
 - **Keputusan pemilik:** Disetujui Pilihan A beserta 5 syarat (dicatat di `docs/adr/ADR-0023-sinkron-non-blocking-bug-0027.md`).
-- **Status:** Ditutup (diperbaiki pada branch `fix/bug-0027-sinkron-non-blocking`, diajukan lewat PR ke `main`; menunggu review dan izin merge).
+- **Status:** Ditutup (diperbaiki pada PR `#27` dan di-merge ke `main`).
+
+## BUG-0028: Error database dari pekerja sinkron latar didiamkan
+- **Gejala:** Di `jalankan_pekerja_sinkron`, pemanggilan `inti.jalankan_siklus_langkah_pendek(...)` dibungkus `catch_unwind`, tetapi kode hanya memeriksa `hasil.is_err()` (panic luar). Nilai dalam `Ok(Err(UiError))` — misalnya error database lokal (`DbError`) atau error kunci internal (`InternalLock`) — diabaikan diam-diam tanpa dicatat ke status sinkron atau diberitahukan ke pengamat.
+- **Lokasi:** `crates/ata-core/src/ui.rs` (`jalankan_pekerja_sinkron`, baris 923–928).
+- **Dampak:** **Sedang**; bila database lokal atau kunci mengalami error saat sinkronisasi latar berjalan, pengguna/layar **Status sinkron** tidak mendapat tanda error dan tidak ada catatan di `last_error_code`.
+- **Pilihan perbaikan:** (A) Tangani cabang `Ok(Err(err))`: catat kode error (mis. `DB_ERROR` / `INTERNAL_LOCK` dengan jadwal backoff) di `device_state` (tanpa membocorkan path/SQL mentah ke UI) lalu beri tahu pengamat. (B) Tambahkan juga penghitung/log diagnostic untuk laporan bug (`5.2`).
+- **Keputusan pemilik:** Dicatat dulu, **jangan diperbaiki sekarang**.
+- **Status:** Terbuka (ditunda sesuai arahan pemilik).
 
 ---
 
