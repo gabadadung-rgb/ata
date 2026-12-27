@@ -83,6 +83,14 @@ internal fun LayarTutupKasir(
                         color = AtaColors.Muted,
                         fontSize = 13.sp,
                     )
+                    if (state.openCartCount > 0uL) {
+                        Text(
+                            text = "Perhatian: ${state.openCartCount} keranjang yang masih terbuka akan dibatalkan otomatis saat tutup kasir.",
+                            color = AtaColors.ErrorText,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                     Spacer(modifier = Modifier.height(4.dp))
                     BarisNominalTabular(
                         label = "Uang dihitung",
@@ -179,6 +187,30 @@ internal fun LayarTutupKasir(
                     Text(
                         text = "Data tetap aman tersimpan di perangkat dan akan dikirim saat online.",
                         color = AtaColors.Muted,
+                        fontSize = 12.sp,
+                    )
+                }
+            }
+
+            if (state.openCartCount > 0uL) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(AtaColors.ErrorBg)
+                        .border(1.dp, AtaColors.ErrorBorder, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "Perhatian: ${state.openCartCount} keranjang masih terbuka",
+                        color = AtaColors.ErrorText,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "Keranjang yang masih terbuka akan dibatalkan otomatis saat tutup kasir. Keranjang ditahan tetap disimpan.",
+                        color = AtaColors.ErrorText,
                         fontSize = 12.sp,
                     )
                 }

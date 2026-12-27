@@ -620,7 +620,23 @@ pub fn tahan_keranjang(
     ubah_status_keranjang(db, input, StatusKeranjang::Open, StatusKeranjang::Held)
 }
 
-/// Melanjutkan keranjang yang ditahan (`held` -> `open`).
+/// Informasi perubahan harga satu produk saat keranjang `held` dilanjutkan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PerubahanHargaBarang {
+    pub product_id: [u8; PANJANG_ID],
+    pub name: String,
+    pub old_price: i64,
+    pub new_price: i64,
+}
+
+/// Hasil melanjutkan keranjang `held` beserta daftar harga yang berubah.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HasilLanjutkanKeranjang {
+    pub keranjang: InfoKeranjang,
+    pub perubahan_harga: Vec<PerubahanHargaBarang>,
+}
+
+/// Melanjutkan keranjang yang ditahan (`held` -> `open`) tanpa menyegarkan harga.
 ///
 /// # Errors
 /// Mengembalikan [`ErrorPenjualan`] jika revisi usang atau status bukan `held`.
@@ -631,15 +647,210 @@ pub fn lanjutkan_keranjang(
     ubah_status_keranjang(db, input, StatusKeranjang::Held, StatusKeranjang::Open)
 }
 
-/// Membatalkan keranjang (`open` -> `dropped`).
+/// Melanjutkan keranjang yang ditahan (`held` -> `open`) sambil menyegarkan harga aktif.
+///
+/// Bila produk menjadi nonaktif atau tidak memiliki harga aktif pada `sekarang_ms`,
+/// operasi ditolak tanpa mengubah keranjang. Bila harga berubah, diskon persen baris
+/// dan diskon persen keranjang ikut dihitung ulang.
 ///
 /// # Errors
-/// Mengembalikan [`ErrorPenjualan`] jika revisi usang atau status bukan `open`.
+/// Mengembalikan [`ErrorPenjualan`] jika revisi usang, status bukan `held`,
+/// produk nonaktif, atau harga aktif tidak ditemukan.
+pub fn lanjutkan_keranjang_segar(
+    db: &mut Database,
+    input: &InputUbahStatusKeranjang,
+    sekarang_ms: i64,
+) -> Result<HasilLanjutkanKeranjang, ErrorPenjualan> {
+    let tx = db
+        .conn_mut()
+        .transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+    let header = baca_header_keranjang_tx(&tx, &input.cart_id)?;
+    if header.state != StatusKeranjang::Held {
+        return Err(ErrorPenjualan::KeranjangBukanDitahan);
+    }
+    if header.revision != input.expected_revision {
+        return Err(ErrorPenjualan::StaleCart {
+            revisi_saat_ini: header.revision,
+            revisi_diminta: input.expected_revision,
+        });
+    }
+
+    struct BarisCekHarga {
+        line_no: i64,
+        product_id: [u8; PANJANG_ID],
+        name: String,
+        active: i64,
+        qty_milli: i64,
+        unit_price: i64,
+        discount: i64,
+        kind_str: String,
+        bps_i64: i64,
+    }
+
+    let mut daftar_baris = Vec::new();
+    {
+        let mut stmt = tx.prepare(
+            "SELECT cl.line_no, cl.product_id, p.name, p.active,
+                    cl.qty_milli, cl.unit_price, cl.discount,
+                    cl.discount_kind, cl.discount_bps
+             FROM cart_line cl
+             JOIN product p ON p.product_id = cl.product_id
+             WHERE cl.cart_id = ?1
+             ORDER BY cl.line_no ASC",
+        )?;
+        let iter = stmt.query_map([&input.cart_id[..]], |r| {
+            let line_no: i64 = r.get(0)?;
+            let product_vec: Vec<u8> = r.get(1)?;
+            let name: String = r.get(2)?;
+            let active: i64 = r.get(3)?;
+            let qty_milli: i64 = r.get(4)?;
+            let unit_price: i64 = r.get(5)?;
+            let discount: i64 = r.get(6)?;
+            let kind_str: String = r.get(7)?;
+            let bps_i64: i64 = r.get(8)?;
+            Ok((
+                line_no,
+                product_vec,
+                name,
+                active,
+                qty_milli,
+                unit_price,
+                discount,
+                kind_str,
+                bps_i64,
+            ))
+        })?;
+        for item in iter {
+            let (
+                line_no,
+                product_vec,
+                name,
+                active,
+                qty_milli,
+                unit_price,
+                discount,
+                kind_str,
+                bps_i64,
+            ) = item?;
+            daftar_baris.push(BarisCekHarga {
+                line_no,
+                product_id: slice_ke_16(&product_vec, "product_id")?,
+                name,
+                active,
+                qty_milli,
+                unit_price,
+                discount,
+                kind_str,
+                bps_i64,
+            });
+        }
+    }
+
+    let mut perubahan_harga = Vec::new();
+    let mut ada_harga_berubah = false;
+
+    for baris in &daftar_baris {
+        if baris.active == 0 {
+            return Err(ErrorPenjualan::ProdukNonaktif);
+        }
+        let harga_aktif: Option<i64> = tx
+            .query_row(
+                "SELECT amount FROM price
+                 WHERE product_id = ?1
+                   AND valid_from <= ?2
+                   AND (valid_to IS NULL OR ?2 < valid_to)
+                 ORDER BY valid_from DESC
+                 LIMIT 1",
+                (&baris.product_id[..], sekarang_ms),
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(harga_baru) = harga_aktif else {
+            return Err(ErrorPenjualan::HargaTidakDitemukan);
+        };
+
+        if harga_baru != baris.unit_price {
+            ada_harga_berubah = true;
+            let nilai_kotor_baru = hitung_nilai_baris(
+                JumlahMilli::dari_i64(baris.qty_milli),
+                Rupiah::dari_i64(harga_baru),
+            )?;
+            let jenis_diskon_baris = baca_jenis_diskon(&baris.kind_str, baris.bps_i64)?;
+            let diskon_baru = match jenis_diskon_baris {
+                JenisDiskon::PersenBps(bps) => {
+                    crate::uang::hitung_diskon(nilai_kotor_baru, Diskon::PersenBps(bps))?.nilai()
+                }
+                JenisDiskon::Nominal => baris.discount.min(nilai_kotor_baru.nilai()),
+            };
+            tx.execute(
+                "UPDATE cart_line SET unit_price = ?1, discount = ?2
+                 WHERE cart_id = ?3 AND line_no = ?4",
+                (harga_baru, diskon_baru, &input.cart_id[..], baris.line_no),
+            )?;
+            perubahan_harga.push(PerubahanHargaBarang {
+                product_id: baris.product_id,
+                name: baris.name.clone(),
+                old_price: baris.unit_price,
+                new_price: harga_baru,
+            });
+        }
+    }
+
+    if ada_harga_berubah {
+        selaraskan_diskon_keranjang(&tx, &input.cart_id, header.discount, header.jenis_diskon)?;
+    }
+
+    tx.execute(
+        "UPDATE cart SET state = 'open' WHERE cart_id = ?1",
+        [&input.cart_id[..]],
+    )?;
+    naikkan_revisi(&tx, &input.cart_id, header.revision)?;
+    let info = baca_keranjang_tx(&tx, &input.cart_id)?;
+    tx.commit()?;
+
+    Ok(HasilLanjutkanKeranjang {
+        keranjang: info,
+        perubahan_harga,
+    })
+}
+
+/// Membatalkan keranjang (`open` atau `held` -> `dropped`).
+///
+/// Pembatalan tidak memeriksa status aktif produk atau ketersediaan harga sehingga
+/// keranjang `held` tetap selalu dapat dibersihkan oleh kasir.
+///
+/// # Errors
+/// Mengembalikan [`ErrorPenjualan`] jika revisi usang atau status bukan `open`/`held`.
 pub fn batalkan_keranjang(
     db: &mut Database,
     input: &InputUbahStatusKeranjang,
 ) -> Result<InfoKeranjang, ErrorPenjualan> {
-    ubah_status_keranjang(db, input, StatusKeranjang::Open, StatusKeranjang::Dropped)
+    let tx = db
+        .conn_mut()
+        .transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+    let header = baca_header_keranjang_tx(&tx, &input.cart_id)?;
+    if !matches!(header.state, StatusKeranjang::Open | StatusKeranjang::Held) {
+        return Err(ErrorPenjualan::KeranjangTidakTerbuka {
+            status: header.state,
+        });
+    }
+    if header.revision != input.expected_revision {
+        return Err(ErrorPenjualan::StaleCart {
+            revisi_saat_ini: header.revision,
+            revisi_diminta: input.expected_revision,
+        });
+    }
+
+    tx.execute(
+        "UPDATE cart SET state = 'dropped' WHERE cart_id = ?1",
+        [&input.cart_id[..]],
+    )?;
+    naikkan_revisi(&tx, &input.cart_id, header.revision)?;
+    let info = baca_keranjang_tx(&tx, &input.cart_id)?;
+    tx.commit()?;
+    Ok(info)
 }
 
 fn ubah_status_keranjang(

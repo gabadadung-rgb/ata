@@ -141,6 +141,32 @@ internal fun LayarJual(
                 BannerError(pesanError)
             }
 
+            if (state.priceChanges.isNotEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(AtaColors.SurfaceSubtle)
+                        .border(1.dp, AtaColors.BorderStrong, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "Harga barang diperbarui:",
+                        color = AtaColors.Ink,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    state.priceChanges.forEach { ubah ->
+                        Text(
+                            text = "${ubah.name}: Rp ${formatAngkaRibuan(ubah.oldPrice)} → Rp ${formatAngkaRibuan(ubah.newPrice)}",
+                            color = AtaColors.Muted,
+                            fontSize = 12.sp,
+                        )
+                    }
+                }
+            }
+
             if (layarLebar) {
                 // Tata letak 2 kolom berdampingan untuk tablet/layar lebar.
                 Row(
