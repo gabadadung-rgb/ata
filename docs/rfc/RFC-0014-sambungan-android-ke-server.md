@@ -1,9 +1,9 @@
 # RFC-0014: Sambungan Android ke Server (Tugas `4.2b`)
 
 - **Tanggal:** 2026-12-27
-- **Status:** Usulan revisi 3 (pilihan `1A` `ed25519-dalek`, pemecahan tugas, dan unduh otomatis tanpa tombol disetujui; belum ada ADR dan belum ada kode)
-- **Arah yang disetujui pemilik:** `1A` (library Ed25519 Rust murni `ed25519-dalek` di `ata-ffi`, diaudit `cargo-deny`), `2A` (tombol "Kirim sekarang" hanya aktif bila `sync.connected == true`), `3A` (tulis RFC dulu sebelum ADR dan kode), serta **unduh data otomatis tanpa tombol**
-- **Terkait:** `docs/ROADMAP.md` tugas `4.2b`, `docs/adr/ADR-0017-daftar-perangkat.md`, `docs/adr/ADR-0020-unduh-data-kasir.md`, `docs/adr/ADR-0022-kirim-antrean-dan-status-sinkron.md`, `docs/adr/ADR-0023-sinkron-non-blocking-bug-0027.md`, `docs/BUG.md` (`BUG-0002`, `BUG-0003`, `BUG-0011`, `BUG-0026`, `BUG-0028`)
+- **Status:** Disetujui dengan 1 syarat (dituangkan ke `docs/adr/ADR-0024-sambungan-android-ke-server.md`)
+- **Arah yang disetujui pemilik:** `1A` (library Ed25519 Rust murni `ed25519-dalek` di `ata-ffi`, diaudit `cargo-deny`), `2A` (tombol "Kirim sekarang" hanya aktif bila `sync.connected == true`), `3A` (tulis RFC dulu sebelum ADR dan kode), **unduh data otomatis tanpa tombol**, serta **syarat migrasi `0007` `DEFAULT 1`** (`simpan_identitas_perangkat` menulis `initial_sync_done = 0` secara eksplisit + tes database lama tetap bisa login & berjualan sesudah migrasi)
+- **Terkait:** `docs/ROADMAP.md` tugas `4.2b`, `docs/adr/ADR-0017-daftar-perangkat.md`, `docs/adr/ADR-0020-unduh-data-kasir.md`, `docs/adr/ADR-0022-kirim-antrean-dan-status-sinkron.md`, `docs/adr/ADR-0023-sinkron-non-blocking-bug-0027.md`, `docs/adr/ADR-0024-sambungan-android-ke-server.md`, `docs/BUG.md` (`BUG-0002`, `BUG-0003`, `BUG-0011`, `BUG-0026`, `BUG-0028`)
 
 ## Masalah
 Tugas `4.2` dan `BUG-0027` sudah selesai di sisi `ata-core`, `ata-server`, dan layar jujur `LayarStatusSinkron.kt`, tetapi HP Android belum bisa mendaftar dan mengirim/mengunduh ke server sungguhan. RFC ini merinci seluruh alur bootstrap server, pendaftaran HP, pemulihan saat mati mendadak, unduhan data otomatis non-blocking, perilaku harga saat keranjang terisi, serta pemecahan tugas kecil `4.2b.0`–`4.2b.5`.
@@ -40,9 +40,10 @@ Perilaku ini mengikuti kode yang sudah ada di `crates/ata-core/src/penjualan.rs`
 ### 2. Tahan penjualan sampai unduhan awal lengkap (`has_more == false`)
 - Tambah migrasi lokal baru **`crates/ata-core/migrations/0007_initial_sync_done.sql`** (migrasi `0001`–`0006` tidak diubah):
   ```sql
-  ALTER TABLE device_state ADD COLUMN initial_sync_done INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE device_state ADD COLUMN initial_sync_done INTEGER NOT NULL DEFAULT 1;
   ```
-- `simpan_identitas_perangkat` menulis `initial_sync_done = 0`.
+- **Syarat pemilik:** memakai `DEFAULT 1` agar database lama yang sudah punya `device_state` tetap bisa login dan berjualan sesudah migrasi (tidak merusak tes lama). Wajib ada tes baru untuk membuktikan hal tersebut; tes lama tidak boleh diubah.
+- `simpan_identitas_perangkat` menulis **`initial_sync_done = 0`** secara eksplisit.
 - `isi_data_contoh_dev` menyetel `initial_sync_done = 1` agar mode contoh offline tetap langsung dapat dipakai.
 - Saat unduhan awal menerima halaman terakhir dengan **`has_more == false`** (dalam transaksi SQLite yang sama dengan `terapkan_paket_unduh`), `ata-core` menyetel `initial_sync_done = 1`.
 - Selama `initial_sync_done == 0`, `ata-core` menolak `Login`, `OpenSession`, `AddItem`, dan `PayCash` dengan `UiErrorCode::DeviceNotReady`, dan UI menampilkan layar **"Menyiapkan data toko..."** (dengan progres halaman/jumlah perubahan serta pemberitahuan bahwa aplikasi akan mencoba lagi otomatis bila jaringan putus — tanpa tombol unduh manual).
