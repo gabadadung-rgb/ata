@@ -494,22 +494,18 @@ fn pengamat_memanggil_dispatch_tidak_deadlock() {
 fn pengamat_tidak_menerima_state_lama_setelah_baru() {
     use ata_core::ui::{PengamatState, ViewState};
 
-    struct PengamatBalapan {
+    struct PengamatPenahan {
         masuk_pertama_tx: Mutex<Option<mpsc::Sender<()>>>,
         lepas_pertama_rx: Mutex<mpsc::Receiver<()>>,
-        jumlah_baris: Mutex<Vec<i64>>,
     }
 
-    impl PengamatState for PengamatBalapan {
+    impl PengamatState for PengamatPenahan {
         fn saat_berubah(&self, state: ViewState) {
             let total_qty: i64 = state
                 .cart
                 .as_ref()
                 .map(|c| c.lines.iter().map(|l| l.qty_milli).sum())
                 .unwrap_or(0);
-            if let Ok(mut g) = self.jumlah_baris.lock() {
-                g.push(total_qty);
-            }
             if total_qty == 1_000
                 && let Ok(mut slot) = self.masuk_pertama_tx.lock()
                 && let Some(tx) = slot.take()
@@ -522,17 +518,37 @@ fn pengamat_tidak_menerima_state_lama_setelah_baru() {
         }
     }
 
+    struct PengamatPencatat {
+        urutan_qty: Mutex<Vec<i64>>,
+    }
+
+    impl PengamatState for PengamatPencatat {
+        fn saat_berubah(&self, state: ViewState) {
+            let total_qty: i64 = state
+                .cart
+                .as_ref()
+                .map(|c| c.lines.iter().map(|l| l.qty_milli).sum())
+                .unwrap_or(0);
+            if let Ok(mut g) = self.urutan_qty.lock() {
+                g.push(total_qty);
+            }
+        }
+    }
+
     let mesin = siapkan_mesin_siap_jual();
     let (masuk_tx, masuk_rx) = mpsc::channel();
     let (lepas_tx, lepas_rx) = mpsc::channel();
-    let obs = Arc::new(PengamatBalapan {
+    let obs1 = Arc::new(PengamatPenahan {
         masuk_pertama_tx: Mutex::new(Some(masuk_tx)),
         lepas_pertama_rx: Mutex::new(lepas_rx),
-        jumlah_baris: Mutex::new(Vec::new()),
     });
-    let _sub = mesin.subscribe(obs.clone());
+    let obs2 = Arc::new(PengamatPencatat {
+        urutan_qty: Mutex::new(Vec::new()),
+    });
+    let _sub1 = mesin.subscribe(obs1);
+    let _sub2 = mesin.subscribe(obs2.clone());
 
-    // Thread A menambah item ke-1 (qty 1000) dan tertahan di dalam callback pengamat.
+    // Thread A menambah item ke-1 (qty 1000) dan tertahan di obs1 SEBELUM mengirim ke obs2.
     let mesin_a = Arc::clone(&mesin);
     let t_a = thread::spawn(move || {
         let _ = mesin_a.dispatch(Action::AddItem {
@@ -543,7 +559,9 @@ fn pengamat_tidak_menerima_state_lama_setelah_baru() {
 
     masuk_rx.recv_timeout(Duration::from_secs(1)).unwrap();
 
-    // Thread B menambah qty 2000 (total 3000, state lebih baru) saat thread A masih di callback!
+    // Thread B menambah qty 2000 (total 3000) saat thread A masih tertahan di obs1.
+    // Tanpa pengaman sedang_kirim, thread B akan langsung mengirim 3000 ke obs2 lebih dulu,
+    // lalu thread A melepas obs1 dan mengirim 1000 ke obs2 -> urutan [3000, 1000] (GAGAL).
     let mesin_b = Arc::clone(&mesin);
     let t_b = thread::spawn(move || {
         let _ = mesin_b.dispatch(Action::AddItem {
@@ -551,27 +569,19 @@ fn pengamat_tidak_menerima_state_lama_setelah_baru() {
             qty_milli: 2_000,
         });
     });
-    // Beri kesempatan thread B mendaftarkan state barunya sebelum thread A melepas callback.
+    // Beri waktu thread B menyelesaikan dispatch (atau mencoba mengirim ke obs2).
     thread::sleep(Duration::from_millis(40));
     let _ = lepas_tx.send(());
     let _ = t_a.join();
     let _ = t_b.join();
 
-    let urutan = obs
-        .jumlah_baris
+    let urutan = obs2
+        .urutan_qty
         .lock()
         .map(|g| g.clone())
         .unwrap_or_default();
     assert!(!urutan.is_empty());
-    // Tidak boleh pernah mundur (mis. menerima 3000 lalu 1000).
-    for pasangan in urutan.windows(2) {
-        assert!(
-            pasangan[0] <= pasangan[1],
-            "pengamat menerima state lama setelah baru: {:?}",
-            urutan
-        );
-    }
-    assert_eq!(urutan.last().copied(), Some(3_000));
+    assert_eq!(urutan, vec![1_000, 3_000]);
 }
 
 struct PengirimPanicSekali {
@@ -647,12 +657,25 @@ fn pekerja_tetap_hidup_setelah_pengirim_panic() {
     let s1 = mesin.state_saat_ini().unwrap();
     assert_eq!(s1.sync.last_error_code.as_deref(), Some("SENDER_PANIC"));
 
-    // Majukan jam melewati jadwal backoff, lalu picu siklus kedua lewat pekerja latar.
+    // Majukan jam melewati jadwal backoff, lalu picu siklus kedua lewat PayCash (hanya pekerja latar!).
     jam.maju(10_000);
-    let _ = mesin.picu_sinkron(PemicuSinkron::Berkala).unwrap();
+    let s_jual2 = mesin
+        .dispatch(Action::AddItem {
+            product_id: PRODUCT_ID,
+            qty_milli: 1_000,
+        })
+        .unwrap();
+    let cart2 = s_jual2.cart.unwrap();
+    let _ = mesin
+        .dispatch(Action::PayCash {
+            cart_id: cart2.cart_id,
+            revision: cart2.revision,
+            paid: 10_000,
+        })
+        .unwrap();
     assert!(mesin.tunggu_sinkron_selesai(Duration::from_secs(2)));
     let s2 = mesin.state_saat_ini().unwrap();
-    assert_eq!(s2.sync.sent_seq, 2);
+    assert_eq!(s2.sync.sent_seq, 3);
     assert_eq!(s2.sync.unsent_count, 0);
 }
 
@@ -678,4 +701,102 @@ fn sinkron_berjalan_lepas_jika_pengirim_panic() {
         ata_core::sinkron_naik::StatusHasilSinkron::DilewatiSedangBerjalan
     );
     assert_eq!(r.sent_seq, 1);
+}
+
+#[test]
+fn drop_saat_kirim_perintah_tidak_memanggil_pengamat() {
+    use ata_core::ui::{PengamatState, ViewState};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct PengirimTahanKirim {
+        masuk_tx: Mutex<Option<mpsc::Sender<()>>>,
+        lepas_rx: Mutex<mpsc::Receiver<()>>,
+        sudah_tahan: std::sync::atomic::AtomicBool,
+    }
+
+    impl PengirimSinkron for PengirimTahanKirim {
+        fn tanya_status(
+            &self,
+            _tenant_id: &[u8; 16],
+            device_id: &[u8; 16],
+        ) -> Result<BalasanStatusServer, ErrorKirim> {
+            Ok(BalasanStatusServer {
+                device_id: *device_id,
+                status: StatusPerangkatServer::Active,
+                last_seq: 0,
+                durable_seq: 0,
+            })
+        }
+
+        fn kirim_perintah(&self, perintah: &PerintahKirim) -> Result<BalasanKirim, ErrorKirim> {
+            if self
+                .sudah_tahan
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                if let Ok(mut slot) = self.masuk_tx.lock()
+                    && let Some(tx) = slot.take()
+                {
+                    let _ = tx.send(());
+                }
+                if let Ok(rx) = self.lepas_rx.lock() {
+                    let _ = rx.recv_timeout(Duration::from_secs(2));
+                }
+            }
+            Ok(BalasanKirim {
+                status: StatusBalasanServer::Accepted,
+                last_seq: perintah.device_seq,
+                durable_seq: 0,
+                detail: None,
+            })
+        }
+    }
+
+    struct PengamatHitung(Arc<AtomicUsize>);
+    impl PengamatState for PengamatHitung {
+        fn saat_berubah(&self, _state: ViewState) {
+            self.0.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    let mesin = Arc::try_unwrap(siapkan_mesin_siap_jual()).ok().unwrap();
+    let hitungan = Arc::new(AtomicUsize::new(0));
+    let _sub = mesin.subscribe(Arc::new(PengamatHitung(Arc::clone(&hitungan))));
+
+    let (masuk_tx, masuk_rx) = mpsc::channel();
+    let (lepas_tx, lepas_rx) = mpsc::channel();
+    mesin.pasang_pengirim_sinkron(Arc::new(PengirimTahanKirim {
+        masuk_tx: Mutex::new(Some(masuk_tx)),
+        lepas_rx: Mutex::new(lepas_rx),
+        sudah_tahan: std::sync::atomic::AtomicBool::new(false),
+    }));
+
+    let s_jual = mesin
+        .dispatch(Action::AddItem {
+            product_id: PRODUCT_ID,
+            qty_milli: 1_000,
+        })
+        .unwrap();
+    let cart = s_jual.cart.unwrap();
+    let _ = mesin
+        .dispatch(Action::PayCash {
+            cart_id: cart.cart_id,
+            revision: cart.revision,
+            paid: 10_000,
+        })
+        .unwrap();
+
+    // Tunggu pekerja benar-benar berada di dalam kirim_perintah.
+    masuk_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+
+    let sebelum_drop = hitungan.load(Ordering::Acquire);
+    drop(mesin);
+    let _ = lepas_tx.send(());
+    thread::sleep(Duration::from_millis(80));
+    let sesudah_drop = hitungan.load(Ordering::Acquire);
+
+    assert_eq!(
+        sesudah_drop, sebelum_drop,
+        "pengamat masih dipanggil setelah MesinKasir di-drop (sebelum={sebelum_drop}, sesudah={sesudah_drop})"
+    );
 }

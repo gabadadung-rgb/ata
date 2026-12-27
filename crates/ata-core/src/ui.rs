@@ -754,12 +754,30 @@ impl IntiMesin {
 
         for perintah in batch {
             if self.sedang_berhenti() {
-                break;
+                return Ok(RingkasanSinkron {
+                    status: StatusHasilSinkron::DilewatiOffline,
+                    terkirim: kemajuan.terkirim,
+                    sent_seq: kemajuan.sent_seq,
+                    durable_seq: kemajuan.durable_seq,
+                    dibuang: kemajuan.dibuang,
+                    held_status: None,
+                    last_error_code: None,
+                    next_retry_at_ms: None,
+                });
             }
             // Panggilan jaringan 2: TANPA memegang kunci self.dalam.
             let hasil_balasan = pengirim.kirim_perintah(&perintah);
             if self.sedang_berhenti() {
-                break;
+                return Ok(RingkasanSinkron {
+                    status: StatusHasilSinkron::DilewatiOffline,
+                    terkirim: kemajuan.terkirim,
+                    sent_seq: kemajuan.sent_seq,
+                    durable_seq: kemajuan.durable_seq,
+                    dibuang: kemajuan.dibuang,
+                    held_status: None,
+                    last_error_code: None,
+                    next_retry_at_ms: None,
+                });
             }
 
             // Langkah 3: kunci DB singkat untuk menerapkan balasan satu perintah.
@@ -791,14 +809,30 @@ impl IntiMesin {
                 }
             };
             if let Some((ringkasan, seq, state)) = langkah {
-                if let Ok(s) = state {
+                if !self.sedang_berhenti()
+                    && let Ok(s) = state
+                {
                     self.kirim_ke_pengamat(seq, &s);
                 }
                 return Ok(ringkasan);
             }
         }
 
-        if let Ok((seq, state)) = self.naikkan_seq_dan_snapshot() {
+        if self.sedang_berhenti() {
+            return Ok(RingkasanSinkron {
+                status: StatusHasilSinkron::DilewatiOffline,
+                terkirim: kemajuan.terkirim,
+                sent_seq: kemajuan.sent_seq,
+                durable_seq: kemajuan.durable_seq,
+                dibuang: kemajuan.dibuang,
+                held_status: None,
+                last_error_code: None,
+                next_retry_at_ms: None,
+            });
+        }
+        if let Ok((seq, state)) = self.naikkan_seq_dan_snapshot()
+            && !self.sedang_berhenti()
+        {
             self.kirim_ke_pengamat(seq, &state);
         }
         Ok(RingkasanSinkron {
@@ -990,9 +1024,15 @@ impl MesinKasir {
             id_gen,
         });
         let inti_pekerja = Arc::clone(&inti);
-        let _ = thread::Builder::new()
+        thread::Builder::new()
             .name("ata-sync-worker".to_owned())
-            .spawn(move || jalankan_pekerja_sinkron(inti_pekerja));
+            .spawn(move || jalankan_pekerja_sinkron(inti_pekerja))
+            .map_err(|e| {
+                UiError::dengan_detail(
+                    UiErrorCode::DeviceNotReady,
+                    format!("gagal membuat thread pekerja sinkronisasi: {e}"),
+                )
+            })?;
         Ok(Self { inti })
     }
 
