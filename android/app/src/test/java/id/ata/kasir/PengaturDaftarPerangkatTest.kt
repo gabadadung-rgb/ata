@@ -501,7 +501,15 @@ class PengaturDaftarPerangkatTest {
                 baseUrl = url,
                 timeoutSambungMs = 1_000,
                 timeoutBacaMs = 1_000,
-                pembuatKoneksi = { _ -> throw java.net.UnknownHostException("uji") },
+                pembuatKoneksi = { target ->
+                    object : java.net.HttpURLConnection(target) {
+                        override fun connect() {
+                            throw java.net.UnknownHostException("uji")
+                        }
+                        override fun disconnect() {}
+                        override fun usingProxy(): Boolean = false
+                    }
+                },
             )
         }
         var kenaPastiBelumTerkirim = false
