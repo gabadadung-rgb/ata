@@ -66,7 +66,7 @@ internal fun LayarPilihanAwal(
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                text = "Mode contoh memakai database terpisah sehingga data toko asli tidak pernah tercampur.",
+                text = "Data latihan disimpan terpisah sehingga data toko asli tidak pernah tercampur.",
                 color = AtaColors.Muted,
                 fontSize = 14.sp,
                 lineHeight = 20.sp,
@@ -90,7 +90,7 @@ internal fun LayarPilihanAwal(
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = "Daftarkan perangkat ini dengan memindai QR dari server toko (ata_toko.db).",
+                    text = "Hubungkan HP ini dengan memindai kode dari admin toko.",
                     color = AtaColors.Muted,
                     fontSize = 13.sp,
                     lineHeight = 19.sp,
@@ -126,13 +126,13 @@ internal fun LayarPilihanAwal(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    text = "Mode Contoh (Offline)",
+                    text = "Mode Latihan",
                     color = AtaColors.Ink,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = "Khusus build debug untuk mencoba layar kasir tanpa server (ata.db).",
+                    text = "Untuk mencoba layar kasir tanpa terhubung ke toko.",
                     color = AtaColors.Muted,
                     fontSize = 13.sp,
                     lineHeight = 19.sp,
@@ -146,7 +146,7 @@ internal fun LayarPilihanAwal(
                         .height(48.dp),
                 ) {
                     Text(
-                        text = "Buka Mode Contoh",
+                        text = "Buka Mode Latihan",
                         color = AtaColors.Ink,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Medium,
@@ -157,7 +157,7 @@ internal fun LayarPilihanAwal(
 
         Spacer(modifier = Modifier.weight(1f))
         Text(
-            text = "Ata Core v$versiCore · Build Debug",
+            text = "Versi aplikasi $versiCore",
             color = AtaColors.SubtleText,
             fontSize = 12.sp,
         )
@@ -225,11 +225,6 @@ internal fun LayarDaftarPerangkat(
                             .border(1.dp, AtaColors.Border, RoundedCornerShape(10.dp))
                             .padding(12.dp),
                     )
-                    Text(
-                        text = "ID Toko: ${calonQr.tenantId}",
-                        color = AtaColors.SubtleText,
-                        fontSize = 12.sp,
-                    )
                 }
             },
             confirmButton = {
@@ -270,7 +265,7 @@ internal fun LayarDaftarPerangkat(
             fontWeight = FontWeight.SemiBold,
         )
         Text(
-            text = "Pindai QR pendaftaran dari admin toko, atau tempel satu baris teks pendaftaran sebagai cadangan.",
+            text = "Pindai kode dari admin toko, atau tempel kodenya di bawah. Kode didapat dari admin toko.",
             color = AtaColors.Muted,
             fontSize = 13.sp,
             lineHeight = 19.sp,
@@ -301,7 +296,7 @@ internal fun LayarDaftarPerangkat(
                         color = AtaColors.Charcoal,
                     )
                     Text(
-                        text = "Sedang mendaftarkan perangkat ke server...",
+                        text = "Sedang menghubungkan HP ke toko...",
                         color = AtaColors.Ink,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
@@ -323,7 +318,7 @@ internal fun LayarDaftarPerangkat(
                 .height(50.dp),
         ) {
             Text(
-                text = "Pindai QR Pendaftaran",
+                text = "Pindai Kode Pendaftaran",
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Medium,
             )
@@ -340,7 +335,7 @@ internal fun LayarDaftarPerangkat(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    text = "Cadangan: tempel teks pendaftaran",
+                    text = "Atau tempel kode pendaftaran",
                     color = AtaColors.Ink,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -349,7 +344,7 @@ internal fun LayarDaftarPerangkat(
                     value = state.teksManual,
                     onValueChange = onUbahTeksManual,
                     enabled = !state.sedangMendaftar,
-                    label = { Text("Teks JSON pendaftaran") },
+                    label = { Text("Tempel kode pendaftaran") },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = AtaColors.Charcoal,
@@ -394,7 +389,7 @@ internal fun LayarDaftarPerangkat(
 
         Spacer(modifier = Modifier.weight(1f))
         Text(
-            text = "Ata Core v$versiCore",
+            text = "Versi aplikasi $versiCore",
             color = AtaColors.SubtleText,
             fontSize = 12.sp,
         )
@@ -566,7 +561,7 @@ internal fun LayarPemulihanStatusToko(
             },
             text = {
                 Text(
-                    text = "Database lokal tidak dihapus. Jika sebelumnya Anda sempat mencoba mendaftar, minta kode daftar baru dari admin.",
+                    text = "Data di HP tidak dihapus. Jika sebelumnya Anda sempat mencoba mendaftar, minta kode daftar baru dari admin toko.",
                     color = AtaColors.Muted,
                     fontSize = 13.sp,
                     lineHeight = 19.sp,
@@ -603,7 +598,7 @@ internal fun LayarPemulihanStatusToko(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Text(
-            text = "Status Pendaftaran Perlu Dipulihkan",
+            text = "Pengaturan Perlu Dipulihkan",
             color = AtaColors.Ink,
             fontSize = 21.sp,
             fontWeight = FontWeight.SemiBold,
@@ -642,13 +637,13 @@ internal fun LayarPemulihanStatusToko(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
-                        text = "Isi ulang alamat server toko",
+                        text = "Isi ulang alamat toko",
                         color = AtaColors.Ink,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = "Masukkan hanya alamat server HTTPS resmi milik toko Anda. Tidak perlu kode daftar baru.",
+                        text = "Masukkan hanya alamat toko resmi milik Anda. Tidak perlu kode daftar baru.",
                         color = AtaColors.Muted,
                         fontSize = 13.sp,
                         lineHeight = 19.sp,
@@ -657,7 +652,7 @@ internal fun LayarPemulihanStatusToko(
                         value = state.inputUrl,
                         onValueChange = onUbahInputUrl,
                         enabled = !state.sedangMemproses,
-                        label = { Text("https://toko.contoh.id") },
+                        label = { Text("Alamat toko (awalan https://)") },
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = AtaColors.Charcoal,

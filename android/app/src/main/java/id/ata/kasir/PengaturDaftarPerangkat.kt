@@ -177,7 +177,7 @@ class PengaturDaftarPerangkat(
             KlienSinkronHttps.validasiBaseUrlHttps(urlMentah)
         } catch (_: IllegalArgumentException) {
             return HasilPulihkanUrlServer.Gagal(
-                "Alamat server harus valid dan diawali https://.",
+                "Alamat toko belum benar. Pastikan diawali https://.",
             )
         }
         return try {
@@ -250,7 +250,7 @@ class PengaturDaftarPerangkat(
             penyimpanSeed.buatDanSimpanSeedBaru()
         } catch (_: Throwable) {
             return HasilDaftarPerangkat.GagalBolehUlangQr(
-                "Gagal membuat dan menyimpan kunci perangkat. Periksa penyimpanan HP lalu coba lagi dengan QR yang sama.",
+                "Gagal menyiapkan keamanan HP. Periksa ruang penyimpanan lalu coba lagi dengan kode yang sama.",
             )
         }
         val bukti = try {
@@ -268,11 +268,11 @@ class PengaturDaftarPerangkat(
             val kembaliBelum = kembalikanStatusBelumDenganAman(qr.serverUrl)
             return if (kembaliBelum) {
                 HasilDaftarPerangkat.GagalBolehUlangQr(
-                    "Gagal menyiapkan bukti kunci perangkat. Anda dapat mencoba ulang QR yang sama.",
+                    "Gagal menyiapkan pendaftaran. Anda bisa mencoba lagi dengan kode yang sama.",
                 )
             } else {
                 HasilDaftarPerangkat.GagalMintaKodeBaru(
-                    "Gagal menyiapkan bukti kunci dan memperbarui status lokal. Periksa penyimpanan HP, lalu minta kode daftar baru dari admin.",
+                    "Gagal menyiapkan pendaftaran. Periksa ruang penyimpanan HP, lalu minta kode baru dari admin toko.",
                 )
             }
         } finally {
@@ -291,49 +291,49 @@ class PengaturDaftarPerangkat(
         } catch (e: ErrorDaftar.PastiBelumTerkirim) {
             return hasilGagalKembaliBelum(
                 url = qr.serverUrl,
-                pesanJikaBelum = "Tidak dapat terhubung ke server sebelum permintaan terkirim. QR yang sama boleh dicoba lagi.",
+                pesanJikaBelum = "Tidak dapat terhubung ke toko. Kode yang sama masih boleh dicoba lagi.",
                 bolehUlangQr = true,
             )
         } catch (e: ErrorDaftar.PermintaanTidakValid) {
             return hasilGagalKembaliBelum(
                 url = qr.serverUrl,
-                pesanJikaBelum = "Permintaan pendaftaran ditolak server. Periksa QR lalu coba kembali.",
+                pesanJikaBelum = "Pendaftaran ditolak. Periksa kode lalu coba lagi.",
                 bolehUlangQr = true,
             )
         } catch (e: ErrorDaftar.BuktiTidakValid) {
             return hasilGagalKembaliBelum(
                 url = qr.serverUrl,
-                pesanJikaBelum = "Verifikasi kunci perangkat gagal. Silakan periksa dan coba kembali.",
+                pesanJikaBelum = "Pendaftaran belum bisa diverifikasi. Silakan coba lagi.",
                 bolehUlangQr = true,
             )
         } catch (_: ErrorDaftar.KodeTidakDitemukan) {
             return hasilGagalKembaliBelum(
                 url = qr.serverUrl,
-                pesanJikaBelum = "Kode daftar tidak ditemukan. Minta kode daftar baru dari admin.",
+                pesanJikaBelum = "Kode tidak ditemukan. Minta kode baru dari admin toko.",
                 bolehUlangQr = false,
             )
         } catch (_: ErrorDaftar.KodeSudahDipakai) {
             return hasilGagalKembaliBelum(
                 url = qr.serverUrl,
-                pesanJikaBelum = "Kode daftar sudah pernah dipakai. Minta kode daftar baru dari admin.",
+                pesanJikaBelum = "Kode sudah pernah dipakai. Minta kode baru dari admin toko.",
                 bolehUlangQr = false,
             )
         } catch (_: ErrorDaftar.KonflikPerangkat) {
             return hasilGagalKembaliBelum(
                 url = qr.serverUrl,
-                pesanJikaBelum = "Kode perangkat atau kunci perangkat bentrok di server. Hubungi admin untuk kode baru.",
+                pesanJikaBelum = "Data HP ini bentrok dengan perangkat lain. Minta kode baru dari admin toko.",
                 bolehUlangQr = false,
             )
         } catch (_: ErrorDaftar.KodeKedaluwarsa) {
             return hasilGagalKembaliBelum(
                 url = qr.serverUrl,
-                pesanJikaBelum = "Kode daftar sudah kedaluwarsa. Minta kode daftar baru dari admin.",
+                pesanJikaBelum = "Kode sudah habis masa berlakunya. Minta kode baru dari admin toko.",
                 bolehUlangQr = false,
             )
         } catch (_: ErrorDaftar.KodeDicabut) {
             return hasilGagalKembaliBelum(
                 url = qr.serverUrl,
-                pesanJikaBelum = "Kode daftar sudah dicabut. Minta kode daftar baru dari admin.",
+                pesanJikaBelum = "Kode sudah dibatalkan. Minta kode baru dari admin toko.",
                 bolehUlangQr = false,
             )
         } catch (_: ErrorDaftar.TidakPasti) {

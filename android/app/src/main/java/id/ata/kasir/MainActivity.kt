@@ -232,7 +232,12 @@ class MainActivity : ComponentActivity() {
                                         FfiScreen.BUKA_KASIR,
                                         FfiScreen.JUAL,
                                         -> {
-                                            if (s.bolehKembaliKePilihanAwal) {
+                                            if (
+                                                PengaturStateLayarKasir.tombolKembaliHpKePilihanAwal(
+                                                    screen = s.viewState.screen,
+                                                    bolehKembaliKePilihanAwal = s.bolehKembaliKePilihanAwal,
+                                                )
+                                            ) {
                                                 viewModel.kembaliKePilihanAwal()
                                             } else {
                                                 moveTaskToBack(true)
@@ -255,7 +260,7 @@ class MainActivity : ComponentActivity() {
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Text(
-                                            text = "Mode Contoh (Debug)",
+                                            text = "Mode Latihan",
                                             color = AtaColors.Muted,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Medium,
