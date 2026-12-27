@@ -111,14 +111,14 @@ internal fun LayarStatusSinkron(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
-                .background(AtaColors.Surface)
+                .background(AtaColors.White)
                 .border(1.dp, AtaColors.Border, RoundedCornerShape(12.dp))
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             PillStatus(
                 teks = teksKoneksi,
-                warnaBg = AtaColors.SurfaceSubtle,
+                warnaBg = AtaColors.WhiteSubtle,
                 warnaBorder = if (sync.heldStatus != null) AtaColors.BorderStrong else AtaColors.Border,
                 warnaTeks = AtaColors.Ink,
                 warnaTitik = if (sync.online) AtaColors.Accent else AtaColors.OfflineDot,
@@ -153,7 +153,7 @@ internal fun LayarStatusSinkron(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
-                .background(AtaColors.Surface)
+                .background(AtaColors.White)
                 .border(1.dp, AtaColors.Border, RoundedCornerShape(12.dp))
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
