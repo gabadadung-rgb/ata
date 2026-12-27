@@ -361,7 +361,8 @@ pub fn tambah_barang(
     let baris_lama: Option<(i64, i64)> = tx
         .query_row(
             "SELECT line_no, qty_milli FROM cart_line
-             WHERE cart_id = ?1 AND product_id = ?2 AND unit_price = ?3 AND discount = 0
+             WHERE cart_id = ?1 AND product_id = ?2 AND unit_price = ?3
+               AND discount = 0 AND discount_kind = 'nominal'
              ORDER BY line_no ASC
              LIMIT 1",
             (&input.cart_id[..], &input.product_id[..], unit_price),
@@ -407,6 +408,7 @@ pub fn tambah_barang(
         )?;
     }
 
+    selaraskan_diskon_keranjang(&tx, &input.cart_id, header.discount, header.jenis_diskon)?;
     naikkan_revisi(&tx, &input.cart_id, header.revision)?;
     let info = baca_keranjang_tx(&tx, &input.cart_id)?;
     tx.commit()?;
@@ -435,14 +437,15 @@ pub fn ubah_jumlah_baris(
     let header = baca_header_keranjang_tx(&tx, &input.cart_id)?;
     pastikan_open_dan_revisi(&header, input.expected_revision)?;
 
-    let baris_lama: Option<(i64, i64)> = tx
+    let baris_lama: Option<(i64, i64, String, i64)> = tx
         .query_row(
-            "SELECT unit_price, discount FROM cart_line WHERE cart_id = ?1 AND line_no = ?2",
+            "SELECT unit_price, discount, discount_kind, discount_bps
+             FROM cart_line WHERE cart_id = ?1 AND line_no = ?2",
             (&input.cart_id[..], input.line_no),
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()?;
-    let Some((unit_price, diskon_lama)) = baris_lama else {
+    let Some((unit_price, diskon_lama, kind_str, bps_i64)) = baris_lama else {
         return Err(ErrorPenjualan::BarisTidakDitemukan {
             line_no: input.line_no,
         });
@@ -452,8 +455,14 @@ pub fn ubah_jumlah_baris(
         JumlahMilli::dari_i64(input.qty_milli),
         Rupiah::dari_i64(unit_price),
     )?;
-    // Jika diskon baris lama kini melebihi nilai baris baru, batasi ke nilai baris baru.
-    let diskon_baru = diskon_lama.min(nilai_kotor_baru.nilai());
+    let jenis_diskon_baris = baca_jenis_diskon(&kind_str, bps_i64)?;
+    let diskon_baru = match jenis_diskon_baris {
+        JenisDiskon::PersenBps(bps) => {
+            crate::uang::hitung_diskon(nilai_kotor_baru, Diskon::PersenBps(bps))?.nilai()
+        }
+        // Untuk diskon nominal, bila melebihi nilai baris baru, batasi ke nilai baris baru.
+        JenisDiskon::Nominal => diskon_lama.min(nilai_kotor_baru.nilai()),
+    };
 
     tx.execute(
         "UPDATE cart_line SET qty_milli = ?1, discount = ?2
@@ -466,7 +475,7 @@ pub fn ubah_jumlah_baris(
         ),
     )?;
 
-    selaraskan_diskon_keranjang(&tx, &input.cart_id, header.discount)?;
+    selaraskan_diskon_keranjang(&tx, &input.cart_id, header.discount, header.jenis_diskon)?;
     naikkan_revisi(&tx, &input.cart_id, header.revision)?;
     let info = baca_keranjang_tx(&tx, &input.cart_id)?;
     tx.commit()?;
@@ -499,7 +508,7 @@ pub fn hapus_baris(
         });
     }
 
-    selaraskan_diskon_keranjang(&tx, &input.cart_id, header.discount)?;
+    selaraskan_diskon_keranjang(&tx, &input.cart_id, header.discount, header.jenis_diskon)?;
     naikkan_revisi(&tx, &input.cart_id, header.revision)?;
     let info = baca_keranjang_tx(&tx, &input.cart_id)?;
     tx.commit()?;
@@ -540,13 +549,22 @@ pub fn atur_diskon_baris(
         Rupiah::dari_i64(unit_price),
     )?;
     let nilai_diskon = crate::uang::hitung_diskon(nilai_kotor, input.diskon)?;
+    let (discount_kind, discount_bps) = encode_jenis_diskon(input.diskon);
 
     tx.execute(
-        "UPDATE cart_line SET discount = ?1 WHERE cart_id = ?2 AND line_no = ?3",
-        (nilai_diskon.nilai(), &input.cart_id[..], input.line_no),
+        "UPDATE cart_line
+         SET discount = ?1, discount_kind = ?2, discount_bps = ?3
+         WHERE cart_id = ?4 AND line_no = ?5",
+        (
+            nilai_diskon.nilai(),
+            discount_kind,
+            discount_bps,
+            &input.cart_id[..],
+            input.line_no,
+        ),
     )?;
 
-    selaraskan_diskon_keranjang(&tx, &input.cart_id, header.discount)?;
+    selaraskan_diskon_keranjang(&tx, &input.cart_id, header.discount, header.jenis_diskon)?;
     naikkan_revisi(&tx, &input.cart_id, header.revision)?;
     let info = baca_keranjang_tx(&tx, &input.cart_id)?;
     tx.commit()?;
@@ -573,10 +591,16 @@ pub fn atur_diskon_keranjang(
     let ringkasan_sebelum = hitung_total_dari_baris(&lines, 0)?;
     let nilai_diskon =
         crate::uang::hitung_diskon(ringkasan_sebelum.setelah_diskon_baris, input.diskon)?;
+    let (discount_kind, discount_bps) = encode_jenis_diskon(input.diskon);
 
     tx.execute(
-        "UPDATE cart SET discount = ?1 WHERE cart_id = ?2",
-        (nilai_diskon.nilai(), &input.cart_id[..]),
+        "UPDATE cart SET discount = ?1, discount_kind = ?2, discount_bps = ?3 WHERE cart_id = ?4",
+        (
+            nilai_diskon.nilai(),
+            discount_kind,
+            discount_bps,
+            &input.cart_id[..],
+        ),
     )?;
 
     naikkan_revisi(&tx, &input.cart_id, header.revision)?;
@@ -840,12 +864,46 @@ pub fn bayar_tunai(
     })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum JenisDiskon {
+    Nominal,
+    PersenBps(u16),
+}
+
+const fn encode_jenis_diskon(diskon: Diskon) -> (&'static str, i64) {
+    match diskon {
+        Diskon::Nominal(_) => ("nominal", 0),
+        Diskon::PersenBps(bps) => ("percent_bps", bps as i64),
+    }
+}
+
+fn baca_jenis_diskon(kind: &str, bps_i64: i64) -> Result<JenisDiskon, ErrorPenjualan> {
+    match kind {
+        "nominal" => Ok(JenisDiskon::Nominal),
+        "percent_bps" => {
+            let bps = u16::try_from(bps_i64).map_err(|_| {
+                ErrorPenjualan::DataRusak(format!("discount_bps di luar batas u16: {bps_i64}"))
+            })?;
+            if bps > 10_000 {
+                return Err(ErrorPenjualan::DataRusak(format!(
+                    "discount_bps melebihi 10000: {bps}"
+                )));
+            }
+            Ok(JenisDiskon::PersenBps(bps))
+        }
+        other => Err(ErrorPenjualan::DataRusak(format!(
+            "discount_kind tidak dikenal: {other}"
+        ))),
+    }
+}
+
 struct HeaderKeranjang {
     cart_id: [u8; PANJANG_ID],
     sale_id: [u8; PANJANG_ID],
     revision: i64,
     state: StatusKeranjang,
     discount: i64,
+    jenis_diskon: JenisDiskon,
 }
 
 struct BarisMentah {
@@ -886,25 +944,37 @@ fn baca_header_keranjang_conn(
     conn: &rusqlite::Connection,
     cart_id: &[u8; PANJANG_ID],
 ) -> Result<HeaderKeranjang, ErrorPenjualan> {
-    let baris: Option<(Vec<u8>, i64, String, i64)> = conn
+    let baris: Option<(Vec<u8>, i64, String, i64, String, i64)> = conn
         .query_row(
-            "SELECT sale_id, revision, state, discount FROM cart WHERE cart_id = ?1",
+            "SELECT sale_id, revision, state, discount, discount_kind, discount_bps
+             FROM cart WHERE cart_id = ?1",
             [&cart_id[..]],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
         )
         .optional()?;
-    let Some((sale_vec, revision, state_str, discount)) = baris else {
+    let Some((sale_vec, revision, state_str, discount, kind_str, bps_i64)) = baris else {
         return Err(ErrorPenjualan::KeranjangTidakDitemukan);
     };
     let state = StatusKeranjang::dari_str_baku(&state_str).ok_or_else(|| {
         ErrorPenjualan::DataRusak(format!("status cart tidak dikenal: {state_str}"))
     })?;
+    let jenis_diskon = baca_jenis_diskon(&kind_str, bps_i64)?;
     Ok(HeaderKeranjang {
         cart_id: *cart_id,
         sale_id: slice_ke_16(&sale_vec, "sale_id")?,
         revision,
         state,
         discount,
+        jenis_diskon,
     })
 }
 
@@ -1016,14 +1086,21 @@ fn selaraskan_diskon_keranjang(
     tx: &Transaction<'_>,
     cart_id: &[u8; PANJANG_ID],
     diskon_saat_ini: i64,
+    jenis_diskon: JenisDiskon,
 ) -> Result<(), ErrorPenjualan> {
     let lines = baca_baris_keranjang_tx(tx, cart_id)?;
     let ringkasan = hitung_total_dari_baris(&lines, 0)?;
-    let batas = ringkasan.setelah_diskon_baris.nilai();
-    if diskon_saat_ini > batas {
+    let batas = ringkasan.setelah_diskon_baris;
+    let diskon_baru = match jenis_diskon {
+        JenisDiskon::PersenBps(bps) => {
+            crate::uang::hitung_diskon(batas, Diskon::PersenBps(bps))?.nilai()
+        }
+        JenisDiskon::Nominal => diskon_saat_ini.min(batas.nilai()),
+    };
+    if diskon_baru != diskon_saat_ini {
         tx.execute(
             "UPDATE cart SET discount = ?1 WHERE cart_id = ?2",
-            (batas, &cart_id[..]),
+            (diskon_baru, &cart_id[..]),
         )?;
     }
     Ok(())
