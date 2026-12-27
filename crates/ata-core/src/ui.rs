@@ -7,9 +7,11 @@
 //! uang, stok, izin, dan rantai hash tetap dijalankan di `ata-core`.
 
 use core::fmt;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use rusqlite::OptionalExtension;
 
@@ -27,8 +29,9 @@ use crate::sesi::{
     catat_kas, login_pin, tutup_kasir,
 };
 use crate::sinkron_naik::{
-    PemicuSinkron, PengirimSinkron, RingkasanSinkron, StatusHasilSinkron,
-    baca_status_sinkron_lokal, jalankan_sinkron,
+    HasilSiapkanTanya, HasilTerapkanPerintah, HasilTerapkanStatus, PemicuSinkron, PengirimSinkron,
+    RingkasanSinkron, StatusHasilSinkron, baca_status_sinkron_lokal, catat_error_sinkron_sementara,
+    siapkan_tanya_status, terapkan_balasan_perintah, terapkan_status_server_dan_ambil_batch,
 };
 use crate::uang::{
     BarisKeranjang, Diskon, ErrorUang, JumlahMilli, Rupiah, SKALA_MILLI, hitung_rincian_baris,
@@ -491,6 +494,8 @@ struct KonteksDalam {
     last_search: SearchView,
     has_print_failure: bool,
     connected_sync: bool,
+    /// Nomor urut state monotonik: naik setiap mutasi `dispatch` maupun langkah tulis sinkron.
+    state_seq: u64,
 }
 
 struct DaftarPengamat {
@@ -498,14 +503,410 @@ struct DaftarPengamat {
     items: Vec<(u64, Arc<dyn PengamatState>)>,
 }
 
-/// Mesin keadaan kasir yang menyediakan pintu tunggal `dispatch`, `subscribe`, dan `state_saat_ini`.
-pub struct MesinKasir {
+/// Keadaan pengirim notifikasi tunggal agar state lama tidak pernah menyalip state baru
+/// dan seluruh kunci selalu dilepas saat memanggil callback pengamat (`ADR-0023`).
+struct KeadaanNotif {
+    sedang_kirim: bool,
+    terakhir_seq: u64,
+    tertunda: Option<(u64, ViewState)>,
+}
+
+/// RAII guard untuk `KeadaanNotif.sedang_kirim`.
+///
+/// Sesuai syarat #1 `ADR-0023`: dinonaktifkan (`aktif = false`) pada jalur selesai normal,
+/// sehingga `Drop` hanya mereset `sedang_kirim = false` ketika terjadi panic/unwind.
+struct PenjagaNotif<'a> {
+    notif: &'a Mutex<KeadaanNotif>,
+    aktif: bool,
+}
+
+impl<'a> PenjagaNotif<'a> {
+    const fn baru(notif: &'a Mutex<KeadaanNotif>) -> Self {
+        Self { notif, aktif: true }
+    }
+
+    const fn nonaktifkan(&mut self) {
+        self.aktif = false;
+    }
+}
+
+impl Drop for PenjagaNotif<'_> {
+    fn drop(&mut self) {
+        if self.aktif
+            && let Ok(mut k) = self.notif.lock()
+        {
+            k.sedang_kirim = false;
+        }
+    }
+}
+
+/// Koordinasi tunggal antara pekerja latar belakang dan `picu_sinkron` / `SyncNow` (`ADR-0023`).
+struct KoordSinkron {
+    berjalan: bool,
+    perlu_jalan: bool,
+    pemicu_tertunda: Option<PemicuSinkron>,
+    berhenti: bool,
+}
+
+const fn prioritas_pemicu(p: PemicuSinkron) -> u8 {
+    match p {
+        PemicuSinkron::Manual => 3,
+        PemicuSinkron::SetelahTransaksi => 2,
+        PemicuSinkron::SaatAplikasiDibuka => 1,
+        PemicuSinkron::Berkala => 0,
+    }
+}
+
+fn gabung_pemicu(lama: Option<PemicuSinkron>, baru: PemicuSinkron) -> PemicuSinkron {
+    match lama {
+        Some(l) if prioritas_pemicu(l) >= prioritas_pemicu(baru) => l,
+        _ => baru,
+    }
+}
+
+/// RAII guard untuk `KoordSinkron.berjalan`; selalu melepas flag dan membangunkan penunggu.
+struct PenjagaKoord<'a> {
+    koord: &'a Mutex<KoordSinkron>,
+    cv: &'a Condvar,
+}
+
+impl Drop for PenjagaKoord<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut k) = self.koord.lock() {
+            k.berjalan = false;
+            self.cv.notify_all();
+        }
+    }
+}
+
+struct IntiMesin {
     dalam: Mutex<KonteksDalam>,
     pengamat: Mutex<DaftarPengamat>,
+    notif: Mutex<KeadaanNotif>,
     pengirim_sinkron: Mutex<Option<Arc<dyn PengirimSinkron>>>,
-    sinkron_berjalan: AtomicBool,
+    koord: Mutex<KoordSinkron>,
+    cv: Condvar,
     jam: Arc<dyn SumberJam>,
     id_gen: Arc<dyn PembuatId>,
+}
+
+impl IntiMesin {
+    fn ambil_snapshot_berurut(&self) -> Result<(u64, ViewState), UiError> {
+        let dalam = self
+            .dalam
+            .lock()
+            .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
+        let state = susun_view_state(&dalam, self.jam.sekarang_ms())?;
+        Ok((dalam.state_seq, state))
+    }
+
+    fn naikkan_seq_dan_snapshot(&self) -> Result<(u64, ViewState), UiError> {
+        let mut dalam = self
+            .dalam
+            .lock()
+            .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
+        dalam.state_seq = dalam.state_seq.saturating_add(1);
+        let state = susun_view_state(&dalam, self.jam.sekarang_ms())?;
+        Ok((dalam.state_seq, state))
+    }
+
+    fn kirim_ke_pengamat(&self, seq: u64, state: &ViewState) {
+        let mut kini = {
+            let Ok(mut notif) = self.notif.lock() else {
+                return;
+            };
+            if seq <= notif.terakhir_seq {
+                return;
+            }
+            if notif.sedang_kirim {
+                let lebih_baru = notif.tertunda.as_ref().is_none_or(|(s, _)| seq > *s);
+                if lebih_baru {
+                    notif.tertunda = Some((seq, state.clone()));
+                }
+                return;
+            }
+            notif.sedang_kirim = true;
+            notif.terakhir_seq = seq;
+            (seq, state.clone())
+        };
+
+        // Guard hanya aktif untuk jalur panic; dinonaktifkan saat selesai normal.
+        let mut penjaga = PenjagaNotif::baru(&self.notif);
+        loop {
+            // Salin daftar Arc lalu lepas kunci sebelum memanggil callback.
+            let penerima: Vec<Arc<dyn PengamatState>> = match self.pengamat.lock() {
+                Ok(daftar) => daftar
+                    .items
+                    .iter()
+                    .map(|(_, obs)| Arc::clone(obs))
+                    .collect(),
+                Err(_) => break,
+            };
+            for obs in penerima {
+                obs.saat_berubah(kini.1.clone());
+            }
+
+            let lanjut = {
+                let Ok(mut notif) = self.notif.lock() else {
+                    break;
+                };
+                match notif.tertunda.take() {
+                    Some((next_seq, next_state)) if next_seq > notif.terakhir_seq => {
+                        notif.terakhir_seq = next_seq;
+                        Some((next_seq, next_state))
+                    }
+                    _ => {
+                        notif.sedang_kirim = false;
+                        penjaga.nonaktifkan();
+                        None
+                    }
+                }
+            };
+            match lanjut {
+                Some(berikut) => kini = berikut,
+                None => break,
+            }
+        }
+    }
+
+    fn sedang_berhenti(&self) -> bool {
+        self.koord.lock().map(|k| k.berhenti).unwrap_or(true)
+    }
+
+    fn jalankan_siklus_langkah_pendek(
+        &self,
+        pengirim: &dyn PengirimSinkron,
+        pemicu: PemicuSinkron,
+    ) -> Result<RingkasanSinkron, UiError> {
+        let sekarang_ms = self.jam.sekarang_ms();
+        let jitter_seed = u64::from_ne_bytes(sekarang_ms.to_ne_bytes());
+
+        // Langkah 1: kunci DB singkat untuk baca status & jadwal.
+        let rencana = {
+            let dalam = self
+                .dalam
+                .lock()
+                .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
+            match siapkan_tanya_status(dalam.db.conn(), pemicu, sekarang_ms)
+                .map_err(|e| UiError::dengan_detail(UiErrorCode::DbError, e.to_string()))?
+            {
+                HasilSiapkanTanya::Lanjut(r) => r,
+                HasilSiapkanTanya::Berhenti(ringkasan) => return Ok(ringkasan),
+            }
+        };
+
+        if self.sedang_berhenti() {
+            return Ok(RingkasanSinkron {
+                status: StatusHasilSinkron::DilewatiOffline,
+                terkirim: 0,
+                sent_seq: rencana.awal.sent_seq,
+                durable_seq: rencana.awal.durable_seq,
+                dibuang: 0,
+                held_status: rencana.awal.held_status,
+                last_error_code: rencana.awal.last_error_code,
+                next_retry_at_ms: rencana.awal.next_retry_at_ms,
+            });
+        }
+
+        // Panggilan jaringan 1: TANPA memegang kunci self.dalam.
+        let hasil_status = pengirim.tanya_status(&rencana.tenant_id, &rencana.device_id);
+        if self.sedang_berhenti() {
+            return Ok(RingkasanSinkron {
+                status: StatusHasilSinkron::DilewatiOffline,
+                terkirim: 0,
+                sent_seq: rencana.awal.sent_seq,
+                durable_seq: rencana.awal.durable_seq,
+                dibuang: 0,
+                held_status: rencana.awal.held_status,
+                last_error_code: rencana.awal.last_error_code,
+                next_retry_at_ms: rencana.awal.next_retry_at_ms,
+            });
+        }
+
+        // Langkah 2: kunci DB singkat untuk menerapkan hasil tanya_status & mengambil batch.
+        let (mut kemajuan, batch) = {
+            let mut dalam = self
+                .dalam
+                .lock()
+                .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
+            let hasil = terapkan_status_server_dan_ambil_batch(
+                dalam.db.conn(),
+                &rencana,
+                hasil_status,
+                sekarang_ms,
+                jitter_seed,
+            )
+            .map_err(|e| UiError::dengan_detail(UiErrorCode::DbError, e.to_string()))?;
+            dalam.state_seq = dalam.state_seq.saturating_add(1);
+            match hasil {
+                HasilTerapkanStatus::Lanjut { kemajuan, batch } => (kemajuan, batch),
+                HasilTerapkanStatus::Berhenti(ringkasan) => {
+                    let seq = dalam.state_seq;
+                    let state = susun_view_state(&dalam, self.jam.sekarang_ms());
+                    drop(dalam);
+                    if let Ok(s) = state {
+                        self.kirim_ke_pengamat(seq, &s);
+                    }
+                    return Ok(ringkasan);
+                }
+            }
+        };
+
+        for perintah in batch {
+            if self.sedang_berhenti() {
+                break;
+            }
+            // Panggilan jaringan 2: TANPA memegang kunci self.dalam.
+            let hasil_balasan = pengirim.kirim_perintah(&perintah);
+            if self.sedang_berhenti() {
+                break;
+            }
+
+            // Langkah 3: kunci DB singkat untuk menerapkan balasan satu perintah.
+            let langkah = {
+                let mut dalam = self
+                    .dalam
+                    .lock()
+                    .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
+                let hasil = terapkan_balasan_perintah(
+                    dalam.db.conn(),
+                    perintah.device_seq,
+                    kemajuan.clone(),
+                    hasil_balasan,
+                    sekarang_ms,
+                    jitter_seed,
+                )
+                .map_err(|e| UiError::dengan_detail(UiErrorCode::DbError, e.to_string()))?;
+                dalam.state_seq = dalam.state_seq.saturating_add(1);
+                match hasil {
+                    HasilTerapkanPerintah::Lanjut(baru) => {
+                        kemajuan = baru;
+                        None
+                    }
+                    HasilTerapkanPerintah::Berhenti(ringkasan) => {
+                        let seq = dalam.state_seq;
+                        let state = susun_view_state(&dalam, self.jam.sekarang_ms());
+                        Some((ringkasan, seq, state))
+                    }
+                }
+            };
+            if let Some((ringkasan, seq, state)) = langkah {
+                if let Ok(s) = state {
+                    self.kirim_ke_pengamat(seq, &s);
+                }
+                return Ok(ringkasan);
+            }
+        }
+
+        if let Ok((seq, state)) = self.naikkan_seq_dan_snapshot() {
+            self.kirim_ke_pengamat(seq, &state);
+        }
+        Ok(RingkasanSinkron {
+            status: StatusHasilSinkron::Selesai,
+            terkirim: kemajuan.terkirim,
+            sent_seq: kemajuan.sent_seq,
+            durable_seq: kemajuan.durable_seq,
+            dibuang: kemajuan.dibuang,
+            held_status: None,
+            last_error_code: None,
+            next_retry_at_ms: None,
+        })
+    }
+
+    fn catat_panic_pengirim(&self) {
+        let sekarang_ms = self.jam.sekarang_ms();
+        let jitter_seed = u64::from_ne_bytes(sekarang_ms.to_ne_bytes());
+        let snap = {
+            let Ok(mut dalam) = self.dalam.lock() else {
+                return;
+            };
+            let _ = catat_error_sinkron_sementara(
+                dalam.db.conn(),
+                "SENDER_PANIC",
+                sekarang_ms,
+                jitter_seed,
+            );
+            dalam.state_seq = dalam.state_seq.saturating_add(1);
+            let seq = dalam.state_seq;
+            susun_view_state(&dalam, self.jam.sekarang_ms()).map(|s| (seq, s))
+        };
+        if let Ok((seq, state)) = snap {
+            self.kirim_ke_pengamat(seq, &state);
+        }
+    }
+
+    fn minta_sinkron_latar(&self, pemicu: PemicuSinkron) {
+        if let Ok(mut k) = self.koord.lock() {
+            if k.berhenti {
+                return;
+            }
+            k.perlu_jalan = true;
+            k.pemicu_tertunda = Some(gabung_pemicu(k.pemicu_tertunda, pemicu));
+            self.cv.notify_all();
+        }
+    }
+}
+
+fn jalankan_pekerja_sinkron(inti: Arc<IntiMesin>) {
+    loop {
+        let pemicu = {
+            let Ok(mut koord) = inti.koord.lock() else {
+                return;
+            };
+            while !koord.berhenti && (!koord.perlu_jalan || koord.berjalan) {
+                koord = match inti.cv.wait(koord) {
+                    Ok(g) => g,
+                    Err(_) => return,
+                };
+            }
+            if koord.berhenti {
+                return;
+            }
+            let pemicu = koord
+                .pemicu_tertunda
+                .take()
+                .unwrap_or(PemicuSinkron::Berkala);
+            koord.perlu_jalan = false;
+            koord.berjalan = true;
+            pemicu
+        };
+
+        // Guard baru dilepas SETELAH SENDER_PANIC selesai dicatat (ADR-0023 syarat #4).
+        let _penjaga = PenjagaKoord {
+            koord: &inti.koord,
+            cv: &inti.cv,
+        };
+
+        let pengirim = inti
+            .pengirim_sinkron
+            .lock()
+            .ok()
+            .and_then(|slot| slot.as_ref().map(Arc::clone));
+        let Some(pengirim) = pengirim else {
+            continue;
+        };
+
+        let hasil = catch_unwind(AssertUnwindSafe(|| {
+            inti.jalankan_siklus_langkah_pendek(pengirim.as_ref(), pemicu)
+        }));
+        if hasil.is_err() && !inti.sedang_berhenti() {
+            inti.catat_panic_pengirim();
+        }
+    }
+}
+
+/// Mesin keadaan kasir yang menyediakan pintu tunggal `dispatch`, `subscribe`, dan `state_saat_ini`.
+pub struct MesinKasir {
+    inti: Arc<IntiMesin>,
+}
+
+impl Drop for MesinKasir {
+    fn drop(&mut self) {
+        if let Ok(mut k) = self.inti.koord.lock() {
+            k.berhenti = true;
+            self.inti.cv.notify_all();
+        }
+    }
 }
 
 impl MesinKasir {
@@ -564,37 +965,84 @@ impl MesinKasir {
             },
             has_print_failure,
             connected_sync: false,
+            state_seq: 0,
         };
-        Ok(Self {
+        let inti = Arc::new(IntiMesin {
             dalam: Mutex::new(konteks),
             pengamat: Mutex::new(DaftarPengamat {
                 berikutnya_id: 1,
                 items: Vec::new(),
             }),
+            notif: Mutex::new(KeadaanNotif {
+                sedang_kirim: false,
+                terakhir_seq: 0,
+                tertunda: None,
+            }),
             pengirim_sinkron: Mutex::new(None),
-            sinkron_berjalan: AtomicBool::new(false),
+            koord: Mutex::new(KoordSinkron {
+                berjalan: false,
+                perlu_jalan: false,
+                pemicu_tertunda: None,
+                berhenti: false,
+            }),
+            cv: Condvar::new(),
             jam,
             id_gen,
-        })
+        });
+        let inti_pekerja = Arc::clone(&inti);
+        let _ = thread::Builder::new()
+            .name("ata-sync-worker".to_owned())
+            .spawn(move || jalankan_pekerja_sinkron(inti_pekerja));
+        Ok(Self { inti })
     }
 
     /// Memasang implementasi transport sinkronisasi (mis. klien HTTPS platform atau tiruan tes).
     pub fn pasang_pengirim_sinkron(&self, pengirim: Arc<dyn PengirimSinkron>) {
-        if let Ok(mut slot) = self.pengirim_sinkron.lock() {
+        if let Ok(mut slot) = self.inti.pengirim_sinkron.lock() {
             *slot = Some(pengirim);
         }
-        if let Ok(mut dalam) = self.dalam.lock() {
+        if let Ok(mut dalam) = self.inti.dalam.lock() {
             dalam.connected_sync = true;
+            dalam.state_seq = dalam.state_seq.saturating_add(1);
         }
     }
 
-    /// Menjalankan satu siklus sinkronisasi naik sesuai pemicu dengan guard *single-flight*.
+    /// Menunggu pekerja sinkronisasi selesai sepenuhnya (`!berjalan && !perlu_jalan`).
+    /// Mengembalikan `false` jika melewati `batas` waktu (`ADR-0023` syarat #2).
+    #[must_use]
+    pub fn tunggu_sinkron_selesai(&self, batas: Duration) -> bool {
+        let tenggat = Instant::now() + batas;
+        let Ok(mut koord) = self.inti.koord.lock() else {
+            return false;
+        };
+        while koord.berjalan || koord.perlu_jalan {
+            let Some(sisa) = tenggat.checked_duration_since(Instant::now()) else {
+                return false;
+            };
+            if sisa.is_zero() {
+                return false;
+            }
+            let (baru, timeout) = match self.inti.cv.wait_timeout(koord, sisa) {
+                Ok(hasil) => hasil,
+                Err(_) => return false,
+            };
+            koord = baru;
+            if timeout.timed_out() && (koord.berjalan || koord.perlu_jalan) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Menjalankan satu siklus sinkronisasi naik memakai `KoordSinkron` yang sama
+    /// tanpa menahan kunci `self.dalam` selama menunggu jaringan (`ADR-0023`).
     ///
     /// # Errors
     /// Mengembalikan [`UiError`] bila gagal mengunci state atau membaca/menulis database lokal.
     pub fn picu_sinkron(&self, pemicu: PemicuSinkron) -> Result<RingkasanSinkron, UiError> {
         let pengirim = {
             let slot = self
+                .inti
                 .pengirim_sinkron
                 .lock()
                 .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
@@ -603,6 +1051,7 @@ impl MesinKasir {
         let Some(pengirim) = pengirim else {
             let lokal = {
                 let dalam = self
+                    .inti
                     .dalam
                     .lock()
                     .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
@@ -620,13 +1069,27 @@ impl MesinKasir {
             });
         };
 
-        if self
-            .sinkron_berjalan
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
+        let dapat_guard = {
+            let mut koord = self
+                .inti
+                .koord
+                .lock()
+                .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
+            if koord.berjalan {
+                koord.perlu_jalan = true;
+                koord.pemicu_tertunda = Some(gabung_pemicu(koord.pemicu_tertunda, pemicu));
+                self.inti.cv.notify_all();
+                false
+            } else {
+                koord.berjalan = true;
+                true
+            }
+        };
+
+        if !dapat_guard {
             let lokal = {
                 let dalam = self
+                    .inti
                     .dalam
                     .lock()
                     .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
@@ -644,32 +1107,12 @@ impl MesinKasir {
             });
         }
 
-        let sekarang_ms = self.jam.sekarang_ms();
-        let jitter_seed = u64::from_ne_bytes(sekarang_ms.to_ne_bytes());
-        let hasil = {
-            let mut dalam = self
-                .dalam
-                .lock()
-                .map_err(|_| UiError::kode(UiErrorCode::InternalLock));
-            match dalam {
-                Ok(ref mut d) => jalankan_sinkron(
-                    &mut d.db,
-                    pengirim.as_ref(),
-                    pemicu,
-                    sekarang_ms,
-                    jitter_seed,
-                )
-                .map_err(|e| UiError::dengan_detail(UiErrorCode::DbError, e.to_string())),
-                Err(e) => Err(e),
-            }
+        let _penjaga = PenjagaKoord {
+            koord: &self.inti.koord,
+            cv: &self.inti.cv,
         };
-        self.sinkron_berjalan.store(false, Ordering::Release);
-
-        let ringkasan = hasil?;
-        if let Ok(state) = self.state_saat_ini() {
-            self.kirim_ke_pengamat(&state);
-        }
-        Ok(ringkasan)
+        self.inti
+            .jalankan_siklus_langkah_pendek(pengirim.as_ref(), pemicu)
     }
 
     /// Menjalankan fungsi pembaca/penulis database lokal untuk kebutuhan pengujian atau alat internal.
@@ -681,6 +1124,7 @@ impl MesinKasir {
         f: impl FnOnce(&mut Database) -> Result<T, UiError>,
     ) -> Result<T, UiError> {
         let mut dalam = self
+            .inti
             .dalam
             .lock()
             .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
@@ -690,7 +1134,7 @@ impl MesinKasir {
     /// Mendaftarkan pengamat perubahan `ViewState` dan mengembalikan ID langganan.
     #[must_use]
     pub fn subscribe(&self, observer: Arc<dyn PengamatState>) -> u64 {
-        let Ok(mut daftar) = self.pengamat.lock() else {
+        let Ok(mut daftar) = self.inti.pengamat.lock() else {
             return 0;
         };
         let id = daftar.berikutnya_id;
@@ -701,7 +1145,7 @@ impl MesinKasir {
 
     /// Menghapus langganan pengamat berdasarkan ID yang dikembalikan [`Self::subscribe`].
     pub fn unsubscribe(&self, id: u64) {
-        if let Ok(mut daftar) = self.pengamat.lock() {
+        if let Ok(mut daftar) = self.inti.pengamat.lock() {
             daftar.items.retain(|(item_id, _)| *item_id != id);
         }
     }
@@ -711,11 +1155,8 @@ impl MesinKasir {
     /// # Errors
     /// Mengembalikan [`UiError`] bila gagal mengunci state atau membaca database.
     pub fn state_saat_ini(&self) -> Result<ViewState, UiError> {
-        let dalam = self
-            .dalam
-            .lock()
-            .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
-        susun_view_state(&dalam, self.jam.sekarang_ms())
+        let (_, state) = self.inti.ambil_snapshot_berurut()?;
+        Ok(state)
     }
 
     /// Mengisi data contoh toko, perangkat, dan dua akun uji untuk mode pengembangan saja.
@@ -727,6 +1168,7 @@ impl MesinKasir {
     #[cfg(feature = "dev-seed")]
     pub fn isi_data_contoh_dev(&self) -> Result<(), UiError> {
         let dalam = self
+            .inti
             .dalam
             .lock()
             .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
@@ -862,10 +1304,11 @@ impl MesinKasir {
     /// Mengembalikan [`UiError`] bila gagal membaca database.
     pub fn cari_barcode_tepat(&self, barcode: &str) -> Result<Option<HasilCariBarcode>, UiError> {
         let dalam = self
+            .inti
             .dalam
             .lock()
             .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
-        cari_barcode_conn(dalam.db.conn(), barcode, self.jam.sekarang_ms())
+        cari_barcode_conn(dalam.db.conn(), barcode, self.inti.jam.sekarang_ms())
     }
 
     /// Memproses satu [`Action`] dari UI, mengembalikan [`ViewState`] terbaru atau [`UiError`].
@@ -875,6 +1318,7 @@ impl MesinKasir {
     pub fn dispatch(&self, action: Action) -> Result<ViewState, UiError> {
         if matches!(action, Action::SyncNow) {
             let ada_pengirim = self
+                .inti
                 .pengirim_sinkron
                 .lock()
                 .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?
@@ -887,51 +1331,45 @@ impl MesinKasir {
         }
 
         let adalah_bayar = matches!(action, Action::PayCash { .. });
-        let (hasil, berubah) = {
+        let (hasil, berubah, seq) = {
             let mut dalam = self
+                .inti
                 .dalam
                 .lock()
                 .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
-            let perlu_notif =
-                jalankan_aksi(&mut dalam, action, self.jam.as_ref(), self.id_gen.as_ref())?;
+            let perlu_notif = jalankan_aksi(
+                &mut dalam,
+                action,
+                self.inti.jam.as_ref(),
+                self.inti.id_gen.as_ref(),
+            )?;
+            if perlu_notif {
+                dalam.state_seq = dalam.state_seq.saturating_add(1);
+            }
+            let seq = dalam.state_seq;
             (
-                susun_view_state(&dalam, self.jam.sekarang_ms()),
+                susun_view_state(&dalam, self.inti.jam.sekarang_ms()),
                 perlu_notif,
+                seq,
             )
         };
 
-        let mut state = hasil?;
+        let state = hasil?;
         if adalah_bayar
             && self
+                .inti
                 .pengirim_sinkron
                 .lock()
                 .is_ok_and(|slot| slot.is_some())
         {
-            // Kegagalan jaringan tidak pernah boleh menggagalkan transaksi tunai.
-            let _ = self.picu_sinkron(PemicuSinkron::SetelahTransaksi);
-            if let Ok(terbaru) = self.state_saat_ini() {
-                state = terbaru;
-            }
+            // Sinyal non-blocking ke pekerja latar belakang; tombol Bayar tidak pernah menunggu server.
+            self.inti
+                .minta_sinkron_latar(PemicuSinkron::SetelahTransaksi);
         }
         if berubah {
-            self.kirim_ke_pengamat(&state);
+            self.inti.kirim_ke_pengamat(seq, &state);
         }
         Ok(state)
-    }
-
-    fn kirim_ke_pengamat(&self, state: &ViewState) {
-        // Salin daftar Arc lalu lepas kunci sebelum memanggil callback untuk mencegah deadlock.
-        let penerima: Vec<Arc<dyn PengamatState>> = match self.pengamat.lock() {
-            Ok(daftar) => daftar
-                .items
-                .iter()
-                .map(|(_, obs)| Arc::clone(obs))
-                .collect(),
-            Err(_) => return,
-        };
-        for obs in penerima {
-            obs.saat_berubah(state.clone());
-        }
     }
 }
 

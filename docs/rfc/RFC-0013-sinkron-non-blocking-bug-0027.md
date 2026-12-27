@@ -1,7 +1,7 @@
 # RFC-0013: Perbaikan Sinkronisasi Non-Blocking (`BUG-0027`)
 
 - **Tanggal:** 2026-12-27
-- **Status:** Usulan revisi 2 (diff tes lama disetujui; menunggu persetujuan RFC sebelum ADR-0023 dan kode)
+- **Status:** Disetujui dengan 5 syarat (lihat `docs/adr/ADR-0023-sinkron-non-blocking-bug-0027.md`)
 - **Terkait:** `docs/BUG.md` (`BUG-0027`), `docs/adr/ADR-0022-kirim-antrean-dan-status-sinkron.md`, `crates/ata-core/src/ui.rs`, `crates/ata-core/src/sinkron_naik.rs`, `crates/ata-core/tests/bug_0027_sinkron_blokir_ui.rs`, `crates/ata-core/tests/sinkron_naik.rs`
 
 ## Masalah

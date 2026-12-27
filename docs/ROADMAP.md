@@ -53,7 +53,7 @@ Perintah 2.2–2.5: "Buat layar ini saja. UI tidak boleh menghitung apa pun." Ce
 ## Fase 4: Sinkronisasi
 - [x] **4.1 Unduh data** ke kasir (teknis 2.5, `RFC-0011`, `ADR-0020`).
 - [ ] **4.2 Kirim antrean**, ulang otomatis, tanya status. Layar Status sinkron *(inti `ata-core`, endpoint `GET /v1/devices/status`, dan layar jujur tanpa pengirim Android dikerjakan di PR tugas `4.2`; belum dicentang penuh sampai `4.2b` selesai)*.
-- [ ] **4.2b Sambungan Android ke server:** pendaftaran HP (input kode daftar, pasangan kunci Ed25519 di Android Keystore), pengirim HTTPS Android (`KlienSinkronHttps.kt`), izin `INTERNET`, dan penyambungan tombol kirim ulang di layar Status sinkron.
+- [ ] **4.2b Sambungan Android ke server:** pendaftaran HP (input kode daftar, pasangan kunci Ed25519 di Android Keystore), pengirim HTTPS Android (`KlienSinkronHttps.kt` dengan **timeout connect/read HTTP tegas**, mis. 5 dtk / 10 dtk), **pemicu berkala** (`PemicuSinkron::Berkala`, mis. tiap 30 detik selama aplikasi hidup), izin `INTERNET`, dan penyambungan tombol kirim ulang di layar Status sinkron (`ADR-0023`).
 - [ ] **4.3 Uji gangguan.** Perintah: "Tes internet putus, balasan hilang, kiriman acak, dan server dipulihkan dari backup." Cek: jumlah dan total rupiah di kasir sama dengan server.
 - [ ] **4.4 Karantina.** Alat operator untuk melewati satu perintah rusak. Cek: perintah sesudahnya jalan lagi. *(Catatan `BUG-0014` / migrasi `0008`: layar atau alat untuk melihat dan menyelesaikan tanda periksa `session_review_flag` belum ada; wajib dibangun bersama alat operator sebelum pilot / `5.5`.)*
 

@@ -494,28 +494,92 @@ fn simpan_tahan(
     Ok(())
 }
 
-/// Menjalankan satu siklus sinkronisasi naik: cek jadwal, tanya status server,
-/// kirim antrean berurutan, tangani status balasan, dan buang hanya yang `<= durable_seq`.
+/// Data identitas dan status lokal awal yang disiapkan sebelum memanggil `tanya_status`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RencanaTanyaStatus {
+    pub tenant_id: [u8; PANJANG_ID],
+    pub device_id: [u8; PANJANG_ID],
+    pub awal: StatusSinkronLokal,
+}
+
+/// Hasil langkah 1 (`siapkan_tanya_status`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HasilSiapkanTanya {
+    Lanjut(RencanaTanyaStatus),
+    Berhenti(RingkasanSinkron),
+}
+
+/// Kemajuan pengiriman satu batch perintah antar langkah DB ↔ jaringan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KemajuanKirimBatch {
+    pub sent_seq: u64,
+    pub durable_seq: u64,
+    pub dibuang: u64,
+    pub terkirim: u32,
+    pub retry_count_awal: u32,
+}
+
+/// Hasil langkah 2 (`terapkan_status_server_dan_ambil_batch`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HasilTerapkanStatus {
+    Lanjut {
+        kemajuan: KemajuanKirimBatch,
+        batch: Vec<PerintahKirim>,
+    },
+    Berhenti(RingkasanSinkron),
+}
+
+/// Hasil langkah 3 (`terapkan_balasan_perintah`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HasilTerapkanPerintah {
+    Lanjut(KemajuanKirimBatch),
+    Berhenti(RingkasanSinkron),
+}
+
+/// Mencatat kegagalan sementara (termasuk `"SENDER_PANIC"` dari pekerja latar) beserta jadwal backoff.
 ///
 /// # Errors
-/// Mengembalikan [`ErrorSinkron`] bila database lokal bermasalah atau perangkat belum disiapkan.
-pub fn jalankan_sinkron(
-    db: &mut Database,
-    pengirim: &dyn PengirimSinkron,
-    pemicu: PemicuSinkron,
+/// Mengembalikan [`ErrorSinkron`] bila query atau update SQLite gagal.
+pub fn catat_error_sinkron_sementara(
+    conn: &Connection,
+    kode_error: &str,
     sekarang_ms: i64,
     jitter_seed: u64,
 ) -> Result<RingkasanSinkron, ErrorSinkron> {
-    let Some(identitas) = baca_identitas_sinkron(db.conn())? else {
+    let awal = baca_status_sinkron_lokal(conn)?;
+    let (_, next_retry) =
+        simpan_gagal_sementara(conn, awal.retry_count, kode_error, sekarang_ms, jitter_seed)?;
+    Ok(RingkasanSinkron {
+        status: StatusHasilSinkron::GagalSementara,
+        terkirim: 0,
+        sent_seq: awal.sent_seq,
+        durable_seq: awal.durable_seq,
+        dibuang: 0,
+        held_status: awal.held_status,
+        last_error_code: Some(kode_error.to_owned()),
+        next_retry_at_ms: Some(next_retry),
+    })
+}
+
+/// Langkah 1 (kunci DB singkat): cek status tahan, jadwal ulang otomatis, dan interval berkala.
+///
+/// # Errors
+/// Mengembalikan [`ErrorSinkron`] bila database lokal bermasalah atau identitas perangkat belum siap.
+pub fn siapkan_tanya_status(
+    conn: &Connection,
+    pemicu: PemicuSinkron,
+    sekarang_ms: i64,
+) -> Result<HasilSiapkanTanya, ErrorSinkron> {
+    let Some(identitas) = baca_identitas_sinkron(conn)? else {
         return Err(ErrorSinkron::PerangkatBelumSiap);
     };
-    let awal = baca_status_sinkron_lokal(db.conn())?;
+    let awal = baca_status_sinkron_lokal(conn)?;
 
     // Jika antrean sedang tertahan, pemicu otomatis tidak mengirim ulang.
     if let Some(held) = awal.held_status
         && pemicu != PemicuSinkron::Manual
     {
-        return Ok(RingkasanSinkron {
+        return Ok(HasilSiapkanTanya::Berhenti(RingkasanSinkron {
             status: StatusHasilSinkron::Tertahan,
             terkirim: 0,
             sent_seq: awal.sent_seq,
@@ -524,7 +588,7 @@ pub fn jalankan_sinkron(
             held_status: Some(held),
             last_error_code: awal.last_error_code,
             next_retry_at_ms: None,
-        });
+        }));
     }
 
     // Hormati jadwal ulang otomatis untuk pemicu non-manual.
@@ -532,7 +596,7 @@ pub fn jalankan_sinkron(
         && let Some(jadwal) = awal.next_retry_at_ms
         && sekarang_ms < jadwal
     {
-        return Ok(RingkasanSinkron {
+        return Ok(HasilSiapkanTanya::Berhenti(RingkasanSinkron {
             status: StatusHasilSinkron::DilewatiBelumWaktunya,
             terkirim: 0,
             sent_seq: awal.sent_seq,
@@ -541,7 +605,7 @@ pub fn jalankan_sinkron(
             held_status: awal.held_status,
             last_error_code: awal.last_error_code,
             next_retry_at_ms: Some(jadwal),
-        });
+        }));
     }
 
     // Untuk pemicu berkala, jangan membanjiri server jika belum lewat interval.
@@ -550,7 +614,7 @@ pub fn jalankan_sinkron(
         && let Some(terakhir) = awal.last_sync_at_ms
         && sekarang_ms < terakhir.saturating_add(INTERVAL_BERKALA_MS)
     {
-        return Ok(RingkasanSinkron {
+        return Ok(HasilSiapkanTanya::Berhenti(RingkasanSinkron {
             status: StatusHasilSinkron::DilewatiBelumWaktunya,
             terkirim: 0,
             sent_seq: awal.sent_seq,
@@ -559,22 +623,35 @@ pub fn jalankan_sinkron(
             held_status: awal.held_status,
             last_error_code: awal.last_error_code,
             next_retry_at_ms: None,
-        });
+        }));
     }
 
-    // Langkah 1: tanya status perangkat ke server.
-    let status_server = match pengirim.tanya_status(&identitas.tenant_id, &identitas.device_id) {
+    Ok(HasilSiapkanTanya::Lanjut(RencanaTanyaStatus {
+        tenant_id: identitas.tenant_id,
+        device_id: identitas.device_id,
+        awal,
+    }))
+}
+
+/// Langkah 2 (kunci DB singkat): terapkan hasil `tanya_status` dan ambil batch perintah berikutnya.
+///
+/// # Errors
+/// Mengembalikan [`ErrorSinkron`] bila operasi database lokal gagal.
+pub fn terapkan_status_server_dan_ambil_batch(
+    conn: &Connection,
+    rencana: &RencanaTanyaStatus,
+    hasil_status: Result<BalasanStatusServer, ErrorKirim>,
+    sekarang_ms: i64,
+    jitter_seed: u64,
+) -> Result<HasilTerapkanStatus, ErrorSinkron> {
+    let awal = &rencana.awal;
+    let status_server = match hasil_status {
         Ok(s) => s,
         Err(err) => {
             let kode = err.kode();
-            let (_, next_retry) = simpan_gagal_sementara(
-                db.conn(),
-                awal.retry_count,
-                kode,
-                sekarang_ms,
-                jitter_seed,
-            )?;
-            return Ok(RingkasanSinkron {
+            let (_, next_retry) =
+                simpan_gagal_sementara(conn, awal.retry_count, kode, sekarang_ms, jitter_seed)?;
+            return Ok(HasilTerapkanStatus::Berhenti(RingkasanSinkron {
                 status: StatusHasilSinkron::GagalSementara,
                 terkirim: 0,
                 sent_seq: awal.sent_seq,
@@ -583,17 +660,17 @@ pub fn jalankan_sinkron(
                 held_status: awal.held_status,
                 last_error_code: Some(kode.to_owned()),
                 next_retry_at_ms: Some(next_retry),
-            });
+            }));
         }
     };
 
-    if status_server.device_id != identitas.device_id
+    if status_server.device_id != rencana.device_id
         || status_server.durable_seq > status_server.last_seq
     {
         let kode = "INVALID_SERVER_RESPONSE";
         let (_, next_retry) =
-            simpan_gagal_sementara(db.conn(), awal.retry_count, kode, sekarang_ms, jitter_seed)?;
-        return Ok(RingkasanSinkron {
+            simpan_gagal_sementara(conn, awal.retry_count, kode, sekarang_ms, jitter_seed)?;
+        return Ok(HasilTerapkanStatus::Berhenti(RingkasanSinkron {
             status: StatusHasilSinkron::GagalSementara,
             terkirim: 0,
             sent_seq: awal.sent_seq,
@@ -602,12 +679,12 @@ pub fn jalankan_sinkron(
             held_status: awal.held_status,
             last_error_code: Some(kode.to_owned()),
             next_retry_at_ms: Some(next_retry),
-        });
+        }));
     }
 
     if status_server.status != StatusPerangkatServer::Active {
-        simpan_tahan(db.conn(), StatusTahanSinkron::DeviceRejected, sekarang_ms)?;
-        return Ok(RingkasanSinkron {
+        simpan_tahan(conn, StatusTahanSinkron::DeviceRejected, sekarang_ms)?;
+        return Ok(HasilTerapkanStatus::Berhenti(RingkasanSinkron {
             status: StatusHasilSinkron::Tertahan,
             terkirim: 0,
             sent_seq: awal.sent_seq,
@@ -616,27 +693,26 @@ pub fn jalankan_sinkron(
             held_status: Some(StatusTahanSinkron::DeviceRejected),
             last_error_code: Some(StatusTahanSinkron::DeviceRejected.ke_str().to_owned()),
             next_retry_at_ms: None,
-        });
+        }));
     }
 
     // Jika last_seq server turun, server baru dipulihkan dari backup: kirim ulang mulai last_seq + 1.
-    let mut sent_seq = if status_server.last_seq < awal.sent_seq {
+    let sent_seq = if status_server.last_seq < awal.sent_seq {
         status_server.last_seq
     } else {
         awal.sent_seq
     };
     let mut durable_seq = awal.durable_seq;
-    let mut total_dibuang = 0_u64;
+    let mut dibuang = 0_u64;
 
     if status_server.durable_seq > durable_seq {
         durable_seq = status_server.durable_seq;
-        total_dibuang =
-            total_dibuang.saturating_add(bersihkan_antrean_aman(db.conn(), durable_seq)?);
+        dibuang = dibuang.saturating_add(bersihkan_antrean_aman(conn, durable_seq)?);
     }
 
     let sent_i64 = i64::try_from(sent_seq).unwrap_or(i64::MAX);
     let durable_i64 = i64::try_from(durable_seq).unwrap_or(i64::MAX);
-    db.conn().execute(
+    conn.execute(
         "UPDATE device_state
          SET sent_seq = ?1,
              durable_seq = ?2,
@@ -649,173 +725,245 @@ pub fn jalankan_sinkron(
         (sent_i64, durable_i64, sekarang_ms),
     )?;
 
-    // Langkah 2: kirim perintah berurutan dalam satu batch terbatas.
-    let mut total_terkirim = 0_u32;
-    let batch = baca_batch_perintah(db.conn(), sent_seq, BATAS_BATCH_KIRIM)?;
-    for perintah in batch {
-        match pengirim.kirim_perintah(&perintah) {
-            Ok(balasan) => {
-                if balasan.durable_seq > balasan.last_seq {
-                    let kode = "INVALID_SERVER_RESPONSE";
-                    let (_, next_retry) =
-                        simpan_gagal_sementara(db.conn(), 0, kode, sekarang_ms, jitter_seed)?;
-                    return Ok(RingkasanSinkron {
-                        status: StatusHasilSinkron::GagalSementara,
-                        terkirim: total_terkirim,
-                        sent_seq,
-                        durable_seq,
-                        dibuang: total_dibuang,
-                        held_status: None,
-                        last_error_code: Some(kode.to_owned()),
-                        next_retry_at_ms: Some(next_retry),
-                    });
-                }
+    let batch = baca_batch_perintah(conn, sent_seq, BATAS_BATCH_KIRIM)?;
+    Ok(HasilTerapkanStatus::Lanjut {
+        kemajuan: KemajuanKirimBatch {
+            sent_seq,
+            durable_seq,
+            dibuang,
+            terkirim: 0,
+            retry_count_awal: awal.retry_count,
+        },
+        batch,
+    })
+}
 
-                if balasan.durable_seq > durable_seq {
-                    durable_seq = balasan.durable_seq;
-                    total_dibuang = total_dibuang
-                        .saturating_add(bersihkan_antrean_aman(db.conn(), durable_seq)?);
-                }
+/// Langkah 3 (kunci DB singkat): terapkan balasan satu perintah `POST /v1/commands`.
+///
+/// # Errors
+/// Mengembalikan [`ErrorSinkron`] bila operasi database lokal gagal.
+pub fn terapkan_balasan_perintah(
+    conn: &Connection,
+    device_seq: u64,
+    mut kemajuan: KemajuanKirimBatch,
+    hasil_balasan: Result<BalasanKirim, ErrorKirim>,
+    sekarang_ms: i64,
+    jitter_seed: u64,
+) -> Result<HasilTerapkanPerintah, ErrorSinkron> {
+    let balasan = match hasil_balasan {
+        Ok(b) => b,
+        Err(err) => {
+            let kode = err.kode();
+            let (_, next_retry) = simpan_gagal_sementara(
+                conn,
+                kemajuan.retry_count_awal,
+                kode,
+                sekarang_ms,
+                jitter_seed,
+            )?;
+            return Ok(HasilTerapkanPerintah::Berhenti(RingkasanSinkron {
+                status: StatusHasilSinkron::GagalSementara,
+                terkirim: kemajuan.terkirim,
+                sent_seq: kemajuan.sent_seq,
+                durable_seq: kemajuan.durable_seq,
+                dibuang: kemajuan.dibuang,
+                held_status: None,
+                last_error_code: Some(kode.to_owned()),
+                next_retry_at_ms: Some(next_retry),
+            }));
+        }
+    };
 
-                match balasan.status {
-                    StatusBalasanServer::Accepted | StatusBalasanServer::Duplicate => {
-                        if balasan.last_seq < sent_seq {
-                            // Server dipulihkan di tengah pengiriman: mundurkan sent_seq dan ulang siklus berikutnya.
-                            sent_seq = balasan.last_seq;
-                            let si = i64::try_from(sent_seq).unwrap_or(i64::MAX);
-                            let di = i64::try_from(durable_seq).unwrap_or(i64::MAX);
-                            db.conn().execute(
-                                "UPDATE device_state SET sent_seq = ?1, durable_seq = ?2, last_sync_at_ms = ?3 WHERE one = 1",
-                                (si, di, sekarang_ms),
-                            )?;
-                            break;
-                        }
-                        sent_seq = sent_seq.max(perintah.device_seq);
-                        total_terkirim = total_terkirim.saturating_add(1);
-                        let si = i64::try_from(sent_seq).unwrap_or(i64::MAX);
-                        let di = i64::try_from(durable_seq).unwrap_or(i64::MAX);
-                        db.conn().execute(
-                            "UPDATE device_state
-                             SET sent_seq = ?1,
-                                 durable_seq = ?2,
-                                 last_sync_at_ms = ?3,
-                                 sync_retry_count = 0,
-                                 sync_next_retry_at_ms = NULL,
-                                 sync_last_error_code = NULL,
-                                 sync_held_status = NULL
-                             WHERE one = 1",
-                            (si, di, sekarang_ms),
-                        )?;
-                    }
-                    StatusBalasanServer::Gap => {
-                        sent_seq = balasan.last_seq;
-                        let si = i64::try_from(sent_seq).unwrap_or(i64::MAX);
-                        let di = i64::try_from(durable_seq).unwrap_or(i64::MAX);
-                        db.conn().execute(
-                            "UPDATE device_state
-                             SET sent_seq = ?1,
-                                 durable_seq = ?2,
-                                 last_sync_at_ms = ?3
-                             WHERE one = 1",
-                            (si, di, sekarang_ms),
-                        )?;
-                        break;
-                    }
-                    StatusBalasanServer::HashMismatch => {
-                        simpan_tahan(db.conn(), StatusTahanSinkron::HashMismatch, sekarang_ms)?;
-                        return Ok(RingkasanSinkron {
-                            status: StatusHasilSinkron::Tertahan,
-                            terkirim: total_terkirim,
-                            sent_seq,
-                            durable_seq,
-                            dibuang: total_dibuang,
-                            held_status: Some(StatusTahanSinkron::HashMismatch),
-                            last_error_code: Some(
-                                StatusTahanSinkron::HashMismatch.ke_str().to_owned(),
-                            ),
-                            next_retry_at_ms: None,
-                        });
-                    }
-                    StatusBalasanServer::Quarantined => {
-                        simpan_tahan(db.conn(), StatusTahanSinkron::Quarantined, sekarang_ms)?;
-                        return Ok(RingkasanSinkron {
-                            status: StatusHasilSinkron::Tertahan,
-                            terkirim: total_terkirim,
-                            sent_seq,
-                            durable_seq,
-                            dibuang: total_dibuang,
-                            held_status: Some(StatusTahanSinkron::Quarantined),
-                            last_error_code: Some(
-                                StatusTahanSinkron::Quarantined.ke_str().to_owned(),
-                            ),
-                            next_retry_at_ms: None,
-                        });
-                    }
-                    StatusBalasanServer::DeviceRejected => {
-                        simpan_tahan(db.conn(), StatusTahanSinkron::DeviceRejected, sekarang_ms)?;
-                        return Ok(RingkasanSinkron {
-                            status: StatusHasilSinkron::Tertahan,
-                            terkirim: total_terkirim,
-                            sent_seq,
-                            durable_seq,
-                            dibuang: total_dibuang,
-                            held_status: Some(StatusTahanSinkron::DeviceRejected),
-                            last_error_code: Some(
-                                StatusTahanSinkron::DeviceRejected.ke_str().to_owned(),
-                            ),
-                            next_retry_at_ms: None,
-                        });
-                    }
-                    StatusBalasanServer::UnsupportedVersion => {
-                        simpan_tahan(
-                            db.conn(),
-                            StatusTahanSinkron::UnsupportedVersion,
-                            sekarang_ms,
-                        )?;
-                        return Ok(RingkasanSinkron {
-                            status: StatusHasilSinkron::Tertahan,
-                            terkirim: total_terkirim,
-                            sent_seq,
-                            durable_seq,
-                            dibuang: total_dibuang,
-                            held_status: Some(StatusTahanSinkron::UnsupportedVersion),
-                            last_error_code: Some(
-                                StatusTahanSinkron::UnsupportedVersion.ke_str().to_owned(),
-                            ),
-                            next_retry_at_ms: None,
-                        });
-                    }
-                }
-            }
-            Err(err) => {
-                let kode = err.kode();
-                let (_, next_retry) = simpan_gagal_sementara(
-                    db.conn(),
-                    awal.retry_count,
-                    kode,
-                    sekarang_ms,
-                    jitter_seed,
+    if balasan.durable_seq > balasan.last_seq {
+        let kode = "INVALID_SERVER_RESPONSE";
+        let (_, next_retry) = simpan_gagal_sementara(conn, 0, kode, sekarang_ms, jitter_seed)?;
+        return Ok(HasilTerapkanPerintah::Berhenti(RingkasanSinkron {
+            status: StatusHasilSinkron::GagalSementara,
+            terkirim: kemajuan.terkirim,
+            sent_seq: kemajuan.sent_seq,
+            durable_seq: kemajuan.durable_seq,
+            dibuang: kemajuan.dibuang,
+            held_status: None,
+            last_error_code: Some(kode.to_owned()),
+            next_retry_at_ms: Some(next_retry),
+        }));
+    }
+
+    if balasan.durable_seq > kemajuan.durable_seq {
+        kemajuan.durable_seq = balasan.durable_seq;
+        kemajuan.dibuang = kemajuan
+            .dibuang
+            .saturating_add(bersihkan_antrean_aman(conn, kemajuan.durable_seq)?);
+    }
+
+    match balasan.status {
+        StatusBalasanServer::Accepted | StatusBalasanServer::Duplicate => {
+            if balasan.last_seq < kemajuan.sent_seq {
+                // Server dipulihkan di tengah pengiriman: mundurkan sent_seq dan ulang siklus berikutnya.
+                kemajuan.sent_seq = balasan.last_seq;
+                let si = i64::try_from(kemajuan.sent_seq).unwrap_or(i64::MAX);
+                let di = i64::try_from(kemajuan.durable_seq).unwrap_or(i64::MAX);
+                conn.execute(
+                    "UPDATE device_state SET sent_seq = ?1, durable_seq = ?2, last_sync_at_ms = ?3 WHERE one = 1",
+                    (si, di, sekarang_ms),
                 )?;
-                return Ok(RingkasanSinkron {
-                    status: StatusHasilSinkron::GagalSementara,
-                    terkirim: total_terkirim,
-                    sent_seq,
-                    durable_seq,
-                    dibuang: total_dibuang,
+                return Ok(HasilTerapkanPerintah::Berhenti(RingkasanSinkron {
+                    status: StatusHasilSinkron::Selesai,
+                    terkirim: kemajuan.terkirim,
+                    sent_seq: kemajuan.sent_seq,
+                    durable_seq: kemajuan.durable_seq,
+                    dibuang: kemajuan.dibuang,
                     held_status: None,
-                    last_error_code: Some(kode.to_owned()),
-                    next_retry_at_ms: Some(next_retry),
-                });
+                    last_error_code: None,
+                    next_retry_at_ms: None,
+                }));
             }
+            kemajuan.sent_seq = kemajuan.sent_seq.max(device_seq);
+            kemajuan.terkirim = kemajuan.terkirim.saturating_add(1);
+            let si = i64::try_from(kemajuan.sent_seq).unwrap_or(i64::MAX);
+            let di = i64::try_from(kemajuan.durable_seq).unwrap_or(i64::MAX);
+            conn.execute(
+                "UPDATE device_state
+                 SET sent_seq = ?1,
+                     durable_seq = ?2,
+                     last_sync_at_ms = ?3,
+                     sync_retry_count = 0,
+                     sync_next_retry_at_ms = NULL,
+                     sync_last_error_code = NULL,
+                     sync_held_status = NULL
+                 WHERE one = 1",
+                (si, di, sekarang_ms),
+            )?;
+            Ok(HasilTerapkanPerintah::Lanjut(kemajuan))
+        }
+        StatusBalasanServer::Gap => {
+            kemajuan.sent_seq = balasan.last_seq;
+            let si = i64::try_from(kemajuan.sent_seq).unwrap_or(i64::MAX);
+            let di = i64::try_from(kemajuan.durable_seq).unwrap_or(i64::MAX);
+            conn.execute(
+                "UPDATE device_state
+                 SET sent_seq = ?1,
+                     durable_seq = ?2,
+                     last_sync_at_ms = ?3
+                 WHERE one = 1",
+                (si, di, sekarang_ms),
+            )?;
+            Ok(HasilTerapkanPerintah::Berhenti(RingkasanSinkron {
+                status: StatusHasilSinkron::Selesai,
+                terkirim: kemajuan.terkirim,
+                sent_seq: kemajuan.sent_seq,
+                durable_seq: kemajuan.durable_seq,
+                dibuang: kemajuan.dibuang,
+                held_status: None,
+                last_error_code: None,
+                next_retry_at_ms: None,
+            }))
+        }
+        StatusBalasanServer::HashMismatch => {
+            simpan_tahan(conn, StatusTahanSinkron::HashMismatch, sekarang_ms)?;
+            Ok(HasilTerapkanPerintah::Berhenti(RingkasanSinkron {
+                status: StatusHasilSinkron::Tertahan,
+                terkirim: kemajuan.terkirim,
+                sent_seq: kemajuan.sent_seq,
+                durable_seq: kemajuan.durable_seq,
+                dibuang: kemajuan.dibuang,
+                held_status: Some(StatusTahanSinkron::HashMismatch),
+                last_error_code: Some(StatusTahanSinkron::HashMismatch.ke_str().to_owned()),
+                next_retry_at_ms: None,
+            }))
+        }
+        StatusBalasanServer::Quarantined => {
+            simpan_tahan(conn, StatusTahanSinkron::Quarantined, sekarang_ms)?;
+            Ok(HasilTerapkanPerintah::Berhenti(RingkasanSinkron {
+                status: StatusHasilSinkron::Tertahan,
+                terkirim: kemajuan.terkirim,
+                sent_seq: kemajuan.sent_seq,
+                durable_seq: kemajuan.durable_seq,
+                dibuang: kemajuan.dibuang,
+                held_status: Some(StatusTahanSinkron::Quarantined),
+                last_error_code: Some(StatusTahanSinkron::Quarantined.ke_str().to_owned()),
+                next_retry_at_ms: None,
+            }))
+        }
+        StatusBalasanServer::DeviceRejected => {
+            simpan_tahan(conn, StatusTahanSinkron::DeviceRejected, sekarang_ms)?;
+            Ok(HasilTerapkanPerintah::Berhenti(RingkasanSinkron {
+                status: StatusHasilSinkron::Tertahan,
+                terkirim: kemajuan.terkirim,
+                sent_seq: kemajuan.sent_seq,
+                durable_seq: kemajuan.durable_seq,
+                dibuang: kemajuan.dibuang,
+                held_status: Some(StatusTahanSinkron::DeviceRejected),
+                last_error_code: Some(StatusTahanSinkron::DeviceRejected.ke_str().to_owned()),
+                next_retry_at_ms: None,
+            }))
+        }
+        StatusBalasanServer::UnsupportedVersion => {
+            simpan_tahan(conn, StatusTahanSinkron::UnsupportedVersion, sekarang_ms)?;
+            Ok(HasilTerapkanPerintah::Berhenti(RingkasanSinkron {
+                status: StatusHasilSinkron::Tertahan,
+                terkirim: kemajuan.terkirim,
+                sent_seq: kemajuan.sent_seq,
+                durable_seq: kemajuan.durable_seq,
+                dibuang: kemajuan.dibuang,
+                held_status: Some(StatusTahanSinkron::UnsupportedVersion),
+                last_error_code: Some(StatusTahanSinkron::UnsupportedVersion.ke_str().to_owned()),
+                next_retry_at_ms: None,
+            }))
+        }
+    }
+}
+
+/// Menjalankan satu siklus sinkronisasi naik secara sinkron memakai ketiga langkah pendek di atas
+/// tanpa duplikasi logika.
+///
+/// # Errors
+/// Mengembalikan [`ErrorSinkron`] bila database lokal bermasalah atau perangkat belum disiapkan.
+pub fn jalankan_sinkron(
+    db: &mut Database,
+    pengirim: &dyn PengirimSinkron,
+    pemicu: PemicuSinkron,
+    sekarang_ms: i64,
+    jitter_seed: u64,
+) -> Result<RingkasanSinkron, ErrorSinkron> {
+    let rencana = match siapkan_tanya_status(db.conn(), pemicu, sekarang_ms)? {
+        HasilSiapkanTanya::Lanjut(r) => r,
+        HasilSiapkanTanya::Berhenti(ringkasan) => return Ok(ringkasan),
+    };
+
+    let hasil_status = pengirim.tanya_status(&rencana.tenant_id, &rencana.device_id);
+    let (mut kemajuan, batch) = match terapkan_status_server_dan_ambil_batch(
+        db.conn(),
+        &rencana,
+        hasil_status,
+        sekarang_ms,
+        jitter_seed,
+    )? {
+        HasilTerapkanStatus::Lanjut { kemajuan, batch } => (kemajuan, batch),
+        HasilTerapkanStatus::Berhenti(ringkasan) => return Ok(ringkasan),
+    };
+
+    for perintah in batch {
+        let hasil_balasan = pengirim.kirim_perintah(&perintah);
+        match terapkan_balasan_perintah(
+            db.conn(),
+            perintah.device_seq,
+            kemajuan,
+            hasil_balasan,
+            sekarang_ms,
+            jitter_seed,
+        )? {
+            HasilTerapkanPerintah::Lanjut(baru) => kemajuan = baru,
+            HasilTerapkanPerintah::Berhenti(ringkasan) => return Ok(ringkasan),
         }
     }
 
     Ok(RingkasanSinkron {
         status: StatusHasilSinkron::Selesai,
-        terkirim: total_terkirim,
-        sent_seq,
-        durable_seq,
-        dibuang: total_dibuang,
+        terkirim: kemajuan.terkirim,
+        sent_seq: kemajuan.sent_seq,
+        durable_seq: kemajuan.durable_seq,
+        dibuang: kemajuan.dibuang,
         held_status: None,
         last_error_code: None,
         next_retry_at_ms: None,

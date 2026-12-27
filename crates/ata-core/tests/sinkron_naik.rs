@@ -531,10 +531,13 @@ fn pemicu_otomatis_mesin_kasir_saat_buka_setelah_transaksi_dan_berkala() {
         })
         .unwrap();
     assert!(s_bayar.sync.connected);
-    assert_eq!(s_bayar.sync.sent_seq, 2);
     assert_eq!(s_bayar.sync.durable_seq, 0);
-    assert_eq!(s_bayar.sync.unsent_count, 0);
     assert_eq!(s_bayar.sync.undurable_count, 2);
+    let s_setelah_sinkron = tunggu_sampai_terkirim(&mesin, 2);
+    assert_eq!(s_setelah_sinkron.sync.sent_seq, 2);
+    assert_eq!(s_setelah_sinkron.sync.durable_seq, 0);
+    assert_eq!(s_setelah_sinkron.sync.unsent_count, 0);
+    assert_eq!(s_setelah_sinkron.sync.undurable_count, 2);
     assert_eq!(pengirim.daftar_kirim(), vec![1, 2]);
 
     // 3) Pemicu berkala setelah interval lewat
@@ -546,4 +549,15 @@ fn pemicu_otomatis_mesin_kasir_saat_buka_setelah_transaksi_dan_berkala() {
 
     // Pastikan tidak ada transaksi ganda dan tidak memutus penjualan saat gagal.
     let _ = CashMoveCategory::Lainnya;
+}
+
+fn tunggu_sampai_terkirim(mesin: &MesinKasir, _target_seq: u64) -> ata_core::ui::ViewState {
+    assert!(
+        mesin.tunggu_sinkron_selesai(std::time::Duration::from_secs(2)),
+        "pekerja sinkron tidak selesai dalam 2 detik"
+    );
+    match mesin.state_saat_ini() {
+        Ok(state) => state,
+        Err(err) => unreachable!("gagal membaca state setelah sinkron selesai: {err}"),
+    }
 }

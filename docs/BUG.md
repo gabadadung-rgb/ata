@@ -250,8 +250,8 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Lokasi:** `crates/ata-core/src/ui.rs` (`picu_sinkron`, baris 649–665; `dispatch`, baris 904–915) dan `crates/ata-core/src/sinkron_naik.rs` (`jalankan_sinkron`).
 - **Dampak:** **Tinggi** saat pengirim jaringan Android (`4.2b`) dipasang — melanggar target performa `simpan transaksi p99 < 20 ms` dan `cari barcode p99 < 5 ms`, serta dapat membuat layar kasir macet/ANR ketika internet lambat atau terputus. Tidak merusak transaksi lokal yang sudah ter-commit.
 - **Pilihan perbaikan:** (A) Pecah `jalankan_sinkron` menjadi langkah baca/tulis pendek yang melepas kunci `self.dalam` **sebelum** setiap panggilan jaringan (`tanya_status` dan `kirim_perintah`), dan jalankan pemicu sinkron dari `PayCash` di thread latar belakang (pekerja sinkron terpisah). (B) Sama seperti (A) tetapi dengan koneksi SQLite kedua khusus pekerja latar belakang (lebih kompleks; butuh uji WAL concurrency).
-- **Keputusan pemilik:** Menunggu persetujuan rencana perbaikan (sebelum tugas `4.2b`).
-- **Status:** Terbuka (terbukti dengan tes `crates/ata-core/tests/bug_0027_sinkron_blokir_ui.rs`; belum diperbaiki).
+- **Keputusan pemilik:** Disetujui Pilihan A beserta 5 syarat (dicatat di `docs/adr/ADR-0023-sinkron-non-blocking-bug-0027.md`).
+- **Status:** Ditutup (diperbaiki pada branch `fix/bug-0027-sinkron-non-blocking`, diajukan lewat PR ke `main`; menunggu review dan izin merge).
 
 ---
 
