@@ -127,7 +127,7 @@ async fn bootstrap_toko_membuat_data_dan_sync_change_log() -> Result<(), String>
     let jumlah_sync: i64 = admin
         .query_one(
             "SELECT COUNT(*) FROM sync_change_log \
-             WHERE tenant_id = $1 AND entity_type IN ('app_user', 'role_assignment')",
+             WHERE tenant_id = $1 AND entity_type IN ('user', 'role')",
             &[&hasil.tenant_id],
         )
         .await
