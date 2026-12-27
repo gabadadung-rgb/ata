@@ -71,6 +71,22 @@ import uniffi.ata_ffi.versiCore
  * UI tidak menghitung uang apa pun; seluruh aturan ada di `ata-core`.
  */
 class MainActivity : ComponentActivity() {
+    private lateinit var viewModel: KasirViewModel
+
+    override fun onStart() {
+        super.onStart()
+        if (::viewModel.isInitialized) {
+            viewModel.saatAplikasiDibuka()
+        }
+    }
+
+    override fun onStop() {
+        if (::viewModel.isInitialized) {
+            viewModel.saatAplikasiDiLatar()
+        }
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -80,7 +96,7 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
         }
-        val viewModel = ViewModelProvider(
+        viewModel = ViewModelProvider(
             this,
             KasirViewModel.factory(applicationContext),
         )[KasirViewModel::class.java]
@@ -283,6 +299,7 @@ class MainActivity : ComponentActivity() {
                                         state = s.viewState,
                                         sibuk = s.sibuk,
                                         versiCore = versi,
+                                        onKirimSekarang = { viewModel.kirimSekarang() },
                                         onKembali = {
                                             scope.launch { viewModel.kembaliKeJual() }
                                         },

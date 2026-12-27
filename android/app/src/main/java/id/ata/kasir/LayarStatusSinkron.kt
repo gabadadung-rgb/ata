@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,34 +32,44 @@ import java.util.Locale
 import uniffi.ata_ffi.FfiViewState
 
 /**
- * Layar Status sinkron (tugas 4.2, ADR-0022).
+ * Layar Status sinkron (tugas 4.2 & 4.2b.4, ADR-0022, ADR-0024, ADR-0028).
  *
  * Layar ini hanya menampilkan nilai dari `ata-core` tanpa menghitung apa pun.
- * Selama pengirim HTTPS Android belum terpasang (tugas 4.2b), layar jujur
- * menampilkan "Belum terhubung ke server" dan TIDAK menyediakan tombol kirim.
+ * Tidak menyediakan tombol unduh (unduhan berjalan otomatis di latar belakang).
+ * Tombol "Kirim sekarang" hanya aktif bila `sync.connected == true`.
  */
 @Composable
 internal fun LayarStatusSinkron(
     state: FfiViewState,
     sibuk: Boolean,
     versiCore: String,
+    onKirimSekarang: () -> Unit,
     onKembali: () -> Unit,
     onBukaPilihTema: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val sync = state.sync
+    // Syarat #5: jangan menulis "Terhubung" sebelum pernah ada sinkronisasi yang berhasil.
     val teksKoneksi = when {
         !sync.connected -> "Belum terhubung ke server"
         sync.heldStatus != null -> "Pengiriman ditahan"
+        sync.lastSyncAtMs == null -> "Menunggu sinkronisasi pertama"
         sync.online -> "Terhubung"
         else -> "Sedang offline"
     }
-    val teksWaktuTerakhir = sync.lastSyncAtMs?.let { ms ->
-        val fmt = SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale.forLanguageTag("id-ID"))
-        fmt.format(Date(ms))
-    } ?: "Belum pernah"
+    val fmtWaktu = SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale.forLanguageTag("id-ID"))
+    val teksWaktuTerakhir = sync.lastSyncAtMs?.let { ms -> fmtWaktu.format(Date(ms)) } ?: "Belum pernah"
+    val teksWaktuUnduhTerakhir = sync.downlinkLastAtMs?.let { ms -> fmtWaktu.format(Date(ms)) } ?: "Belum pernah"
     val teksUrutanTerkirim = if (sync.sentSeq == 0uL) "Belum ada" else "Urutan #${sync.sentSeq}"
     val teksUrutanCadangan = if (sync.durableSeq == 0uL) "Belum ada" else "Urutan #${sync.durableSeq}"
+    val teksStatusUnduh = when {
+        !sync.deviceRegistered -> "Menunggu pendaftaran perangkat"
+        sync.downlinkInProgress -> "Sedang memperbarui data toko..."
+        sync.downlinkLastErrorCode != null -> "Gagal memperbarui (dicoba lagi otomatis)"
+        !sync.initialSyncDone -> "Menyiapkan data toko..."
+        sync.downlinkLastAtMs != null -> "Data toko sudah diperbarui"
+        else -> "Menunggu pembaruan otomatis"
+    }
 
     Column(
         modifier = modifier
@@ -123,7 +135,7 @@ internal fun LayarStatusSinkron(
                 warnaBg = AtaColors.SurfaceSubtle,
                 warnaBorder = if (sync.heldStatus != null) AtaColors.BorderStrong else AtaColors.Border,
                 warnaTeks = AtaColors.Ink,
-                warnaTitik = if (sync.online) AtaColors.Accent else AtaColors.OfflineDot,
+                warnaTitik = if (sync.lastSyncAtMs != null && sync.online) AtaColors.Accent else AtaColors.OfflineDot,
             )
             if (!sync.connected) {
                 Text(
@@ -155,6 +167,24 @@ internal fun LayarStatusSinkron(
                     lineHeight = 17.sp,
                 )
             }
+            Button(
+                onClick = onKirimSekarang,
+                enabled = sync.connected && !sibuk,
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = AtaColors.Charcoal,
+                    contentColor = AtaColors.White,
+                    disabledContainerColor = AtaColors.SurfaceSubtle,
+                    disabledContentColor = AtaColors.Muted,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = "Kirim sekarang",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
         }
 
         // Rincian antrean dengan bahasa yang ramah pengguna.
@@ -178,6 +208,34 @@ internal fun LayarStatusSinkron(
             BarisRingkasan("Terakhir terkirim", teksUrutanTerkirim)
             BarisRingkasan("Terakhir dicadangkan", teksUrutanCadangan)
             BarisRingkasan("Sinkron terakhir", teksWaktuTerakhir)
+        }
+
+        // Status pembaruan data toko (otomatis, tanpa tombol unduh).
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(AtaColors.White)
+                .border(1.dp, AtaColors.Border, RoundedCornerShape(12.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "Pembaruan data toko",
+                color = AtaColors.Ink,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            BarisRingkasan("Status unduhan", teksStatusUnduh)
+            BarisRingkasan("Unduh terakhir", teksWaktuUnduhTerakhir)
+            if (sync.downlinkLastErrorCode != null) {
+                Text(
+                    text = "Data toko lama tetap aman dipakai. Aplikasi akan mencoba memperbarui ulang secara otomatis.",
+                    color = AtaColors.Muted,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                )
+            }
         }
 
         // Penjelasan singkat dengan bahasa manusia yang alami.
