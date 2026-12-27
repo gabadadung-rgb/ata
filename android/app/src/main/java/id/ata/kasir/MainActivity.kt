@@ -1,9 +1,11 @@
 package id.ata.kasir
 
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
@@ -75,6 +77,9 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
         )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
         val viewModel = ViewModelProvider(
             this,
             KasirViewModel.factory(applicationContext),
@@ -122,6 +127,22 @@ class MainActivity : ComponentActivity() {
                             )
 
                             is UiKasirState.Siap -> {
+                                // Sambungkan tombol Kembali bawaan Android agar terasa menyatu dengan HP:
+                                // - Di sub-layar (Bayar, Tutup Kasir, Status Sinkron): kembali ke layar Jual.
+                                // - Di layar utama (Masuk, Buka Kasir, Jual): minimalkan tanpa mematikan sesi aktif.
+                                BackHandler(enabled = !s.sibuk) {
+                                    when (s.viewState.screen) {
+                                        FfiScreen.BAYAR,
+                                        FfiScreen.TUTUP_KASIR,
+                                        FfiScreen.STATUS_SINKRON,
+                                        -> scope.launch { viewModel.kembaliKeJual() }
+
+                                        FfiScreen.MASUK,
+                                        FfiScreen.BUKA_KASIR,
+                                        FfiScreen.JUAL,
+                                        -> moveTaskToBack(true)
+                                    }
+                                }
                                 when (s.viewState.screen) {
                                     FfiScreen.MASUK -> LayarMasuk(
                                         state = s.viewState,

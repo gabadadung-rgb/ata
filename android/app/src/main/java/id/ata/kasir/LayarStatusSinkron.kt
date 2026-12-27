@@ -48,14 +48,16 @@ internal fun LayarStatusSinkron(
     val sync = state.sync
     val teksKoneksi = when {
         !sync.connected -> "Belum terhubung ke server"
-        sync.heldStatus != null -> "Tertahan (${sync.heldStatus})"
+        sync.heldStatus != null -> "Pengiriman ditahan"
         sync.online -> "Terhubung"
-        else -> "Offline (menunggu jaringan)"
+        else -> "Sedang offline"
     }
     val teksWaktuTerakhir = sync.lastSyncAtMs?.let { ms ->
         val fmt = SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale.forLanguageTag("id-ID"))
         fmt.format(Date(ms))
     } ?: "Belum pernah"
+    val teksUrutanTerkirim = if (sync.sentSeq == 0uL) "Belum ada" else "Urutan #${sync.sentSeq}"
+    val teksUrutanCadangan = if (sync.durableSeq == 0uL) "Belum ada" else "Urutan #${sync.durableSeq}"
 
     Column(
         modifier = modifier
@@ -106,7 +108,7 @@ internal fun LayarStatusSinkron(
             }
         }
 
-        // Kartu status koneksi utama (jujur).
+        // Kartu status koneksi utama (jujur dan natural).
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -132,23 +134,30 @@ internal fun LayarStatusSinkron(
                 )
             }
             if (sync.heldStatus != null) {
+                val pesanTahan = when (sync.heldStatus) {
+                    "DEVICE_REJECTED" -> "Perangkat perlu didaftarkan ulang. Data di HP tetap aman dan tidak hilang."
+                    "UNSUPPORTED_VERSION" -> "Server perlu diperbarui dulu sebelum catatan baru bisa dikirim."
+                    else -> "Ada catatan yang perlu diperiksa dulu sebelum pengiriman dilanjutkan. Anda tetap bisa berjualan seperti biasa."
+                }
                 Text(
-                    text = "Pengiriman ditahan (${sync.heldStatus}). Penjualan baru tetap bisa dilanjutkan.",
+                    text = pesanTahan,
                     color = AtaColors.Ink,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
+                    lineHeight = 18.sp,
                 )
             }
             if (sync.lastErrorCode != null && sync.heldStatus == null) {
                 Text(
-                    text = "Kode gangguan terakhir: ${sync.lastErrorCode}",
+                    text = "Koneksi ke server sempat terganggu. Aplikasi akan mencoba mengirim ulang secara otomatis saat jaringan kembali stabil.",
                     color = AtaColors.Muted,
                     fontSize = 12.sp,
+                    lineHeight = 17.sp,
                 )
             }
         }
 
-        // Rincian antrean: memisahkan terkirim vs aman tersalin.
+        // Rincian antrean dengan bahasa yang ramah pengguna.
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -164,14 +173,14 @@ internal fun LayarStatusSinkron(
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
             )
-            BarisRingkasan("Belum terkirim", "${sync.unsentCount} perintah")
-            BarisRingkasan("Belum aman tersalin", "${sync.undurableCount} perintah")
-            BarisRingkasan("Nomor terkirim (sent_seq)", "${sync.sentSeq}")
-            BarisRingkasan("Nomor aman tersalin (durable_seq)", "${sync.durableSeq}")
+            BarisRingkasan("Belum terkirim", "${sync.unsentCount} catatan")
+            BarisRingkasan("Belum masuk cadangan", "${sync.undurableCount} catatan")
+            BarisRingkasan("Terakhir terkirim", teksUrutanTerkirim)
+            BarisRingkasan("Terakhir dicadangkan", teksUrutanCadangan)
             BarisRingkasan("Sinkron terakhir", teksWaktuTerakhir)
         }
 
-        // Penjelasan singkat bahasa awam.
+        // Penjelasan singkat dengan bahasa manusia yang alami.
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -188,16 +197,16 @@ internal fun LayarStatusSinkron(
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                text = "Terkirim berarti sudah diterima server utama. Aman tersalin berarti sudah ikut masuk salinan backup pusat. Selama durable_seq masih 0, semua transaksi tetap disimpan utuh di HP dan tidak pernah dihapus.",
+                text = "Terkirim artinya catatan sudah sampai ke server. Masuk cadangan artinya sudah ikut tersimpan di salinan cadangan pusat, jadi tetap aman walau server sedang bermasalah. Selama belum ada yang masuk cadangan, semua transaksi tetap disimpan utuh di HP dan tidak akan dihapus.",
                 color = AtaColors.Muted,
                 fontSize = 12.sp,
-                lineHeight = 17.sp,
+                lineHeight = 18.sp,
             )
         }
 
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = "ata-core $versiCore",
+            text = "Versi inti $versiCore",
             color = AtaColors.Muted,
             fontSize = 11.sp,
         )
