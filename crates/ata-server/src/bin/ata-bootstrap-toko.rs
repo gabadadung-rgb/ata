@@ -13,7 +13,7 @@
 use std::env;
 use std::process::ExitCode;
 
-use ata_server::bootstrap::InputBootstrapToko;
+use ata_server::bootstrap::{InputBootstrapToko, pastikan_peran_bukan_admin};
 use ata_server::store::StorePg;
 use deadpool_postgres::{Config, Runtime};
 use tokio_postgres::NoTls;
@@ -57,6 +57,15 @@ async fn jalankan() -> Result<(), String> {
     let pool = cfg
         .create_pool(Some(Runtime::Tokio1), NoTls)
         .map_err(|e| format!("gagal membuat pool PostgreSQL: {e}"))?;
+
+    let client_cek = pool
+        .get()
+        .await
+        .map_err(|e| format!("gagal mengambil koneksi PostgreSQL: {e}"))?;
+    pastikan_peran_bukan_admin(&client_cek)
+        .await
+        .map_err(|e| e.to_string())?;
+    drop(client_cek);
 
     let store = StorePg::baru(pool);
     let hasil = store

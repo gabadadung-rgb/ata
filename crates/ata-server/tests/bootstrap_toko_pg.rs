@@ -62,9 +62,63 @@ fn validasi_bootstrap_menolak_input_tidak_valid() {
     role_salah.role = "superadmin".to_owned();
     assert!(validasi_dan_hash_bootstrap(&role_salah).is_err());
 
-    let mut pin_kosong = dasar;
+    let mut pin_kosong = dasar.clone();
     pin_kosong.pin = "".to_owned();
     assert!(validasi_dan_hash_bootstrap(&pin_kosong).is_err());
+
+    // PIN wajib angka ASCII 0-9 panjang 6..=12.
+    for pin_buruk in [
+        "12345",
+        "1234567890123",
+        "12345a",
+        "123 456",
+        "١٢٣٤٥٦",
+        "-123456",
+    ] {
+        let mut p = dasar.clone();
+        p.pin = pin_buruk.to_owned();
+        assert!(
+            validasi_dan_hash_bootstrap(&p).is_err(),
+            "PIN '{pin_buruk}' seharusnya ditolak"
+        );
+    }
+    let mut pin_6 = dasar.clone();
+    pin_6.pin = "123456".to_owned();
+    assert!(validasi_dan_hash_bootstrap(&pin_6).is_ok());
+
+    let mut pin_12 = dasar.clone();
+    pin_12.pin = "123456789012".to_owned();
+    assert!(validasi_dan_hash_bootstrap(&pin_12).is_ok());
+
+    // store_code: 1..=32 karakter, hanya A-Z, a-z, 0-9, dan '-'.
+    let mut kode_panjang = dasar.clone();
+    kode_panjang.store_code = "A".repeat(33);
+    assert!(validasi_dan_hash_bootstrap(&kode_panjang).is_err());
+
+    for kode_buruk in ["T01_A", "T01 A", "T01/1", "T01@1", "TOKO.1"] {
+        let mut k = dasar.clone();
+        k.store_code = kode_buruk.to_owned();
+        assert!(
+            validasi_dan_hash_bootstrap(&k).is_err(),
+            "store_code '{kode_buruk}' seharusnya ditolak"
+        );
+    }
+    let mut kode_sah = dasar.clone();
+    kode_sah.store_code = "Toko-01-A".to_owned();
+    assert!(validasi_dan_hash_bootstrap(&kode_sah).is_ok());
+
+    // Batas panjang tenant_name (120), user_name (120), dan timezone (64).
+    let mut tenant_panjang = dasar.clone();
+    tenant_panjang.tenant_name = "T".repeat(121);
+    assert!(validasi_dan_hash_bootstrap(&tenant_panjang).is_err());
+
+    let mut user_panjang = dasar.clone();
+    user_panjang.user_name = "U".repeat(121);
+    assert!(validasi_dan_hash_bootstrap(&user_panjang).is_err());
+
+    let mut tz_panjang = dasar;
+    tz_panjang.timezone = "A".repeat(65);
+    assert!(validasi_dan_hash_bootstrap(&tz_panjang).is_err());
 }
 
 #[tokio::test]
@@ -207,5 +261,97 @@ async fn bootstrap_toko_terisolasi_rls_lintas_tenant() -> Result<(), String> {
     );
 
     tx.rollback().await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn bootstrap_menolak_timezone_tidak_dikenal_tanpa_simpan_data() -> Result<(), String> {
+    let (admin_pool, app_pool) = buat_pools().await?;
+    let store = StorePg::baru(app_pool);
+    let tenant_id = Uuid::now_v7();
+    let kode = format!("TZ{}", &Uuid::now_v7().simple().to_string()[..6]);
+
+    let hasil = store
+        .bootstrap_toko(&InputBootstrapToko {
+            tenant_id: Some(tenant_id),
+            shard_id: 1,
+            tenant_name: "Toko TZ Salah".to_owned(),
+            store_code: kode,
+            timezone: "Mars/Olympus".to_owned(),
+            user_name: "Owner TZ".to_owned(),
+            pin: "123456".to_owned(),
+            role: "owner".to_owned(),
+            semua_toko: true,
+        })
+        .await;
+    assert!(hasil.is_err(), "timezone tidak dikenal harus ditolak");
+
+    let admin = admin_pool.get().await.map_err(|e| e.to_string())?;
+    for tabel in [
+        "tenant",
+        "store",
+        "app_user",
+        "role_assignment",
+        "sync_change_log",
+    ] {
+        let jumlah: i64 = admin
+            .query_one(
+                &format!("SELECT COUNT(*) FROM {tabel} WHERE tenant_id = $1"),
+                &[&tenant_id],
+            )
+            .await
+            .map_err(|e| e.to_string())?
+            .get(0);
+        assert_eq!(
+            jumlah, 0,
+            "tabel {tabel} tidak boleh berisi data saat timezone ditolak"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn bootstrap_menolak_peran_superuser_tanpa_simpan_data() -> Result<(), String> {
+    let (admin_pool, _app_pool) = buat_pools().await?;
+    let admin_store = StorePg::baru(admin_pool.clone());
+    let tenant_id = Uuid::now_v7();
+    let kode = format!("SU{}", &Uuid::now_v7().simple().to_string()[..6]);
+
+    let hasil = admin_store
+        .bootstrap_toko(&InputBootstrapToko {
+            tenant_id: Some(tenant_id),
+            shard_id: 1,
+            tenant_name: "Toko Superuser".to_owned(),
+            store_code: kode,
+            timezone: "Asia/Jakarta".to_owned(),
+            user_name: "Owner Super".to_owned(),
+            pin: "123456".to_owned(),
+            role: "owner".to_owned(),
+            semua_toko: true,
+        })
+        .await;
+    assert!(hasil.is_err(), "peran superuser/BYPASSRLS harus ditolak");
+
+    let admin = admin_pool.get().await.map_err(|e| e.to_string())?;
+    for tabel in [
+        "tenant",
+        "store",
+        "app_user",
+        "role_assignment",
+        "sync_change_log",
+    ] {
+        let jumlah: i64 = admin
+            .query_one(
+                &format!("SELECT COUNT(*) FROM {tabel} WHERE tenant_id = $1"),
+                &[&tenant_id],
+            )
+            .await
+            .map_err(|e| e.to_string())?
+            .get(0);
+        assert_eq!(
+            jumlah, 0,
+            "tabel {tabel} tidak boleh berisi data saat peran superuser ditolak"
+        );
+    }
     Ok(())
 }

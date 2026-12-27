@@ -23,6 +23,15 @@ const PERAN_SAH: &[&str] = &["owner", "manager", "supervisor", "cashier"];
 /// Batas maksimum `shard_id` sesuai skema `tenant`.
 const MAKS_SHARD_ID: i32 = 4095;
 
+/// Batas panjang karakter input bootstrap (`ADR-0025`).
+const MAKS_PANJANG_STORE_CODE: usize = 32;
+const MAKS_PANJANG_NAMA: usize = 120;
+const MAKS_PANJANG_TIMEZONE: usize = 64;
+
+/// Batas panjang digit PIN bootstrap (`ADR-0025`).
+const MIN_PANJANG_PIN: usize = 6;
+const MAKS_PANJANG_PIN: usize = 12;
+
 /// Input untuk membuat tenant, toko, pengguna pertama, dan perannya.
 #[derive(Debug, Clone)]
 pub struct InputBootstrapToko {
@@ -82,7 +91,11 @@ impl fmt::Display for ErrorBootstrapToko {
 
 impl std::error::Error for ErrorBootstrapToko {}
 
-fn validasi_teks_bersih(nama_field: &str, nilai: &str) -> Result<String, ErrorBootstrapToko> {
+fn validasi_teks_bersih(
+    nama_field: &str,
+    nilai: &str,
+    maks_karakter: usize,
+) -> Result<String, ErrorBootstrapToko> {
     let rapi = nilai.trim();
     if rapi.is_empty() {
         return Err(ErrorBootstrapToko::InputTidakValid(format!(
@@ -94,7 +107,37 @@ fn validasi_teks_bersih(nama_field: &str, nilai: &str) -> Result<String, ErrorBo
             "{nama_field} tidak boleh mengandung karakter kontrol"
         )));
     }
+    if rapi.chars().count() > maks_karakter {
+        return Err(ErrorBootstrapToko::InputTidakValid(format!(
+            "{nama_field} maksimal {maks_karakter} karakter"
+        )));
+    }
     Ok(rapi.to_owned())
+}
+
+fn validasi_store_code(nilai: &str) -> Result<String, ErrorBootstrapToko> {
+    let rapi = validasi_teks_bersih("store_code", nilai, MAKS_PANJANG_STORE_CODE)?;
+    if !rapi.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        return Err(ErrorBootstrapToko::InputTidakValid(
+            "store_code hanya boleh berisi huruf A-Z/a-z, angka 0-9, dan '-'".to_owned(),
+        ));
+    }
+    Ok(rapi)
+}
+
+fn validasi_pin_bootstrap(pin: &str) -> Result<(), ErrorBootstrapToko> {
+    let panjang = pin.len();
+    if !(MIN_PANJANG_PIN..=MAKS_PANJANG_PIN).contains(&panjang) {
+        return Err(ErrorBootstrapToko::InputTidakValid(format!(
+            "pin harus {MIN_PANJANG_PIN} sampai {MAKS_PANJANG_PIN} digit angka"
+        )));
+    }
+    if !pin.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(ErrorBootstrapToko::InputTidakValid(
+            "pin hanya boleh berisi angka ASCII 0-9".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 /// Memvalidasi seluruh input bootstrap dan menghasilkan `pin_hash` Argon2id.
@@ -107,11 +150,11 @@ pub fn validasi_dan_hash_bootstrap(
         )));
     }
 
-    let tenant_name = validasi_teks_bersih("tenant_name", &input.tenant_name)?;
-    let store_code = validasi_teks_bersih("store_code", &input.store_code)?;
-    let timezone = validasi_teks_bersih("timezone", &input.timezone)?;
-    let user_name = validasi_teks_bersih("user_name", &input.user_name)?;
-    let role = validasi_teks_bersih("role", &input.role)?.to_ascii_lowercase();
+    let tenant_name = validasi_teks_bersih("tenant_name", &input.tenant_name, MAKS_PANJANG_NAMA)?;
+    let store_code = validasi_store_code(&input.store_code)?;
+    let timezone = validasi_teks_bersih("timezone", &input.timezone, MAKS_PANJANG_TIMEZONE)?;
+    let user_name = validasi_teks_bersih("user_name", &input.user_name, MAKS_PANJANG_NAMA)?;
+    let role = validasi_teks_bersih("role", &input.role, 16)?.to_ascii_lowercase();
 
     if !PERAN_SAH.contains(&role.as_str()) {
         return Err(ErrorBootstrapToko::InputTidakValid(format!(
@@ -119,11 +162,7 @@ pub fn validasi_dan_hash_bootstrap(
         )));
     }
 
-    if input.pin.is_empty() {
-        return Err(ErrorBootstrapToko::InputTidakValid(
-            "pin tidak boleh kosong".to_owned(),
-        ));
-    }
+    validasi_pin_bootstrap(&input.pin)?;
 
     let pin_hash = buat_hash_pin(&input.pin).map_err(|e| {
         ErrorBootstrapToko::InputTidakValid(format!("pin gagal di-hash dengan Argon2id: {e:?}"))
@@ -140,6 +179,34 @@ pub fn validasi_dan_hash_bootstrap(
         role,
         semua_toko: input.semua_toko,
     })
+}
+
+/// Memastikan koneksi database tidak memakai peran `superuser` atau `BYPASSRLS` (`ADR-0025`).
+pub async fn pastikan_peran_bukan_admin(
+    client: &tokio_postgres::Client,
+) -> Result<(), ErrorBootstrapToko> {
+    let row = client
+        .query_one(
+            "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user",
+            &[],
+        )
+        .await
+        .map_err(|e| {
+            ErrorBootstrapToko::Database(format!("gagal memeriksa hak peran database: {e}"))
+        })?;
+    let rolsuper: bool = row
+        .try_get(0)
+        .map_err(|e| ErrorBootstrapToko::Database(format!("gagal membaca kolom rolsuper: {e}")))?;
+    let rolbypassrls: bool = row.try_get(1).map_err(|e| {
+        ErrorBootstrapToko::Database(format!("gagal membaca kolom rolbypassrls: {e}"))
+    })?;
+    if rolsuper || rolbypassrls {
+        return Err(ErrorBootstrapToko::Database(
+            "peran database superuser atau BYPASSRLS ditolak; wajib memakai peran ata_app"
+                .to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 impl StorePg {
@@ -162,10 +229,30 @@ impl StorePg {
             self.pool().get().await.map_err(|e| {
                 ErrorBootstrapToko::Database(format!("gagal mengambil koneksi: {e}"))
             })?;
+
+        pastikan_peran_bukan_admin(&client).await?;
+
         let tx = client
             .transaction()
             .await
             .map_err(|e| ErrorBootstrapToko::Database(format!("gagal membuka transaksi: {e}")))?;
+
+        // Cek timezone terhadap daftar resmi PostgreSQL (Pilihan A, ADR-0025).
+        let tz_ada = tx
+            .query_opt(
+                "SELECT 1 FROM pg_timezone_names WHERE name = $1",
+                &[&data.timezone],
+            )
+            .await
+            .map_err(|e| {
+                ErrorBootstrapToko::Database(format!("gagal memeriksa timezone di server: {e}"))
+            })?;
+        if tz_ada.is_none() {
+            return Err(ErrorBootstrapToko::InputTidakValid(format!(
+                "timezone '{}' tidak dikenal oleh PostgreSQL",
+                data.timezone
+            )));
+        }
 
         // Set tenant_id pada transaksi agar kebijakan RLS fail-closed langsung aktif.
         tx.execute(

@@ -261,6 +261,14 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Keputusan pemilik:** Dicatat dulu, **jangan diperbaiki sekarang**.
 - **Status:** Terbuka (ditunda sesuai arahan pemilik).
 
+## BUG-0029: Perintah `ata-bootstrap-toko` yang diulang membuat tenant ganda
+- **Gejala:** Jika operator menjalankan `ata-bootstrap-toko` lebih dari sekali dengan `--tenant-name` dan `--store-code` yang sama, perintah selalu membuat `tenant_id` baru (`Uuid::now_v7()`) sehingga terbentuk tenant ganda di database tanpa penolakan atau mekanisme idempotensi.
+- **Lokasi:** `crates/ata-server/src/bootstrap.rs` (`validasi_dan_hash_bootstrap`, `StorePg::bootstrap_toko`) dan `crates/ata-server/src/bin/ata-bootstrap-toko.rs`.
+- **Dampak:** **Sedang** (data ganda/bingung di operasional bila operator tidak sengaja mengulang perintah bootstrap; tidak merusak transaksi kasir yang sudah ada karena tiap tenant tetap terisolasi RLS).
+- **Pilihan perbaikan:** (A) Tambahkan argumen/kunci idempotensi opsional (mis. `--tenant-id` tetap atau tabel catatan bootstrap) agar pengulangan aman dan tidak membuat tenant baru. (B) Tambah constraint unik pada identitas tenant yang dipilih pemilik.
+- **Keputusan pemilik:** Dicatat saja di `docs/BUG.md`, **jangan diperbaiki sekarang**.
+- **Status:** Terbuka (ditunda sesuai arahan pemilik).
+
 ---
 
 ## Catatan keputusan lain (dibiarkan)
