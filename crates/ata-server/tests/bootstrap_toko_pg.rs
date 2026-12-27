@@ -121,6 +121,30 @@ fn validasi_bootstrap_menolak_input_tidak_valid() {
     assert!(validasi_dan_hash_bootstrap(&tz_panjang).is_err());
 }
 
+#[test]
+fn input_bootstrap_toko_debug_menyamarkan_pin() {
+    let input = InputBootstrapToko {
+        tenant_id: None,
+        shard_id: 1,
+        tenant_name: "Toko Aman".to_owned(),
+        store_code: "T01".to_owned(),
+        timezone: "Asia/Jakarta".to_owned(),
+        user_name: "Bu Sari".to_owned(),
+        pin: "987654".to_owned(),
+        role: "owner".to_owned(),
+        semua_toko: true,
+    };
+    let teks = format!("{input:?}");
+    assert!(
+        !teks.contains("987654"),
+        "output Debug tidak boleh membocorkan PIN mentah: {teks}"
+    );
+    assert!(
+        teks.contains("***"),
+        "output Debug harus menyamarkan PIN dengan '***': {teks}"
+    );
+}
+
 #[tokio::test]
 async fn bootstrap_toko_membuat_data_dan_sync_change_log() -> Result<(), String> {
     let (admin_pool, app_pool) = buat_pools().await?;
