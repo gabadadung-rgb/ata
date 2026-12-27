@@ -118,7 +118,7 @@ internal fun LayarStatusSinkron(
         ) {
             PillStatus(
                 teks = teksKoneksi,
-                warnaBg = AtaColors.WhiteSubtle,
+                warnaBg = AtaColors.SurfaceSubtle,
                 warnaBorder = if (sync.heldStatus != null) AtaColors.BorderStrong else AtaColors.Border,
                 warnaTeks = AtaColors.Ink,
                 warnaTitik = if (sync.online) AtaColors.Accent else AtaColors.OfflineDot,
