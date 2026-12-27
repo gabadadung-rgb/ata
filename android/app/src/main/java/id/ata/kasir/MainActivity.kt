@@ -231,7 +231,13 @@ class MainActivity : ComponentActivity() {
                                         FfiScreen.MASUK,
                                         FfiScreen.BUKA_KASIR,
                                         FfiScreen.JUAL,
-                                        -> moveTaskToBack(true)
+                                        -> {
+                                            if (s.bolehKembaliKePilihanAwal) {
+                                                viewModel.kembaliKePilihanAwal()
+                                            } else {
+                                                moveTaskToBack(true)
+                                            }
+                                        }
                                     }
                                 }
                                 Column(
@@ -239,6 +245,41 @@ class MainActivity : ComponentActivity() {
                                         .fillMaxSize()
                                         .padding(innerPadding),
                                 ) {
+                                if (s.bolehKembaliKePilihanAwal) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(AtaColors.SurfaceSubtle)
+                                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "Mode Contoh (Debug)",
+                                            color = AtaColors.Muted,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                        OutlinedButton(
+                                            onClick = { viewModel.kembaliKePilihanAwal() },
+                                            enabled = !s.sibuk,
+                                            shape = RoundedCornerShape(8.dp),
+                                            border = BorderStroke(1.dp, AtaColors.BorderStrong),
+                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                                                horizontal = 10.dp,
+                                                vertical = 0.dp,
+                                            ),
+                                            modifier = Modifier.height(28.dp),
+                                        ) {
+                                            Text(
+                                                text = "Pilihan Awal",
+                                                color = AtaColors.Ink,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Medium,
+                                            )
+                                        }
+                                    }
+                                }
                                 if (s.sinkronBerhenti) {
                                     BannerSinkronBerhenti(
                                         onCobaLagi = { viewModel.cobaEvaluasiUlang() },

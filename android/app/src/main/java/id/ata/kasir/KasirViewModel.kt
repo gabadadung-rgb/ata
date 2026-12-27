@@ -26,57 +26,6 @@ import uniffi.ata_ffi.FfiUiException
 import uniffi.ata_ffi.FfiViewState
 
 /**
- * Status layar yang diamati Jetpack Compose.
- *
- * UI hanya membaca struktur ini dan tidak pernah menghitung uang atau membuka database langsung.
- */
-sealed interface UiKasirState {
-    data object Memuat : UiKasirState
-
-    data object PilihanAwal : UiKasirState
-
-    data class DaftarPerangkat(
-        val pesanError: String? = null,
-        val pesanInfo: String? = null,
-        val teksManual: String = "",
-        val calonQr: DataQrDaftar? = null,
-        val sedangMendaftar: Boolean = false,
-        val bolehKembaliKePilihanAwal: Boolean = false,
-    ) : UiKasirState
-
-    data class PulihkanMintaKodeBaru(
-        val pesanAman: String,
-        val bolehKembaliKePilihanAwal: Boolean = false,
-    ) : UiKasirState
-
-    data class ErrorStatusAtauUrlHilang(
-        val deviceRegistered: Boolean,
-        val initialSyncDone: Boolean,
-        val pesanAman: String,
-        val inputUrl: String = "",
-        val calonUrlPulih: String? = null,
-        val sedangMemproses: Boolean = false,
-        val pesanError: String? = null,
-        val bolehKembaliKePilihanAwal: Boolean = false,
-    ) : UiKasirState
-
-    data class MenyiapkanDataToko(
-        val viewState: FfiViewState,
-        val pesanPeringatan: String? = null,
-    ) : UiKasirState
-
-    data class GagalFatal(val pesanAman: String) : UiKasirState
-
-    data class Siap(
-        val viewState: FfiViewState,
-        val sibuk: Boolean = false,
-        val pesanError: String? = null,
-        val tokenBersihkanPin: Long = 0L,
-        val sinkronBerhenti: Boolean = false,
-    ) : UiKasirState
-}
-
-/**
  * ViewModel non-Compose untuk menahan instance [FfiMesinKasir] dan tepat satu instance
  * [PengaturDaftarPerangkat] agar tahan rotasi layar dan menjaga proteksi ketuk ganda.
  *
@@ -116,17 +65,7 @@ class KasirViewModel(
         override fun saatBerubah(state: FfiViewState) {
             try {
                 _state.update { sekarang ->
-                    when (sekarang) {
-                        is UiKasirState.Siap -> sekarang.copy(viewState = state)
-                        is UiKasirState.MenyiapkanDataToko -> {
-                            if (state.sync.initialSyncDone) {
-                                UiKasirState.Siap(viewState = state)
-                            } else {
-                                sekarang.copy(viewState = state)
-                            }
-                        }
-                        else -> sekarang
-                    }
+                    PengaturStateLayarKasir.saatStateMesinBerubah(sekarang, state)
                 }
             } catch (_: Throwable) {
                 // Syarat #6: kesalahan callback tidak boleh mematikan aplikasi atau pekerja latar.
@@ -257,7 +196,14 @@ class KasirViewModel(
         hasil.onSuccess { (instance, subId, viewState) ->
             pasangMesinDanPengendali(instance, subId)
             pengaturDaftar = null
-            _state.value = UiKasirState.Siap(viewState = viewState)
+            _state.value = UiKasirState.Siap(
+                viewState = viewState,
+                bolehKembaliKePilihanAwal = PengaturStateLayarKasir.bolehKembaliKePilihanAwal(
+                    isDebugBuild = isDebugBuild,
+                    modeContoh = true,
+                    deviceRegistered = false,
+                ),
+            )
             if (aplikasiAktif) {
                 saatAplikasiDibuka()
             }
@@ -334,6 +280,7 @@ class KasirViewModel(
         pengendaliSinkron = PengendaliSiklusSinkron(
             executor = executorSinkron,
             intervalMs = INTERVAL_SINKRON_BERKALA_MS,
+            aplikasiAktifAwal = aplikasiAktif,
             onLanjutkanUnduh = { instance.lanjutkanUnduh() },
             onJedaUnduh = { instance.jedaUnduh() },
             onPicuUnduh = { lewatiBackoff ->
@@ -381,7 +328,11 @@ class KasirViewModel(
             }
         }
         hasilEval.onSuccess { (keputusan, viewState) ->
-            val bolehKembali = isDebugBuild && !viewState.sync.deviceRegistered
+            val bolehKembali = PengaturStateLayarKasir.bolehKembaliKePilihanAwal(
+                isDebugBuild = isDebugBuild,
+                modeContoh = false,
+                deviceRegistered = viewState.sync.deviceRegistered,
+            )
             when (keputusan) {
                 KeputusanAwalPendaftaran.TAMPILKAN_DAFTAR -> {
                     _state.value = UiKasirState.DaftarPerangkat(
@@ -395,7 +346,7 @@ class KasirViewModel(
                     )
                 }
                 KeputusanAwalPendaftaran.SIAPKAN_DATA_TOKO -> {
-                    _state.value = UiKasirState.MenyiapkanDataToko(
+                    _state.value = PengaturStateLayarKasir.siapkanDataTokoAtauSiap(
                         viewState = viewState,
                         pesanPeringatan = pesanPeringatanAwal,
                     )
@@ -517,14 +468,17 @@ class KasirViewModel(
             when (hasil) {
                 is HasilDaftarPerangkat.Berhasil -> {
                     val viewState = withContext(dispatcherIo) { instance.stateSaatIni() }
-                    _state.value = UiKasirState.MenyiapkanDataToko(viewState = viewState)
+                    _state.value = PengaturStateLayarKasir.siapkanDataTokoAtauSiap(
+                        viewState = viewState,
+                        pesanPeringatan = null,
+                    )
                     if (aplikasiAktif) {
                         saatAplikasiDibuka()
                     }
                 }
                 is HasilDaftarPerangkat.BerhasilDenganPeringatan -> {
                     val viewState = withContext(dispatcherIo) { instance.stateSaatIni() }
-                    _state.value = UiKasirState.MenyiapkanDataToko(
+                    _state.value = PengaturStateLayarKasir.siapkanDataTokoAtauSiap(
                         viewState = viewState,
                         pesanPeringatan = hasil.pesanAman,
                     )
@@ -629,7 +583,10 @@ class KasirViewModel(
             when (hasil) {
                 is HasilPulihkanUrlServer.Berhasil -> {
                     val viewState = withContext(dispatcherIo) { instance.stateSaatIni() }
-                    _state.value = UiKasirState.MenyiapkanDataToko(viewState = viewState)
+                    _state.value = PengaturStateLayarKasir.siapkanDataTokoAtauSiap(
+                        viewState = viewState,
+                        pesanPeringatan = null,
+                    )
                     if (aplikasiAktif) {
                         saatAplikasiDibuka()
                     }
@@ -758,20 +715,22 @@ class KasirViewModel(
             }
         }
 
-        val tokenBaru = saatIni.tokenBersihkanPin + 1L
         hasil.onSuccess { viewState ->
-            _state.value = UiKasirState.Siap(
+            _state.value = PengaturStateLayarKasir.saatAksiSelesai(
+                sekarang = saatIni,
                 viewState = viewState,
                 sibuk = false,
                 pesanError = null,
-                tokenBersihkanPin = tokenBaru,
+                tambahTokenPin = true,
             )
         }.onFailure { err ->
             val pesan = if (err is FfiUiException) terjemahkanError(err) else "Gagal memverifikasi PIN."
-            _state.value = saatIni.copy(
+            _state.value = PengaturStateLayarKasir.saatAksiSelesai(
+                sekarang = saatIni,
+                viewState = saatIni.viewState,
                 sibuk = false,
                 pesanError = pesan,
-                tokenBersihkanPin = tokenBaru,
+                tambahTokenPin = true,
             )
         }
     }

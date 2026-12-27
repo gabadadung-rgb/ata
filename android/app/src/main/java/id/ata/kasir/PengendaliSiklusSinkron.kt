@@ -21,9 +21,10 @@ internal class PengendaliSiklusSinkron(
     private val onJedaUnduh: () -> Unit,
     private val onPicuUnduh: (lewatiBackoff: Boolean) -> Unit,
     private val onPicuSinkron: (pemicu: FfiPemicuSinkron) -> Unit,
+    aplikasiAktifAwal: Boolean = false,
 ) {
     @Volatile
-    var aplikasiAktif: Boolean = false
+    var aplikasiAktif: Boolean = aplikasiAktifAwal
         private set
 
     @Volatile
