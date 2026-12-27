@@ -130,8 +130,29 @@ impl DaftarPerangkatMasuk {
 pub struct BalasanDaftarPerangkat {
     pub device_id: String,
     pub store_id: String,
+    pub store_code: String,
     pub device_code: String,
     pub status: StatusPerangkat,
+}
+
+/// Batas panjang karakter `device_code` (`ADR-0026`).
+pub const MAKS_PANJANG_DEVICE_CODE: usize = 16;
+
+/// Memvalidasi `device_code`: 1..=16 karakter, hanya `A-Z`, `a-z`, `0-9`, dan `-`.
+pub fn validasi_device_code(nilai: &str) -> Result<String, String> {
+    let rapi = nilai.trim();
+    if rapi.is_empty() {
+        return Err("device_code tidak boleh kosong".to_owned());
+    }
+    if rapi.len() > MAKS_PANJANG_DEVICE_CODE {
+        return Err(format!(
+            "device_code maksimal {MAKS_PANJANG_DEVICE_CODE} karakter"
+        ));
+    }
+    if !rapi.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        return Err("device_code hanya boleh berisi huruf A-Z/a-z, angka 0-9, dan '-'".to_owned());
+    }
+    Ok(rapi.to_owned())
 }
 
 /// Hasil pembuatan kode daftar internal untuk disimpan/diberikan ke admin.
