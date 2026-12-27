@@ -160,4 +160,32 @@ class PengendaliSiklusSinkronTest {
             executor.shutdownNow()
         }
     }
+
+    @Test
+    fun pengendali_baru_tahu_aplikasi_di_depan_sebelum_klien_dipasang() {
+        val executor = Executors.newSingleThreadScheduledExecutor()
+        try {
+            val jumlahLanjut = AtomicInteger(0)
+            val selesai = CountDownLatch(1)
+
+            val pengendali = PengendaliSiklusSinkron(
+                executor = executor,
+                intervalMs = 60_000L,
+                aplikasiAktifAwal = true,
+                onLanjutkanUnduh = { jumlahLanjut.incrementAndGet() },
+                onJedaUnduh = {},
+                onPicuUnduh = {},
+                onPicuSinkron = { selesai.countDown() },
+            )
+
+            assertTrue("aplikasiAktif harus langsung true", pengendali.aplikasiAktif)
+            pengendali.tandaiKlienTerpasang(true)
+            pengendali.saatKlienSiapDiDepan()
+
+            assertTrue("pemicu sinkron harus langsung berjalan", selesai.await(2, TimeUnit.SECONDS))
+            assertEquals(1, jumlahLanjut.get())
+        } finally {
+            executor.shutdownNow()
+        }
+    }
 }
