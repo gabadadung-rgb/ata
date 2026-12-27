@@ -4,11 +4,11 @@
 //! - Diskon nominal (`Diskon::Nominal`) tetap bernilai rupiah yang sama saat qty naik.
 
 use std::sync::{
-    Arc,
     atomic::{AtomicI64, AtomicU64, Ordering},
+    Arc,
 };
 
-use ata_core::db::{KunciDb, buka_db};
+use ata_core::db::{buka_db, KunciDb};
 use ata_core::perintah::hash_awal;
 use ata_core::sesi::buat_hash_pin;
 use ata_core::uang::{Diskon, Rupiah, SKALA_MILLI};
@@ -105,8 +105,8 @@ fn siapkan_db_awal(jalur: &std::path::Path) -> Result<(), Box<dyn std::error::Er
 }
 
 #[test]
-fn diskon_persen_baris_dan_keranjang_dihitung_ulang_saat_qty_berubah()
--> Result<(), Box<dyn std::error::Error>> {
+fn diskon_persen_baris_dan_keranjang_dihitung_ulang_saat_qty_berubah(
+) -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempdir()?;
     let jalur = dir.path().join("bug22_qty.db");
     siapkan_db_awal(&jalur)?;
@@ -152,8 +152,14 @@ fn diskon_persen_baris_dan_keranjang_dihitung_ulang_saat_qty_berubah()
         revision: c.revision,
     })?;
     let c = s.cart.ok_or("cart harus ada")?;
-    assert_eq!(c.discount_line, 4_000, "diskon baris persen wajib dihitung ulang");
-    assert_eq!(c.discount_cart, 3_600, "diskon keranjang persen wajib dihitung ulang");
+    assert_eq!(
+        c.discount_line, 4_000,
+        "diskon baris persen wajib dihitung ulang"
+    );
+    assert_eq!(
+        c.discount_cart, 3_600,
+        "diskon keranjang persen wajib dihitung ulang"
+    );
     assert_eq!(c.total, 32_400);
 
     // Turunkan qty ke 1 -> subtotal 10.000, diskon baris 10% = 1.000, diskon keranjang 10% = 900.
@@ -219,8 +225,8 @@ fn diskon_nominal_tetap_saat_qty_naik() -> Result<(), Box<dyn std::error::Error>
 }
 
 #[test]
-fn diskon_persen_keranjang_dihitung_ulang_saat_baris_dihapus()
--> Result<(), Box<dyn std::error::Error>> {
+fn diskon_persen_keranjang_dihitung_ulang_saat_baris_dihapus(
+) -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempdir()?;
     let jalur = dir.path().join("bug22_hapus.db");
     siapkan_db_awal(&jalur)?;
@@ -260,7 +266,89 @@ fn diskon_persen_keranjang_dihitung_ulang_saat_baris_dihapus()
     })?;
     let c = s.cart.ok_or("cart harus ada")?;
     assert_eq!(c.subtotal, 10_000);
-    assert_eq!(c.discount_cart, 1_000, "diskon keranjang persen wajib dihitung ulang saat baris dihapus");
+    assert_eq!(
+        c.discount_cart, 1_000,
+        "diskon keranjang persen wajib dihitung ulang saat baris dihapus"
+    );
     assert_eq!(c.total, 9_000);
+    Ok(())
+}
+
+#[test]
+fn diskon_persen_keranjang_dihitung_ulang_saat_tambah_barang(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempdir()?;
+    let jalur = dir.path().join("bug22_tambah.db");
+    siapkan_db_awal(&jalur)?;
+
+    let jam = Arc::new(JamTetap::baru(1_767_000_000_000, 20261226));
+    let id_gen = Arc::new(IdBerurutan::baru(1));
+    let mesin = MesinKasir::buka(&jalur, &KunciDb::dari_bytes(KUNCI_DB), jam, id_gen, 1)?;
+
+    mesin.dispatch(Action::Login {
+        user_id: USER_KASIR,
+        pin: "123456".to_owned(),
+    })?;
+    mesin.dispatch(Action::OpenSession {
+        opening_cash: 100_000,
+    })?;
+
+    // Tambah 1 x PRODUK_A (10.000) dan beri diskon keranjang 10% (1.000).
+    let s = mesin.dispatch(Action::AddItem {
+        product_id: PRODUK_A,
+        qty_milli: SKALA_MILLI,
+    })?;
+    let c = s.cart.ok_or("cart harus ada")?;
+    let s = mesin.dispatch(Action::SetCartDiscount {
+        discount: Diskon::PersenBps(1_000),
+        revision: c.revision,
+    })?;
+    let c = s.cart.ok_or("cart harus ada")?;
+    assert_eq!(c.subtotal, 10_000);
+    assert_eq!(c.discount_cart, 1_000);
+    assert_eq!(c.total, 9_000);
+
+    // Tambah BARIS BARU: 1 x PRODUK_B (10.000) -> subtotal 20.000, diskon keranjang 10% = 2.000.
+    let s = mesin.dispatch(Action::AddItem {
+        product_id: PRODUK_B,
+        qty_milli: SKALA_MILLI,
+    })?;
+    let c = s.cart.ok_or("cart harus ada")?;
+    assert_eq!(c.lines.len(), 2);
+    assert_eq!(c.subtotal, 20_000);
+    assert_eq!(
+        c.discount_cart, 2_000,
+        "diskon keranjang persen wajib dihitung ulang saat tambah baris baru"
+    );
+    assert_eq!(c.total, 18_000);
+
+    // Tambah BARIS YANG DIGABUNG: 1 x PRODUK_A (10.000) -> qty baris 1 jadi 2, subtotal 30.000, diskon keranjang 10% = 3.000.
+    let s = mesin.dispatch(Action::AddItem {
+        product_id: PRODUK_A,
+        qty_milli: SKALA_MILLI,
+    })?;
+    let c = s.cart.ok_or("cart harus ada")?;
+    assert_eq!(c.lines.len(), 2, "PRODUK_A harus digabung ke baris 1");
+    assert_eq!(c.lines.first().map(|l| l.qty_milli), Some(2 * SKALA_MILLI));
+    assert_eq!(c.subtotal, 30_000);
+    assert_eq!(
+        c.discount_cart, 3_000,
+        "diskon keranjang persen wajib dihitung ulang saat baris digabung"
+    );
+    assert_eq!(c.total, 27_000);
+
+    // Ubah diskon baris 2 menjadi 10% (1.000) -> setelah diskon baris = 29.000, diskon keranjang 10% = 2.900.
+    let s = mesin.dispatch(Action::SetLineDiscount {
+        line_no: 2,
+        discount: Diskon::PersenBps(1_000),
+        revision: c.revision,
+    })?;
+    let c = s.cart.ok_or("cart harus ada")?;
+    assert_eq!(c.discount_line, 1_000);
+    assert_eq!(
+        c.discount_cart, 2_900,
+        "diskon keranjang persen wajib dihitung ulang saat diskon baris berubah"
+    );
+    assert_eq!(c.total, 26_100);
     Ok(())
 }
