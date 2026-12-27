@@ -360,6 +360,10 @@ pub struct FfiSyncView {
     pub last_sync_at_ms: Option<i64>,
     pub held_status: Option<String>,
     pub last_error_code: Option<String>,
+    pub initial_sync_done: bool,
+    pub downlink_in_progress: bool,
+    pub downlink_last_at_ms: Option<i64>,
+    pub downlink_last_error_code: Option<String>,
 }
 
 /// Satu baris barang pada struk penjualan yang sudah disimpan.
@@ -816,6 +820,10 @@ fn peta_sync(s: SyncView) -> FfiSyncView {
         last_sync_at_ms: s.last_sync_at_ms,
         held_status: s.held_status,
         last_error_code: s.last_error_code,
+        initial_sync_done: s.initial_sync_done,
+        downlink_in_progress: s.downlink_in_progress,
+        downlink_last_at_ms: s.downlink_last_at_ms,
+        downlink_last_error_code: s.downlink_last_error_code,
     }
 }
 
@@ -870,4 +878,242 @@ fn peta_error(err: UiError) -> FfiUiError {
     };
 
     FfiUiError::dari(code, detail)
+}
+
+/// Menurunkan kunci publik Ed25519 (32 byte) dari seed privat 32 byte memakai `ed25519-dalek` 3.0.0.
+///
+/// Seed sementara selalu dihapus dari memori lokal setelah selesai.
+#[uniffi::export]
+pub fn ed25519_public_key(mut seed: Vec<u8>) -> Result<Vec<u8>, FfiUiError> {
+    let hasil = (|| {
+        let mut seed_arr: [u8; 32] = seed.as_slice().try_into().map_err(|_| {
+            FfiUiError::dari(
+                FfiUiErrorCode::InvalidInput,
+                Some("seed Ed25519 wajib 32 byte".to_owned()),
+            )
+        })?;
+        let signing = ed25519_dalek::SigningKey::from_bytes(&seed_arr);
+        let pub_bytes = signing.verifying_key().to_bytes().to_vec();
+        hapus_sementara_array(&mut seed_arr);
+        Ok(pub_bytes)
+    })();
+    hapus_sementara_vec(&mut seed);
+    hasil
+}
+
+/// Menandatangani pesan memakai seed privat Ed25519 (32 byte) dengan `ed25519-dalek` 3.0.0.
+///
+/// Seed sementara selalu dihapus dari memori lokal setelah selesai.
+#[uniffi::export]
+pub fn ed25519_sign(mut seed: Vec<u8>, message: Vec<u8>) -> Result<Vec<u8>, FfiUiError> {
+    let hasil = (|| {
+        use ed25519_dalek::Signer;
+        let mut seed_arr: [u8; 32] = seed.as_slice().try_into().map_err(|_| {
+            FfiUiError::dari(
+                FfiUiErrorCode::InvalidInput,
+                Some("seed Ed25519 wajib 32 byte".to_owned()),
+            )
+        })?;
+        let signing = ed25519_dalek::SigningKey::from_bytes(&seed_arr);
+        let sig = signing.sign(&message).to_bytes().to_vec();
+        hapus_sementara_array(&mut seed_arr);
+        Ok(sig)
+    })();
+    hapus_sementara_vec(&mut seed);
+    hasil
+}
+
+/// Identitas perangkat hasil pendaftaran server (`POST /v1/devices/enroll`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiIdentitasPerangkatBaru {
+    pub tenant_id: Vec<u8>,
+    pub store_id: Vec<u8>,
+    pub device_id: Vec<u8>,
+    pub store_code: String,
+    pub device_code: String,
+}
+
+/// Hasil penerapan satu halaman unduhan arah turun.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiHasilTerapUnduh {
+    Diterapkan {
+        jumlah_perubahan: u64,
+        sync_cursor: i64,
+        has_more: bool,
+    },
+    SudahDiterapkan {
+        sync_cursor: i64,
+    },
+    TidakAdaPerubahan {
+        sync_cursor: i64,
+    },
+}
+
+/// Error yang boleh dilempar callback pengunduh Kotlin/Android.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
+pub enum FfiErrorUnduhJaringan {
+    Sementara { pesan: String },
+}
+
+impl core::fmt::Display for FfiErrorUnduhJaringan {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Sementara { pesan } => write!(f, "{pesan}"),
+        }
+    }
+}
+
+/// Callback Kotlin/Android untuk mengunduh satu halaman byte mentah Protobuf `DownlinkEnvelope`.
+///
+/// Seluruh penguraian dan verifikasi byte Protobuf tetap dilakukan di `ata-core`
+/// (`SumberPaket::Online`), bukan di Kotlin.
+#[uniffi::export(with_foreign)]
+pub trait FfiPengunduhSinkron: Send + Sync {
+    fn unduh_halaman(
+        &self,
+        tenant_id: Vec<u8>,
+        store_id: Vec<u8>,
+        cursor: i64,
+        limit: u32,
+    ) -> Result<Vec<u8>, FfiErrorUnduhJaringan>;
+}
+
+struct AdaptorPengunduh {
+    inner: Arc<dyn FfiPengunduhSinkron>,
+}
+
+impl ata_core::sinkron_turun::PengunduhSinkron for AdaptorPengunduh {
+    fn unduh_halaman(
+        &self,
+        tenant_id: [u8; 16],
+        store_id: [u8; 16],
+        cursor: i64,
+        limit: u32,
+    ) -> Result<Vec<u8>, ata_core::sinkron_turun::ErrorUnduhJaringan> {
+        self.inner
+            .unduh_halaman(tenant_id.to_vec(), store_id.to_vec(), cursor, limit)
+            .map_err(|e| ata_core::sinkron_turun::ErrorUnduhJaringan::Sementara(e.to_string()))
+    }
+}
+
+#[uniffi::export]
+impl FfiMesinKasir {
+    /// Menyimpan identitas perangkat baru ke `device_state` dengan `initial_sync_done = 0`.
+    pub fn simpan_identitas_perangkat(
+        &self,
+        input: FfiIdentitasPerangkatBaru,
+    ) -> Result<FfiViewState, FfiUiError> {
+        let core_input = ata_core::sinkron_turun::IdentitasPerangkatBaru {
+            tenant_id: parse_id_16(&input.tenant_id, "tenant_id")?,
+            store_id: parse_id_16(&input.store_id, "store_id")?,
+            device_id: parse_id_16(&input.device_id, "device_id")?,
+            store_code: input.store_code,
+            device_code: input.device_code,
+        };
+        self.mesin
+            .simpan_identitas_perangkat(&core_input)
+            .map(peta_view_state)
+            .map_err(peta_error)
+    }
+
+    /// Menerapkan satu paket byte Protobuf unduhan online (`SumberPaket::Online`) secara atomik.
+    pub fn terapkan_paket_unduh(
+        &self,
+        bytes_amplop: Vec<u8>,
+    ) -> Result<FfiHasilTerapUnduh, FfiUiError> {
+        use ata_core::sinkron_turun::HasilTerapUnduh;
+        let hasil = self
+            .mesin
+            .terapkan_paket_unduh_online(&bytes_amplop)
+            .map_err(peta_error)?;
+        Ok(match hasil {
+            HasilTerapUnduh::Diterapkan {
+                jumlah_perubahan,
+                sync_cursor,
+                has_more,
+            } => FfiHasilTerapUnduh::Diterapkan {
+                jumlah_perubahan: jumlah_perubahan as u64,
+                sync_cursor,
+                has_more,
+            },
+            HasilTerapUnduh::SudahDiterapkan { sync_cursor } => {
+                FfiHasilTerapUnduh::SudahDiterapkan { sync_cursor }
+            }
+            HasilTerapUnduh::TidakAdaPerubahan { sync_cursor } => {
+                FfiHasilTerapUnduh::TidakAdaPerubahan { sync_cursor }
+            }
+        })
+    }
+
+    /// Memasang callback pengunduh arah turun dari Kotlin/Android.
+    pub fn pasang_pengunduh_sinkron(&self, pengunduh: Arc<dyn FfiPengunduhSinkron>) {
+        self.mesin
+            .pasang_pengunduh_sinkron(Arc::new(AdaptorPengunduh { inner: pengunduh }));
+    }
+
+    /// Memicu pekerja unduh latar secara non-blocking.
+    pub fn picu_unduh(&self) -> Result<(), FfiUiError> {
+        self.mesin.picu_unduh().map_err(peta_error)
+    }
+
+    /// Memicu pekerja unduh latar saat aplikasi dibuka (boleh melewati jeda backoff).
+    pub fn picu_unduh_aplikasi_dibuka(&self) -> Result<(), FfiUiError> {
+        self.mesin
+            .picu_unduh_dengan_pemicu(ata_core::ui::PemicuUnduh::AplikasiDibuka)
+            .map_err(peta_error)
+    }
+
+    /// Menunggu pekerja unduh latar selesai hingga batas milidetik tertentu.
+    pub fn tunggu_unduh_selesai(&self, batas_ms: u64) -> bool {
+        self.mesin
+            .tunggu_unduh_selesai(std::time::Duration::from_millis(batas_ms))
+    }
+
+    /// Menunggu pekerja sinkron naik selesai hingga batas milidetik tertentu.
+    pub fn tunggu_sinkron_selesai(&self, batas_ms: u64) -> bool {
+        self.mesin
+            .tunggu_sinkron_selesai(std::time::Duration::from_millis(batas_ms))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+
+    #[test]
+    fn ed25519_tanda_tangan_dari_seed_32_byte_valid() {
+        let seed = vec![0x42_u8; 32];
+        let pesan = b"ata-enroll-proof-test".to_vec();
+
+        let pub_bytes = ed25519_public_key(seed.clone()).ok();
+        let sig_bytes = ed25519_sign(seed, pesan.clone()).ok();
+
+        assert!(pub_bytes.is_some());
+        assert!(sig_bytes.is_some());
+
+        let (Some(pub_vec), Some(sig_vec)) = (pub_bytes, sig_bytes) else {
+            return;
+        };
+        let pub_arr: Result<[u8; 32], _> = pub_vec.try_into();
+        let sig_arr: Result<[u8; 64], _> = sig_vec.try_into();
+        assert!(pub_arr.is_ok());
+        assert!(sig_arr.is_ok());
+
+        if let (Ok(p), Ok(s)) = (pub_arr, sig_arr) {
+            let vk = VerifyingKey::from_bytes(&p);
+            assert!(vk.is_ok());
+            if let Ok(key) = vk {
+                let sig = Signature::from_bytes(&s);
+                assert!(key.verify(&pesan, &sig).is_ok());
+                assert!(key.verify(b"pesan-berbeda", &sig).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn ed25519_menolak_seed_bukan_32_byte() {
+        assert!(ed25519_public_key(vec![1_u8; 16]).is_err());
+        assert!(ed25519_sign(vec![1_u8; 31], b"x".to_vec()).is_err());
+    }
 }

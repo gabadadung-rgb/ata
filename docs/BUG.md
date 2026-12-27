@@ -317,6 +317,94 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Keputusan pemilik:** Dicatat dan ditunda.
 - **Status:** Terbuka (wajib ditutup sebelum produksi / tugas `5.5`).
 
+## BUG-0036: Flag ganda di `ata-buat-kode-daftar` diam-diam menimpa nilai sebelumnya
+- **Gejala:** Pada `parse_argumen` di `ata-buat-kode-daftar`, jika operator memberikan flag yang sama lebih dari sekali (misalnya `--device-code A --device-code B`), nilai terakhir diam-diam menimpa nilai sebelumnya tanpa pesan error.
+- **Lokasi:** `crates/ata-server/src/bin/ata-buat-kode-daftar.rs` (`parse_argumen`).
+- **Dampak:** **Rendah** (risiko salah ketik/perintah operator tidak terdeteksi).
+- **Pilihan perbaikan:** Tolak flag duplikat dengan pesan error yang jelas.
+- **Keputusan pemilik:** Dicatat saja, **jangan diperbaiki sekarang**.
+- **Status:** Terbuka (ditunda; wajib ditutup sebelum alat admin/produksi `5.5`).
+
+## BUG-0037: `store_id` milik tenant lain di `ata-buat-kode-daftar` hanya berbalas `"db error"`
+- **Gejala:** Ketika `ata-buat-kode-daftar` / `StorePg::buat_kode_daftar` dipanggil dengan `store_id` milik tenant lain, error yang dikembalikan hanya berupa pesan umum database (`"db error"` / error tidak berwenang yang kurang informatif bagi operator).
+- **Lokasi:** `crates/ata-server/src/store.rs` (`buat_kode_daftar`) dan `crates/ata-server/src/bin/ata-buat-kode-daftar.rs`.
+- **Dampak:** **Rendah** (keamanan RLS tetap aman, hanya pengalaman diagnostik operator yang kurang jelas).
+- **Pilihan perbaikan:** Kembalikan error domain khusus yang jelas ketika toko tidak ditemukan pada tenant tersebut (tanpa membocorkan keberadaan toko tenant lain).
+- **Keputusan pemilik:** Dicatat saja, **jangan diperbaiki sekarang**.
+- **Status:** Terbuka (ditunda; wajib ditutup sebelum alat admin/produksi `5.5`).
+
+## BUG-0038: `initial_sync_done` bernilai `false` saat HP belum terdaftar
+- **Gejala:** Ketika tabel `device_state` belum memiliki baris (`one = 1`), `baca_status_unduh_lokal` mengembalikan `initial_sync_done = false`, sehingga UI berpotensi menampilkan status seolah sedang menyiapkan data toko padahal perangkat belum didaftarkan.
+- **Lokasi:** `crates/ata-core/src/ui.rs` (`baca_status_unduh_lokal`).
+- **Dampak:** **Sedang** (membingungkan alur UI layar awal jika UI hanya memeriksa `initial_sync_done`).
+- **Pilihan perbaikan:** Pisahkan status perangkat terdaftar (`device_registered: bool`) dari `initial_sync_done`, atau gunakan enum status kesiapan perangkat.
+- **Keputusan pemilik:** Dicatat saja, **jangan diperbaiki sekarang**.
+- **Status:** Terbuka (wajib diputuskan sebelum `4.2b.4`).
+
+## BUG-0039: Pembuat pesan bukti pendaftaran hanya ada di server, belum ada di core/FFI
+- **Gejala:** Fungsi `pesan_bukti_kunci` hanya tersedia di `crates/ata-server/src/enroll.rs` dan belum tersedia di `ata-core` maupun `ata-ffi` untuk dipakai Android saat `POST /v1/devices/enroll`.
+- **Lokasi:** `crates/ata-server/src/enroll.rs` (`pesan_bukti_kunci`), `crates/ata-ffi/src/lib.rs`.
+- **Dampak:** **Sedang** (Android tidak boleh menyalin logika kriptografi di Kotlin agar tidak terjadi ketidakcocokan tanda tangan).
+- **Pilihan perbaikan:** Pindahkan atau duplikasi teruji `pesan_bukti_kunci` ke `ata-core` dan ekspor lewat `ata-ffi`.
+- **Keputusan pemilik:** Dicatat saja, **jangan diperbaiki sekarang**.
+- **Status:** Terbuka (wajib ditutup sebelum `4.2b.5`).
+
+## BUG-0040: `CURSOR_STALLED` dikenali dari teks pesan error
+- **Gejala:** Di `jalankan_siklus_unduh_pendek`, error `CURSOR_STALLED` dikenali lewat `pesan.contains("cursor tidak maju")` alih-alih varian `ErrorUnduh` khusus.
+- **Lokasi:** `crates/ata-core/src/ui.rs` (`jalankan_siklus_unduh_pendek`) dan `crates/ata-core/src/sinkron_turun.rs` (`ErrorUnduh`).
+- **Dampak:** **Rendah** (rapuh bila suatu saat redaksi pesan error diubah).
+- **Pilihan perbaikan:** Tambahkan varian `ErrorUnduh::CursorTidakMaju` pada enum `ErrorUnduh`.
+- **Keputusan pemilik:** Dicatat saja, **jangan diperbaiki sekarang**.
+- **Status:** Terbuka (opsional sebelum produksi / tugas `5.5`).
+
+## BUG-0041: Komentar `LIMIT_HALAMAN_UNDUH` salah, dan angka `50` tidak diberi nama
+- **Gejala:** Komentar `LIMIT_HALAMAN_UNDUH` sebelumnya menyebut batas jumlah halaman padahal sebenarnya batas jumlah perubahan per halaman; angka `50` pada loop gelombang unduh ditulis langsung tanpa nama konstanta.
+- **Lokasi:** `crates/ata-core/src/sinkron_turun.rs` (`LIMIT_HALAMAN_UNDUH`) dan `crates/ata-core/src/ui.rs` (`MAKS_HALAMAN_PER_GELOMBANG_UNDUH`).
+- **Dampak:** **Rendah** (keterbacaan dan pemeliharaan kode).
+- **Pilihan perbaikan:** Perbaiki komentar dan beri nama konstanta `MAKS_HALAMAN_PER_GELOMBANG_UNDUH`.
+- **Keputusan pemilik:** Diperbaiki pada revisi PR #31.
+- **Status:** Ditutup (diperbaiki pada revisi PR #31).
+
+## BUG-0042: Validasi `store_code`/`device_code` berbalas `DbError` dan detail mentah sampai ke Kotlin
+- **Gejala:** `MesinKasir::simpan_identitas_perangkat` memetakan semua `ErrorUnduh` (termasuk kesalahan validasi `store_code`/`device_code` dan `device_state` sudah ada) menjadi `UiErrorCode::DbError`, serta meneruskan string error mentah sebelum `ata-ffi` menyaring `DbError`.
+- **Lokasi:** `crates/ata-core/src/ui.rs` (`simpan_identitas_perangkat`).
+- **Dampak:** **Sedang** (UI sulit membedakan input salah dari kerusakan database).
+- **Pilihan perbaikan:** Petakan error validasi ke `UiErrorCode::InvalidInput` dan error sudah ada ke kode konflik yang jelas; jangan meneruskan pesan SQL mentah.
+- **Keputusan pemilik:** Dicatat saja, **jangan diperbaiki sekarang**.
+- **Status:** Terbuka (wajib ditutup sebelum `4.2b.5`).
+
+## BUG-0043: Status unduh diperbarui di luar transaksi paket
+- **Gejala:** Pada `terapkan_unduh_online`, pembaruan `downlink_last_at_ms`, reset error, dan reset retry dilakukan dengan `conn.execute(...)` setelah `terapkan_paket_unduh_bytes` sudah commit transaksi paket.
+- **Lokasi:** `crates/ata-core/src/sinkron_turun.rs` (`terapkan_unduh_online`).
+- **Dampak:** **Rendah** (bila aplikasi mati tepat di antara dua pernyataan, data paket dan `sync_cursor` sudah aman/konsisten, hanya kolom status unduh yang belum ikut diperbarui sampai siklus berikutnya).
+- **Pilihan perbaikan:** Satukan pembaruan kolom status unduh ke dalam transaksi `BEGIN IMMEDIATE` yang sama.
+- **Keputusan pemilik:** Dicatat saja, **jangan diperbaiki sekarang**.
+- **Status:** Terbuka (opsional sebelum produksi / tugas `5.5`).
+
+## BUG-0044: `pasang_pemverifikasi_unduh` belum diekspor ke UniFFI
+- **Gejala:** Metode `MesinKasir::pasang_pemverifikasi_unduh` sudah ada di `ata-core`, tetapi belum diekspor melalui `ata-ffi` ke Kotlin.
+- **Lokasi:** `crates/ata-ffi/src/lib.rs`.
+- **Dampak:** **Rendah** untuk unduhan online (`SumberPaket::Online` via HTTPS), **Sedang** bila kelak ingin memakai verifikasi tanda tangan amplop atau impor USB (`SumberPaket::UsbOffline`).
+- **Pilihan perbaikan:** Ekspor trait foreign dan metode `pasang_pemverifikasi_unduh` saat verifikasi tanda tangan amplop dibutuhkan.
+- **Keputusan pemilik:** Dicatat saja, **jangan diperbaiki sekarang**.
+- **Status:** Terbuka (wajib ditutup sebelum fitur impor offline / sebelum `5.5`).
+
+## BUG-0045: Penghapusan seed Ed25519 terbatas (bukan `zeroize`, salinan di Kotlin tidak terhapus)
+- **Gejala:** `ed25519_public_key` dan `ed25519_sign` di `ata-ffi` membersihkan buffer lokal dengan loop `black_box`, bukan memakai tipe `Zeroizing` dari crate `zeroize`, dan salinan array byte yang dibuat di sisi JVM/Kotlin tidak dapat dihapus dari memori secara pasti oleh Rust.
+- **Lokasi:** `crates/ata-ffi/src/lib.rs` (`hapus_sementara_vec`, `hapus_sementara_array`, `ed25519_public_key`, `ed25519_sign`).
+- **Dampak:** **Sedang** (pertahanan mendalam terhadap pembacaan memori proses pada perangkat yang di-root).
+- **Pilihan perbaikan:** Gunakan `Zeroizing` di sisi Rust dan panggil `fill(0)` pada `ByteArray` seed di Kotlin segera setelah pemanggilan FFI selesai (`4.2b.5`).
+- **Keputusan pemilik:** Dicatat saja, **jangan diperbaiki sekarang**.
+- **Status:** Terbuka (wajib ditutup sebelum produksi / tugas `5.5`).
+
+## BUG-0046: Tes memakai `unwrap_or_default()` yang bisa menyembunyikan kegagalan
+- **Gejala:** Helper `buat_amplop_bytes` di `unduh_otomatis_42b2.rs` memakai `.unwrap_or_default()` yang dapat mengembalikan `Vec::new()` diam-diam bila `bungkus_paket_online` gagal.
+- **Lokasi:** `crates/ata-core/tests/unduh_otomatis_42b2.rs` (`buat_amplop_bytes`).
+- **Dampak:** **Rendah** (hanya di kode tes; bila gagal tetap akan tertangkap saat decode amplop kosong, tetapi pesan error menjadi kurang langsung).
+- **Pilihan perbaikan:** Ubah helper mengembalikan `Result<Vec<u8>, String>` dan teruskan dengan `?`.
+- **Keputusan pemilik:** Dicatat saja, **jangan diperbaiki sekarang**.
+- **Status:** Terbuka (opsional pada perapian tes berikutnya).
+
 ---
 
 ## Catatan keputusan lain (dibiarkan)

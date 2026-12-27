@@ -315,6 +315,12 @@ pub fn terapkan_paket_unduh(
     }
 
     if paket.next_cursor < sync_cursor_lokal {
+        if paket.has_more {
+            return Err(ErrorUnduh::PaketTidakKonsisten(
+                "has_more true tetapi cursor tidak maju".to_owned(),
+            ));
+        }
+        // Pilihan B (ADR-0027): paket usang tidak boleh menandai initial_sync_done = 1.
         return Ok(HasilTerapUnduh::SudahDiterapkan {
             sync_cursor: sync_cursor_lokal,
         });
@@ -322,11 +328,25 @@ pub fn terapkan_paket_unduh(
 
     if paket.next_cursor == sync_cursor_lokal {
         if paket.changes.is_empty() {
+            if paket.has_more {
+                return Err(ErrorUnduh::PaketTidakKonsisten(
+                    "has_more true tetapi cursor tidak maju".to_owned(),
+                ));
+            }
+            tandai_unduhan_awal_selesai_tx(&tx)?;
+            tx.commit()
+                .map_err(|e| ErrorUnduh::Database(format!("gagal commit paket unduh: {e}")))?;
             return Ok(HasilTerapUnduh::TidakAdaPerubahan {
                 sync_cursor: sync_cursor_lokal,
             });
         }
         if paket.from_cursor < sync_cursor_lokal {
+            if paket.has_more {
+                return Err(ErrorUnduh::PaketTidakKonsisten(
+                    "has_more true tetapi cursor tidak maju".to_owned(),
+                ));
+            }
+            // Pilihan B (ADR-0027): replay SudahDiterapkan tidak boleh menandai initial_sync_done = 1.
             return Ok(HasilTerapUnduh::SudahDiterapkan {
                 sync_cursor: sync_cursor_lokal,
             });
@@ -382,6 +402,10 @@ pub fn terapkan_paket_unduh(
     )
     .map_err(|e| ErrorUnduh::Database(format!("gagal memperbarui sync_cursor: {e}")))?;
 
+    if !paket.has_more {
+        tandai_unduhan_awal_selesai_tx(&tx)?;
+    }
+
     tx.commit()
         .map_err(|e| ErrorUnduh::Database(format!("gagal commit paket unduh: {e}")))?;
 
@@ -390,6 +414,15 @@ pub fn terapkan_paket_unduh(
         sync_cursor: paket.next_cursor,
         has_more: paket.has_more,
     })
+}
+
+fn tandai_unduhan_awal_selesai_tx(tx: &Transaction<'_>) -> Result<(), ErrorUnduh> {
+    tx.execute(
+        "UPDATE device_state SET initial_sync_done = 1 WHERE one = 1 AND initial_sync_done = 0",
+        [],
+    )
+    .map_err(|e| ErrorUnduh::Database(format!("gagal menandai initial_sync_done: {e}")))?;
+    Ok(())
 }
 
 fn terapkan_satu_perubahan(
@@ -760,4 +793,250 @@ fn bandingkan_konstan(a: &[u8; 32], b: &[u8]) -> bool {
         beda |= x ^ y;
     }
     beda == 0
+}
+
+/// Batas panjang karakter `store_code` sesuai `ADR-0025`.
+pub const MAKS_PANJANG_STORE_CODE: usize = 32;
+
+/// Batas panjang karakter `device_code` sesuai `ADR-0026`.
+pub const MAKS_PANJANG_DEVICE_CODE: usize = 16;
+
+/// Batas maksimum jumlah perubahan (`changes`) yang diminta per satu halaman unduh.
+pub const LIMIT_HALAMAN_UNDUH: u32 = 200;
+
+/// Batas maksimum jeda ulang unduh termasuk jitter 25% (5 menit + 75 detik).
+pub const JEDA_MAKS_UNDUH_DENGAN_JITTER_MS: i64 = 375_000;
+
+/// Identitas perangkat hasil pendaftaran server (`POST /v1/devices/enroll`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IdentitasPerangkatBaru {
+    pub tenant_id: [u8; 16],
+    pub store_id: [u8; 16],
+    pub device_id: [u8; 16],
+    pub store_code: String,
+    pub device_code: String,
+}
+
+fn validasi_kode_identitas(nama: &str, nilai: &str, maks_len: usize) -> Result<String, ErrorUnduh> {
+    let rapi = nilai.trim();
+    if rapi.is_empty() {
+        return Err(ErrorUnduh::FormatRusak(format!(
+            "{nama} tidak boleh kosong"
+        )));
+    }
+    if rapi.len() > maks_len {
+        return Err(ErrorUnduh::FormatRusak(format!(
+            "{nama} maksimal {maks_len} karakter"
+        )));
+    }
+    if !rapi.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        return Err(ErrorUnduh::FormatRusak(format!(
+            "{nama} hanya boleh berisi huruf A-Z/a-z, angka 0-9, dan '-'"
+        )));
+    }
+    Ok(rapi.to_owned())
+}
+
+/// Menyimpan identitas perangkat baru ke `device_state` dengan `initial_sync_done = 0`.
+///
+/// Menolak jika `device_state` (`one = 1`) sudah ada agar rantai hash lokal tidak pernah tertimpa.
+pub fn simpan_identitas_perangkat(
+    conn: &mut Connection,
+    input: &IdentitasPerangkatBaru,
+) -> Result<(), ErrorUnduh> {
+    let store_code =
+        validasi_kode_identitas("store_code", &input.store_code, MAKS_PANJANG_STORE_CODE)?;
+    let device_code =
+        validasi_kode_identitas("device_code", &input.device_code, MAKS_PANJANG_DEVICE_CODE)?;
+
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| ErrorUnduh::Database(format!("gagal memulai transaksi identitas: {e}")))?;
+
+    let sudah_ada: i64 = tx
+        .query_row("SELECT COUNT(*) FROM device_state WHERE one = 1", [], |r| {
+            r.get(0)
+        })
+        .map_err(|e| ErrorUnduh::Database(format!("gagal memeriksa device_state: {e}")))?;
+    if sudah_ada > 0 {
+        return Err(ErrorUnduh::PaketTidakKonsisten(
+            "device_state sudah ada; identitas perangkat tidak boleh ditimpa".to_owned(),
+        ));
+    }
+
+    let head = crate::perintah::hash_awal(&input.tenant_id, &input.device_id);
+    tx.execute(
+        "INSERT INTO device_state \
+           (one, tenant_id, store_id, device_id, store_code, device_code, next_seq, head_hash, \
+            sent_seq, durable_seq, sync_cursor, initial_sync_done) \
+         VALUES (1, ?1, ?2, ?3, ?4, ?5, 1, ?6, 0, 0, 0, 0)",
+        params![
+            &input.tenant_id[..],
+            &input.store_id[..],
+            &input.device_id[..],
+            store_code,
+            device_code,
+            &head[..],
+        ],
+    )
+    .map_err(|e| ErrorUnduh::Database(format!("gagal menyimpan identitas perangkat: {e}")))?;
+
+    tx.commit()
+        .map_err(|e| ErrorUnduh::Database(format!("gagal commit identitas perangkat: {e}")))?;
+    Ok(())
+}
+
+/// Error jaringan saat mengunduh satu halaman arah turun.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ErrorUnduhJaringan {
+    Sementara(String),
+}
+
+/// Antarmuka pengunduh halaman arah turun (diimplementasikan di Kotlin/Android atau tes).
+///
+/// Callback hanya mengembalikan byte mentah Protobuf `DownlinkEnvelope`;
+/// seluruh penguraian dan verifikasi dilakukan di `ata-core` (`SumberPaket::Online`).
+pub trait PengunduhSinkron: Send + Sync {
+    fn unduh_halaman(
+        &self,
+        tenant_id: [u8; 16],
+        store_id: [u8; 16],
+        cursor: i64,
+        limit: u32,
+    ) -> Result<Vec<u8>, ErrorUnduhJaringan>;
+}
+
+/// Parameter satu permintaan halaman unduh yang dibaca dari `device_state`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PermintaanUnduh {
+    pub tenant_id: [u8; 16],
+    pub store_id: [u8; 16],
+    pub cursor: i64,
+    pub limit: u32,
+    pub initial_sync_done: bool,
+    pub next_retry_at_ms: Option<i64>,
+}
+
+/// Membaca parameter unduh terkini dari `device_state` (kunci DB singkat).
+pub fn siapkan_unduh(conn: &Connection) -> Result<Option<PermintaanUnduh>, ErrorUnduh> {
+    struct BarisStatusUnduh {
+        tenant_id: Vec<u8>,
+        store_id: Vec<u8>,
+        cursor: i64,
+        done: i64,
+        next_retry_at_ms: Option<i64>,
+    }
+    let baris: Option<BarisStatusUnduh> = conn
+        .query_row(
+            "SELECT tenant_id, store_id, sync_cursor, initial_sync_done, downlink_next_retry_at_ms \
+             FROM device_state WHERE one = 1",
+            [],
+            |r| {
+                Ok(BarisStatusUnduh {
+                    tenant_id: r.get(0)?,
+                    store_id: r.get(1)?,
+                    cursor: r.get(2)?,
+                    done: r.get(3)?,
+                    next_retry_at_ms: r.get(4)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(|e| ErrorUnduh::Database(format!("gagal membaca device_state: {e}")))?;
+
+    let Some(b) = baris else {
+        return Ok(None);
+    };
+    let tenant_id: [u8; 16] = b
+        .tenant_id
+        .try_into()
+        .map_err(|_| ErrorUnduh::FormatRusak("tenant_id lokal bukan 16 byte".to_owned()))?;
+    let store_id: [u8; 16] = b
+        .store_id
+        .try_into()
+        .map_err(|_| ErrorUnduh::FormatRusak("store_id lokal bukan 16 byte".to_owned()))?;
+
+    Ok(Some(PermintaanUnduh {
+        tenant_id,
+        store_id,
+        cursor: b.cursor,
+        limit: LIMIT_HALAMAN_UNDUH,
+        initial_sync_done: b.done != 0,
+        next_retry_at_ms: b.next_retry_at_ms,
+    }))
+}
+
+/// Menerapkan satu halaman byte Protobuf dari jaringan (`SumberPaket::Online`)
+/// lalu membersihkan status error unduh dan memperbarui `downlink_last_at_ms`.
+pub fn terapkan_unduh_online(
+    conn: &mut Connection,
+    bytes_amplop: &[u8],
+    sekarang_ms: i64,
+    pemverifikasi: Option<&dyn PemverifikasiTandaTangan>,
+) -> Result<HasilTerapUnduh, ErrorUnduh> {
+    let hasil = terapkan_paket_unduh_bytes(conn, bytes_amplop, SumberPaket::Online, pemverifikasi)?;
+    conn.execute(
+        "UPDATE device_state \
+         SET downlink_last_at_ms = ?1, \
+             downlink_last_error_code = NULL, \
+             downlink_retry_count = 0, \
+             downlink_next_retry_at_ms = NULL \
+         WHERE one = 1",
+        params![sekarang_ms],
+    )
+    .map_err(|e| ErrorUnduh::Database(format!("gagal memperbarui status unduh sukses: {e}")))?;
+    Ok(hasil)
+}
+
+/// Menghitung jeda percobaan ulang unduh eksponensial + jitter deterministik 0%–25%
+/// memakai ulang [`crate::sinkron_naik::hitung_jeda_ulang_ms`] (rancangan 14.1, `ADR-0027`).
+///
+/// `jitter_seed` dicampur dengan `device_id` sehingga setiap HP tidak mencoba ulang serentak.
+#[must_use]
+pub fn jeda_backoff_unduh_ms(retry_count: i64, device_id: &[u8; 16]) -> i64 {
+    let mut hi = [0_u8; 8];
+    let mut lo = [0_u8; 8];
+    hi.copy_from_slice(&device_id[..8]);
+    lo.copy_from_slice(&device_id[8..]);
+    let dev_mix = u64::from_be_bytes(hi) ^ u64::from_be_bytes(lo).rotate_left(17);
+    let retry_u32 = u32::try_from(retry_count.saturating_sub(1).max(0)).unwrap_or(u32::MAX);
+    let jitter_seed = dev_mix ^ u64::from(retry_u32).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    crate::sinkron_naik::hitung_jeda_ulang_ms(retry_u32, jitter_seed)
+}
+
+/// Mencatat kegagalan unduh sementara beserta jadwal percobaan ulang otomatis ber-jitter.
+/// Mengembalikan waktu `next_retry_at_ms` yang baru disimpan.
+pub fn catat_error_unduh(
+    conn: &Connection,
+    kode_error: &str,
+    sekarang_ms: i64,
+) -> Result<i64, ErrorUnduh> {
+    let baris: Option<(i64, Vec<u8>)> = conn
+        .query_row(
+            "SELECT downlink_retry_count, device_id FROM device_state WHERE one = 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(|e| ErrorUnduh::Database(format!("gagal membaca downlink_retry_count: {e}")))?;
+    let (retry_lama, device_id) = match baris {
+        Some((r, dev_vec)) => {
+            let dev: [u8; 16] = dev_vec.try_into().unwrap_or([0_u8; 16]);
+            (r, dev)
+        }
+        None => (0, [0_u8; 16]),
+    };
+    let retry_baru = retry_lama.saturating_add(1);
+    let next_retry_at_ms =
+        sekarang_ms.saturating_add(jeda_backoff_unduh_ms(retry_baru, &device_id));
+    conn.execute(
+        "UPDATE device_state \
+         SET downlink_last_error_code = ?1, \
+             downlink_retry_count = ?2, \
+             downlink_next_retry_at_ms = ?3 \
+         WHERE one = 1",
+        params![kode_error, retry_baru, next_retry_at_ms],
+    )
+    .map_err(|e| ErrorUnduh::Database(format!("gagal mencatat error unduh: {e}")))?;
+    Ok(next_retry_at_ms)
 }
