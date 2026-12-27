@@ -44,6 +44,13 @@ class KlienSinkronHttpsTest {
     private val handlerCommands = AtomicReference<(HttpExchange) -> Unit> { ex ->
         kirimJson(ex, 200, """{"status":"ACCEPTED","last_seq":1,"durable_seq":0}""")
     }
+    private val handlerEnroll = AtomicReference<(HttpExchange) -> Unit> { ex ->
+        kirimJson(
+            ex,
+            201,
+            """{"device_id":"01940000-0000-7000-8000-000000000002","store_id":"01940000-0000-7000-8000-000000000003","store_code":"T01","device_code":"KSR-01","status":"active"}""",
+        )
+    }
 
     @Before
     fun siapkanServer() {
@@ -52,6 +59,7 @@ class KlienSinkronHttpsTest {
         server.createContext("/v1/sync/downlink") { handlerDownlink.get()(it) }
         server.createContext("/v1/devices/status") { handlerStatus.get()(it) }
         server.createContext("/v1/commands") { handlerCommands.get()(it) }
+        server.createContext("/v1/devices/enroll") { handlerEnroll.get()(it) }
         server.start()
         baseUrlHttps = "https://127.0.0.1:${server.address.port}"
     }
@@ -110,6 +118,12 @@ class KlienSinkronHttpsTest {
             "https://[abc]",
             "https://[:::]",
             "https://[1.2.3.4]",
+            "https://toko.id:",
+            "https://[::1]:",
+            "https://toko.contoh.id:0",
+            "https://toko.contoh.id:65536",
+            "https://toko.contoh.id:99999",
+            "https://toko.contoh.id:abc",
             "https://example.com/a b",
         )
         for (url in tidakValid) {
@@ -124,6 +138,8 @@ class KlienSinkronHttpsTest {
         val valid = listOf(
             "https://192.168.1.10",
             "https://[::1]",
+            "https://toko.contoh.id:443",
+            "https://toko.contoh.id:8443/ata",
         )
         for (url in valid) {
             assertEquals(url, KlienSinkronHttps.validasiBaseUrlHttps(url))
@@ -435,6 +451,244 @@ class KlienSinkronHttpsTest {
             klienRusak.kirimPerintah(perintah)
             fail("exception tak terduga wajib dibungkus FfiErrorKirimJaringan.Jaringan")
         } catch (_: FfiErrorKirimJaringan.Jaringan) {
+            // Diharapkan.
+        }
+    }
+
+    @Test
+    fun enroll_memasang_fixed_length_streaming_mode_dan_sukses_201() {
+        val fixedLengthDipasang = java.util.concurrent.atomic.AtomicInteger(-1)
+        val jumlahPermintaan = java.util.concurrent.atomic.AtomicInteger(0)
+        handlerEnroll.set { ex ->
+            jumlahPermintaan.incrementAndGet()
+            kirimJson(
+                ex,
+                201,
+                """{"device_id":"01940000-0000-7000-8000-000000000002","store_id":"01940000-0000-7000-8000-000000000003","store_code":"T01","device_code":"KSR-01","status":"active"}""",
+            )
+        }
+
+        val klien = KlienSinkronHttps(
+            baseUrl = baseUrlHttps,
+            timeoutSambungMs = 2_000,
+            timeoutBacaMs = 2_000,
+            pembuatKoneksi = { url ->
+                val urlLokal = URL("http", "127.0.0.1", server.address.port, url.file)
+                val asli = urlLokal.openConnection() as HttpURLConnection
+                object : HttpURLConnection(urlLokal) {
+                    override fun setFixedLengthStreamingMode(contentLength: Int) {
+                        fixedLengthDipasang.set(contentLength)
+                        asli.setFixedLengthStreamingMode(contentLength)
+                    }
+
+                    override fun setRequestMethod(method: String?) {
+                        asli.requestMethod = method
+                    }
+
+                    override fun setConnectTimeout(timeout: Int) {
+                        asli.connectTimeout = timeout
+                    }
+
+                    override fun setReadTimeout(timeout: Int) {
+                        asli.readTimeout = timeout
+                    }
+
+                    override fun setInstanceFollowRedirects(followRedirects: Boolean) {
+                        asli.instanceFollowRedirects = followRedirects
+                    }
+
+                    override fun setUseCaches(usecaches: Boolean) {
+                        asli.useCaches = usecaches
+                    }
+
+                    override fun setDoOutput(dooutput: Boolean) {
+                        asli.doOutput = dooutput
+                    }
+
+                    override fun setRequestProperty(key: String?, value: String?) {
+                        asli.setRequestProperty(key, value)
+                    }
+
+                    override fun connect() = asli.connect()
+                    override fun disconnect() = asli.disconnect()
+                    override fun usingProxy(): Boolean = asli.usingProxy()
+                    override fun getOutputStream() = asli.outputStream
+                    override fun getInputStream() = asli.inputStream
+                    override fun getErrorStream() = asli.errorStream
+                    override fun getResponseCode(): Int = asli.responseCode
+                }
+            },
+        )
+
+        val balasan = klien.daftarPerangkat(
+            tenantId = "01940000-0000-7000-8000-000000000001",
+            enrollmentCode = "0123456789abcdef0123456789abcdef",
+            publicKey = ByteArray(32) { 0x11 },
+            proofSignature = ByteArray(64) { 0x22 },
+        )
+        assertEquals("01940000-0000-7000-8000-000000000002", balasan.deviceId)
+        assertEquals("T01", balasan.storeCode)
+        assertEquals("KSR-01", balasan.deviceCode)
+        assertEquals(StatusPerangkat.ACTIVE, balasan.status)
+        assertTrue("setFixedLengthStreamingMode wajib dipasang > 0", fixedLengthDipasang.get() > 0)
+        assertEquals("tidak boleh ada retry otomatis", 1, jumlahPermintaan.get())
+    }
+
+    @Test
+    fun enroll_membedakan_409_kode_dipakai_vs_konflik_perangkat_dan_status_lain() {
+        val klien = buatKlien()
+
+        handlerEnroll.set { ex -> kirimJson(ex, 409, """{"error":"ENROLLMENT_CODE_ALREADY_USED"}""") }
+        try {
+            klien.daftarPerangkat("01940000-0000-7000-8000-000000000001", "0123456789abcdef0123456789abcdef", ByteArray(32), ByteArray(64))
+            fail("409 ENROLLMENT_CODE_ALREADY_USED wajib melempar KodeSudahDipakai")
+        } catch (_: ErrorDaftar.KodeSudahDipakai) {
+            // Diharapkan.
+        }
+
+        handlerEnroll.set { ex -> kirimJson(ex, 409, """{"error":"DEVICE_CONFLICT","detail":"device_code duplikat"}""") }
+        try {
+            klien.daftarPerangkat("01940000-0000-7000-8000-000000000001", "0123456789abcdef0123456789abcdef", ByteArray(32), ByteArray(64))
+            fail("409 DEVICE_CONFLICT wajib melempar KonflikPerangkat")
+        } catch (_: ErrorDaftar.KonflikPerangkat) {
+            // Diharapkan.
+        }
+
+        val kasusBalasanRusak = listOf(
+            409 to """{rusak""",
+            409 to """{"error":"LAIN"}""",
+            201 to """{rusak""",
+            201 to """{"device_id":"01940000-0000-7000-8000-000000000002","store_id":"01940000-0000-7000-8000-000000000003","device_code":"KSR-01","status":"active"}""",
+        )
+        for ((code, body) in kasusBalasanRusak) {
+            handlerEnroll.set { ex -> kirimJson(ex, code, body) }
+            try {
+                klien.daftarPerangkat("01940000-0000-7000-8000-000000000001", "0123456789abcdef0123456789abcdef", ByteArray(32), ByteArray(64))
+                fail("HTTP $code body $body wajib BalasanRusak")
+            } catch (_: ErrorDaftar.BalasanRusak) {
+                // Diharapkan.
+            }
+        }
+
+        handlerEnroll.set { ex -> kirimJson(ex, 400, """{"error":"INVALID_ENROLLMENT_REQUEST"}""") }
+        try {
+            klien.daftarPerangkat("01940000-0000-7000-8000-000000000001", "0123456789abcdef0123456789abcdef", ByteArray(32), ByteArray(64))
+            fail("400 wajib PermintaanTidakValid")
+        } catch (_: ErrorDaftar.PermintaanTidakValid) {
+        }
+
+        handlerEnroll.set { ex -> kirimJson(ex, 403, """{"error":"INVALID_PROOF_SIGNATURE"}""") }
+        try {
+            klien.daftarPerangkat("01940000-0000-7000-8000-000000000001", "0123456789abcdef0123456789abcdef", ByteArray(32), ByteArray(64))
+            fail("403 wajib BuktiTidakValid")
+        } catch (_: ErrorDaftar.BuktiTidakValid) {
+        }
+
+        handlerEnroll.set { ex -> kirimJson(ex, 404, """{"error":"ENROLLMENT_CODE_NOT_FOUND"}""") }
+        try {
+            klien.daftarPerangkat("01940000-0000-7000-8000-000000000001", "0123456789abcdef0123456789abcdef", ByteArray(32), ByteArray(64))
+            fail("404 wajib KodeTidakDitemukan")
+        } catch (_: ErrorDaftar.KodeTidakDitemukan) {
+        }
+
+        handlerEnroll.set { ex -> kirimJson(ex, 410, """{"error":"ENROLLMENT_CODE_EXPIRED"}""") }
+        try {
+            klien.daftarPerangkat("01940000-0000-7000-8000-000000000001", "0123456789abcdef0123456789abcdef", ByteArray(32), ByteArray(64))
+            fail("410 EXPIRED wajib KodeKedaluwarsa")
+        } catch (_: ErrorDaftar.KodeKedaluwarsa) {
+        }
+
+        handlerEnroll.set { ex -> kirimJson(ex, 410, """{"error":"ENROLLMENT_CODE_REVOKED"}""") }
+        try {
+            klien.daftarPerangkat("01940000-0000-7000-8000-000000000001", "0123456789abcdef0123456789abcdef", ByteArray(32), ByteArray(64))
+            fail("410 REVOKED wajib KodeDicabut")
+        } catch (_: ErrorDaftar.KodeDicabut) {
+        }
+
+        handlerEnroll.set { ex -> kirimJson(ex, 503, """{"error":"DOWN"}""") }
+        try {
+            klien.daftarPerangkat("01940000-0000-7000-8000-000000000001", "0123456789abcdef0123456789abcdef", ByteArray(32), ByteArray(64))
+            fail("503 wajib ServerSementara")
+        } catch (e: ErrorDaftar.ServerSementara) {
+            assertEquals(503, e.httpCode)
+        }
+    }
+
+    @Test
+    fun enroll_memisahkan_kegagalan_connect_vs_kirim_dan_timeout() {
+        val pastiErrors = listOf(
+            java.net.UnknownHostException("dns gagal"),
+            java.net.ConnectException("koneksi ditolak"),
+            javax.net.ssl.SSLException("tls handshake gagal"),
+        )
+        for (exConnect in pastiErrors) {
+            val klienConnectGagal = KlienSinkronHttps(
+                baseUrl = baseUrlHttps,
+                timeoutSambungMs = 1_000,
+                timeoutBacaMs = 1_000,
+                pembuatKoneksi = { url ->
+                    object : HttpURLConnection(url) {
+                        override fun connect() {
+                            throw exConnect
+                        }
+
+                        override fun disconnect() {}
+                        override fun usingProxy(): Boolean = false
+                    }
+                },
+            )
+            try {
+                klienConnectGagal.daftarPerangkat("01940000-0000-7000-8000-000000000001", "0123456789abcdef0123456789abcdef", ByteArray(32), ByteArray(64))
+                fail("${exConnect.javaClass.simpleName} saat connect() wajib PastiBelumTerkirim")
+            } catch (_: ErrorDaftar.PastiBelumTerkirim) {
+                // Diharapkan.
+            }
+        }
+
+        // Timeout saat connect() tetap diperlakukan konservatif sebagai TidakPasti.
+        val klienTimeoutConnect = KlienSinkronHttps(
+            baseUrl = baseUrlHttps,
+            timeoutSambungMs = 1_000,
+            timeoutBacaMs = 1_000,
+            pembuatKoneksi = { url ->
+                object : HttpURLConnection(url) {
+                    override fun connect() {
+                        throw java.net.SocketTimeoutException("timeout sambung")
+                    }
+
+                    override fun disconnect() {}
+                    override fun usingProxy(): Boolean = false
+                }
+            },
+        )
+        try {
+            klienTimeoutConnect.daftarPerangkat("01940000-0000-7000-8000-000000000001", "0123456789abcdef0123456789abcdef", ByteArray(32), ByteArray(64))
+            fail("timeout saat connect() wajib TidakPasti")
+        } catch (_: ErrorDaftar.TidakPasti) {
+            // Diharapkan.
+        }
+
+        // IOException sesudah connect() (saat kirim body) wajib TidakPasti.
+        val klienPutusKirim = KlienSinkronHttps(
+            baseUrl = baseUrlHttps,
+            timeoutSambungMs = 1_000,
+            timeoutBacaMs = 1_000,
+            pembuatKoneksi = { url ->
+                object : HttpURLConnection(url) {
+                    override fun connect() {
+                        // Berhasil tersambung.
+                    }
+
+                    override fun getOutputStream() = throw java.io.IOException("putus saat kirim")
+                    override fun disconnect() {}
+                    override fun usingProxy(): Boolean = false
+                }
+            },
+        )
+        try {
+            klienPutusKirim.daftarPerangkat("01940000-0000-7000-8000-000000000001", "0123456789abcdef0123456789abcdef", ByteArray(32), ByteArray(64))
+            fail("IOException sesudah connect() wajib TidakPasti")
+        } catch (_: ErrorDaftar.TidakPasti) {
             // Diharapkan.
         }
     }

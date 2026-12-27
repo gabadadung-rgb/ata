@@ -126,4 +126,38 @@ class PengendaliSiklusSinkronTest {
             executor.shutdownNow()
         }
     }
+
+    @Test
+    fun klien_dipasang_saat_aplikasi_di_latar_tidak_lanjutkan_unduh() {
+        val executor = Executors.newSingleThreadScheduledExecutor()
+        try {
+            val jumlahLanjut = AtomicInteger(0)
+            val jumlahPicuUnduh = AtomicInteger(0)
+            val jumlahPicuSinkron = AtomicInteger(0)
+
+            val pengendali = PengendaliSiklusSinkron(
+                executor = executor,
+                intervalMs = 60_000L,
+                onLanjutkanUnduh = { jumlahLanjut.incrementAndGet() },
+                onJedaUnduh = {},
+                onPicuUnduh = { jumlahPicuUnduh.incrementAndGet() },
+                onPicuSinkron = { jumlahPicuSinkron.incrementAndGet() },
+            )
+
+            pengendali.saatAplikasiDibuka()
+            pengendali.saatAplikasiDiLatar()
+            val lanjutSetelahLatar = jumlahLanjut.get()
+
+            pengendali.tandaiKlienTerpasang(true)
+            pengendali.saatKlienSiapDiDepan()
+
+            // Beri waktu singkat untuk memastikan tidak ada tugas latar yang terjadwal.
+            Thread.sleep(100L)
+            assertEquals(lanjutSetelahLatar, jumlahLanjut.get())
+            assertEquals(0, jumlahPicuUnduh.get())
+            assertEquals(0, jumlahPicuSinkron.get())
+        } finally {
+            executor.shutdownNow()
+        }
+    }
 }

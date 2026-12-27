@@ -167,7 +167,11 @@ class KasirViewModel(
                 instance.pasangPengirimSinkron(klien.sebagaiFfiPengirim())
                 instance.pasangPengunduhSinkron(klien)
                 pengendali.tandaiKlienTerpasang(true)
-                pengendali.saatKlienSiapDiDepan()
+                if (!pengendali.aplikasiAktif) {
+                    instance.jedaUnduh()
+                } else {
+                    pengendali.saatKlienSiapDiDepan()
+                }
             } catch (_: Throwable) {
                 // Jangan menjatuhkan aplikasi bila pemasangan klien gagal.
             }

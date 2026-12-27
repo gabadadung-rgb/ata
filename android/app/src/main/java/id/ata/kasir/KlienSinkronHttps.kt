@@ -4,12 +4,15 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.math.BigInteger
+import java.net.ConnectException
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URL
+import java.net.UnknownHostException
 import java.nio.charset.StandardCharsets
 import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLException
 import org.json.JSONException
 import org.json.JSONObject
 import uniffi.ata_ffi.FfiBalasanKirim
@@ -75,6 +78,37 @@ sealed class ErrorKirimJaringan(
     class Jaringan(message: String, cause: Throwable? = null) : ErrorKirimJaringan(message, cause)
     class PermintaanDitolak(message: String, val kodeError: String) : ErrorKirimJaringan(message)
     class BalasanRusak(message: String, cause: Throwable? = null) : ErrorKirimJaringan(message, cause)
+}
+
+/** Balasan terverifikasi dari `POST /v1/devices/enroll` (`201 Created`). */
+data class BalasanDaftarPerangkat(
+    val deviceId: String,
+    val storeId: String,
+    val storeCode: String,
+    val deviceCode: String,
+    val status: StatusPerangkat,
+)
+
+/** Kesalahan pendaftaran perangkat (`ADR-0029` & `RFC-0015`). */
+sealed class ErrorDaftar(
+    message: String,
+    cause: Throwable? = null,
+) : RuntimeException(message, cause) {
+    /** Pasti belum terkirim ke server (gagal DNS, koneksi ditolak, TLS handshake gagal). */
+    class PastiBelumTerkirim(message: String, cause: Throwable? = null) : ErrorDaftar(message, cause)
+
+    /** Tidak pasti apakah server sudah mengonsumsi kode (timeout, putus saat kirim/baca, IOException lain). */
+    class TidakPasti(message: String, cause: Throwable? = null) : ErrorDaftar(message, cause)
+
+    class ServerSementara(message: String, val httpCode: Int) : ErrorDaftar(message)
+    class BalasanRusak(message: String, cause: Throwable? = null) : ErrorDaftar(message, cause)
+    class PermintaanTidakValid(message: String) : ErrorDaftar(message)
+    class BuktiTidakValid(message: String) : ErrorDaftar(message)
+    class KodeTidakDitemukan(message: String) : ErrorDaftar(message)
+    class KodeSudahDipakai(message: String) : ErrorDaftar(message)
+    class KonflikPerangkat(message: String) : ErrorDaftar(message)
+    class KodeKedaluwarsa(message: String) : ErrorDaftar(message)
+    class KodeDicabut(message: String) : ErrorDaftar(message)
 }
 
 /**
@@ -292,6 +326,133 @@ class KlienSinkronHttps internal constructor(
             throw ErrorKirimJaringan.BalasanRusak("balasan perintah melebihi batas ukuran", e)
         } catch (e: IOException) {
             throw ErrorKirimJaringan.Jaringan("gangguan jaringan kirim perintah", e)
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    /**
+     * Memanggil `POST /v1/devices/enroll` **tanpa retry otomatis**.
+     *
+     * Fase `connect()` (termasuk DNS dan TLS *handshake*) dipisahkan dalam blok `try` tersendiri
+     * sebelum menulis *body* agar kegagalan yang **pasti belum terkirim** (`UnknownHostException`,
+     * `ConnectException`, `SSLException` saat *handshake*) dapat dibedakan dari kegagalan yang
+     * tidak pasti (timeout atau `IOException` sesudah tersambung).
+     */
+    fun daftarPerangkat(
+        tenantId: String,
+        enrollmentCode: String,
+        publicKey: ByteArray,
+        proofSignature: ByteArray,
+    ): BalasanDaftarPerangkat {
+        val payloadJson = JSONObject()
+            .put("tenant_id", tenantId.trim())
+            .put("enrollment_code", enrollmentCode.trim().lowercase())
+            .put("public_key", keHexKecil(publicKey))
+            .put("proof_signature", keHexKecil(proofSignature))
+            .toString()
+            .toByteArray(StandardCharsets.UTF_8)
+
+        val url = URL("$baseUrlBersih/v1/devices/enroll")
+        var conn: HttpURLConnection? = null
+        try {
+            val koneksi = siapkanKoneksi(url, "POST")
+            conn = koneksi
+            koneksi.doOutput = true
+            koneksi.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            koneksi.setFixedLengthStreamingMode(payloadJson.size)
+
+            // Fase 1: koneksi dan TLS handshake eksplisit sebelum menulis body.
+            try {
+                koneksi.connect()
+            } catch (e: SocketTimeoutException) {
+                throw ErrorDaftar.TidakPasti("timeout saat menyambung pendaftaran", e)
+            } catch (e: UnknownHostException) {
+                throw ErrorDaftar.PastiBelumTerkirim("gagal DNS sebelum permintaan terkirim", e)
+            } catch (e: ConnectException) {
+                throw ErrorDaftar.PastiBelumTerkirim("koneksi ditolak sebelum permintaan terkirim", e)
+            } catch (e: SSLException) {
+                throw ErrorDaftar.PastiBelumTerkirim("TLS handshake gagal sebelum permintaan terkirim", e)
+            } catch (e: IOException) {
+                throw ErrorDaftar.TidakPasti("gangguan jaringan saat menyambung pendaftaran", e)
+            }
+
+            // Fase 2: kirim body dan baca balasan (kegagalan di sini bersifat tidak pasti).
+            koneksi.outputStream.use { it.write(payloadJson) }
+
+            val code = koneksi.responseCode
+            if (code in 300..399) {
+                throw ErrorDaftar.TidakPasti("redirect HTTP $code ditolak")
+            }
+            if (code == 429 || code in 500..599) {
+                throw ErrorDaftar.ServerSementara("server pendaftaran membalas HTTP $code", code)
+            }
+
+            if (code == HttpURLConnection.HTTP_CREATED) {
+                val obj = try {
+                    parseObjekJson(bacaTeksTerbatas(koneksi.inputStream, BATAS_MAKS_BYTE_JSON))
+                } catch (e: ErrorKirimJaringan.BalasanRusak) {
+                    throw ErrorDaftar.BalasanRusak(e.message ?: "balasan pendaftaran rusak", e)
+                }
+                return try {
+                    val devId = bacaStringWajib(obj, "device_id")
+                    val stId = bacaStringWajib(obj, "store_id")
+                    val stCode = bacaStringWajib(obj, "store_code")
+                    val devCode = bacaStringWajib(obj, "device_code")
+                    val status = when (bacaStringWajib(obj, "status")) {
+                        "active" -> StatusPerangkat.ACTIVE
+                        "draining" -> StatusPerangkat.DRAINING
+                        "revoked" -> StatusPerangkat.REVOKED
+                        "lost" -> StatusPerangkat.LOST
+                        else -> throw ErrorDaftar.BalasanRusak("status perangkat tidak dikenali")
+                    }
+                    BalasanDaftarPerangkat(
+                        deviceId = devId,
+                        storeId = stId,
+                        storeCode = stCode,
+                        deviceCode = devCode,
+                        status = status,
+                    )
+                } catch (e: ErrorDaftar.BalasanRusak) {
+                    throw e
+                } catch (e: ErrorKirimJaringan.BalasanRusak) {
+                    throw ErrorDaftar.BalasanRusak(e.message ?: "field balasan pendaftaran tidak lengkap", e)
+                }
+            }
+
+            val objErr = try {
+                parseObjekJson(bacaTeksTerbatas(koneksi.errorStream, BATAS_MAKS_BYTE_JSON))
+            } catch (e: ErrorKirimJaringan.BalasanRusak) {
+                throw ErrorDaftar.BalasanRusak(e.message ?: "balasan error pendaftaran rusak", e)
+            }
+            val kodeErr = objErr.optString("error", "").trim()
+            return when (code) {
+                HttpURLConnection.HTTP_BAD_REQUEST ->
+                    throw ErrorDaftar.PermintaanTidakValid(kodeErr.ifBlank { "INVALID_ENROLLMENT_REQUEST" })
+                HttpURLConnection.HTTP_FORBIDDEN ->
+                    throw ErrorDaftar.BuktiTidakValid(kodeErr.ifBlank { "INVALID_PROOF_SIGNATURE" })
+                HttpURLConnection.HTTP_NOT_FOUND ->
+                    throw ErrorDaftar.KodeTidakDitemukan(kodeErr.ifBlank { "ENROLLMENT_CODE_NOT_FOUND" })
+                HttpURLConnection.HTTP_CONFLICT -> when (kodeErr) {
+                    "ENROLLMENT_CODE_ALREADY_USED" -> throw ErrorDaftar.KodeSudahDipakai(kodeErr)
+                    "DEVICE_CONFLICT" -> throw ErrorDaftar.KonflikPerangkat(kodeErr)
+                    else -> throw ErrorDaftar.BalasanRusak("kode error 409 tidak dikenali")
+                }
+                HttpURLConnection.HTTP_GONE -> when (kodeErr) {
+                    "ENROLLMENT_CODE_REVOKED" -> throw ErrorDaftar.KodeDicabut(kodeErr)
+                    "ENROLLMENT_CODE_EXPIRED" -> throw ErrorDaftar.KodeKedaluwarsa(kodeErr)
+                    else -> throw ErrorDaftar.BalasanRusak("kode error 410 tidak dikenali")
+                }
+                else -> throw ErrorDaftar.BalasanRusak("kode HTTP pendaftaran tidak dikenali: $code")
+            }
+        } catch (e: ErrorDaftar) {
+            throw e
+        } catch (e: SocketTimeoutException) {
+            throw ErrorDaftar.TidakPasti("timeout pendaftaran", e)
+        } catch (e: BatasUkuranTerlampaui) {
+            throw ErrorDaftar.BalasanRusak("balasan pendaftaran melebihi batas ukuran", e)
+        } catch (e: IOException) {
+            throw ErrorDaftar.TidakPasti("gangguan jaringan pendaftaran", e)
         } finally {
             conn?.disconnect()
         }
@@ -551,6 +712,9 @@ class KlienSinkronHttps internal constructor(
                 }
             }
             require(uri.rawUserInfo == null) { "baseUrl tidak boleh memuat kredensial" }
+            val rawAuthority = uri.rawAuthority
+            require(!rawAuthority.isNullOrBlank()) { "baseUrl wajib memiliki authority" }
+            validasiPortDariAuthority(rawAuthority)
             require(uri.rawQuery == null) { "baseUrl tidak boleh memuat query" }
             require(uri.rawFragment == null) { "baseUrl tidak boleh memuat fragment" }
             val rawPath = uri.rawPath.orEmpty()
@@ -572,6 +736,34 @@ class KlienSinkronHttps internal constructor(
                 }
             }
             return nilai.trimEnd('/')
+        }
+
+        private fun validasiPortDariAuthority(rawAuthority: String) {
+            if (rawAuthority.startsWith("[")) {
+                val tutup = rawAuthority.indexOf(']')
+                require(tutup > 1) { "format host IPv6 pada baseUrl tidak valid" }
+                val sisa = rawAuthority.substring(tutup + 1)
+                if (sisa.isEmpty()) return
+                require(sisa.startsWith(":")) { "format port pada baseUrl tidak valid" }
+                val portStr = sisa.substring(1)
+                validasiTeksPort(portStr)
+                return
+            }
+            val titikDua = rawAuthority.indexOf(':')
+            if (titikDua < 0) return
+            require(rawAuthority.indexOf(':', titikDua + 1) < 0) { "format host/port pada baseUrl tidak valid" }
+            val portStr = rawAuthority.substring(titikDua + 1)
+            validasiTeksPort(portStr)
+        }
+
+        private fun validasiTeksPort(portStr: String) {
+            require(portStr.isNotEmpty() && portStr.all { it in '0'..'9' }) {
+                "port pada baseUrl tidak valid"
+            }
+            val port = portStr.toIntOrNull()
+            require(port != null && port in 1..65535) {
+                "port pada baseUrl wajib di rentang 1..65535"
+            }
         }
 
         private fun adalahIpv4Sah(host: String): Boolean {

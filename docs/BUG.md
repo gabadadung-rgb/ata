@@ -395,7 +395,7 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Dampak:** **Sedang** (pertahanan mendalam terhadap pembacaan memori proses pada perangkat yang di-root).
 - **Pilihan perbaikan:** Gunakan `Zeroizing` di sisi Rust dan panggil `fill(0)` pada `ByteArray` seed di Kotlin segera setelah pemanggilan FFI selesai (`4.2b.5`).
 - **Keputusan pemilik:** Disetujui di `ADR-0029` (pakai langsung `zeroize = "=1.9.2"` dari `Cargo.lock` di `ata-ffi` dan panggil `seed.fill(0)` di `finally` sisi Kotlin pada PR-3).
-- **Status:** Sebagian ditutup pada PR-1 (`4.2b.5a`, sisi Rust `ata-ffi` sudah memakai `Zeroizing`/`Zeroize`); sisa `fill(0)` Kotlin di PR-3 (`4.2b.5c`).
+- **Status:** Ditutup (sisi Rust `ata-ffi` memakai `Zeroizing`/`Zeroize` pada PR-1 `4.2b.5a`; sisi Kotlin `seed.fill(0)` di blok `finally` pada `PengaturDaftarPerangkat.daftarkan` dan `PenyimpanSeedAndroid` pada PR-3 `4.2b.5c`).
 
 ## BUG-0046: Tes memakai `unwrap_or_default()` yang bisa menyembunyikan kegagalan
 - **Gejala:** Helper `buat_amplop_bytes` di `unduh_otomatis_42b2.rs` memakai `.unwrap_or_default()` yang dapat mengembalikan `Vec::new()` diam-diam bila `bungkus_paket_online` gagal.
