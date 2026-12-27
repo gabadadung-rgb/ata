@@ -189,4 +189,99 @@ class PengaturStateLayarKasirTest {
         assertTrue(sesudah.sinkronBerhenti)
         assertTrue(sesudah.bolehKembaliKePilihanAwal)
     }
+
+    @Test
+    fun terapkan_hasil_aksi_memakai_layar_terbaru_dan_menjaga_sinkron_berhenti() {
+        val stateTerbaru = UiKasirState.Siap(
+            viewState = buatViewState(screen = FfiScreen.MASUK),
+            sibuk = true,
+            pesanError = "error lama",
+            tokenBersihkanPin = 3L,
+            sinkronBerhenti = true,
+            bolehKembaliKePilihanAwal = true,
+        )
+
+        val sesudah = PengaturStateLayarKasir.terapkanHasilAksi(
+            sekarang = stateTerbaru,
+            viewState = buatViewState(screen = FfiScreen.BUKA_KASIR),
+            pesanError = null,
+            matikanSibuk = true,
+            tambahTokenPin = true,
+        ) as UiKasirState.Siap
+
+        assertEquals(FfiScreen.BUKA_KASIR, sesudah.viewState.screen)
+        assertFalse(sesudah.sibuk)
+        assertEquals(null, sesudah.pesanError)
+        assertEquals(4L, sesudah.tokenBersihkanPin)
+        assertTrue(sesudah.sinkronBerhenti)
+        assertTrue(sesudah.bolehKembaliKePilihanAwal)
+    }
+
+    @Test
+    fun terapkan_hasil_aksi_gagal_mempertahankan_view_state_terbaru_dan_mengisi_pesan_error() {
+        val viewStateTerbaru = buatViewState(screen = FfiScreen.JUAL)
+        val stateTerbaru = UiKasirState.Siap(
+            viewState = viewStateTerbaru,
+            sibuk = true,
+            pesanError = null,
+            tokenBersihkanPin = 1L,
+            sinkronBerhenti = true,
+        )
+
+        val sesudah = PengaturStateLayarKasir.terapkanHasilAksi(
+            sekarang = stateTerbaru,
+            viewState = null,
+            pesanError = "PIN salah.",
+            matikanSibuk = true,
+            tambahTokenPin = true,
+        ) as UiKasirState.Siap
+
+        assertEquals(FfiScreen.JUAL, sesudah.viewState.screen)
+        assertFalse(sesudah.sibuk)
+        assertEquals("PIN salah.", sesudah.pesanError)
+        assertEquals(2L, sesudah.tokenBersihkanPin)
+        assertTrue(sesudah.sinkronBerhenti)
+    }
+
+    @Test
+    fun terapkan_hasil_aksi_pencarian_tidak_mematikan_sibuk_milik_aksi_lain() {
+        val stateTerbaru = UiKasirState.Siap(
+            viewState = buatViewState(screen = FfiScreen.JUAL),
+            sibuk = true,
+            pesanError = null,
+            sinkronBerhenti = true,
+        )
+
+        val sesudahCari = PengaturStateLayarKasir.terapkanHasilAksi(
+            sekarang = stateTerbaru,
+            viewState = buatViewState(screen = FfiScreen.JUAL),
+            pesanError = null,
+            matikanSibuk = false,
+            tambahTokenPin = false,
+        ) as UiKasirState.Siap
+
+        assertTrue("Pencarian tidak boleh mematikan sibuk milik aksi lain", sesudahCari.sibuk)
+        assertTrue(sesudahCari.sinkronBerhenti)
+    }
+
+    @Test
+    fun terapkan_hasil_aksi_diabaikan_bila_layar_sudah_bukan_siap() {
+        val bukanSiap = listOf<UiKasirState>(
+            UiKasirState.Memuat,
+            UiKasirState.PilihanAwal,
+            UiKasirState.DaftarPerangkat(),
+            UiKasirState.PulihkanMintaKodeBaru("minta kode baru"),
+            UiKasirState.GagalFatal("fatal"),
+        )
+        for (stateLayar in bukanSiap) {
+            val sesudah = PengaturStateLayarKasir.terapkanHasilAksi(
+                sekarang = stateLayar,
+                viewState = buatViewState(screen = FfiScreen.JUAL),
+                pesanError = "diabaikan",
+                matikanSibuk = true,
+                tambahTokenPin = true,
+            )
+            assertEquals(stateLayar, sesudah)
+        }
+    }
 }
