@@ -688,12 +688,6 @@ class KasirViewModel(
         pengendaliSinkron?.saatAplikasiDiLatar()
     }
 
-    /** Menjalankan pemicu sinkronisasi naik manual di luar Main thread saat `sync.connected == true`. */
-    fun kirimSekarang() {
-        val saatIni = _state.value as? UiKasirState.Siap ?: return
-        pengendaliSinkron?.kirimSekarang(saatIni.viewState.sync.connected)
-    }
-
     suspend fun login(userId: ByteArray, pin: String) {
         val saatIni = _state.value as? UiKasirState.Siap ?: return
         val instance = mesin ?: return

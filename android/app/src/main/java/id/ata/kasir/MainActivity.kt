@@ -425,7 +425,6 @@ class MainActivity : ComponentActivity() {
                                         state = s.viewState,
                                         sibuk = s.sibuk,
                                         versiCore = versi,
-                                        onKirimSekarang = { viewModel.kirimSekarang() },
                                         onKembali = {
                                             scope.launch { viewModel.kembaliKeJual() }
                                         },

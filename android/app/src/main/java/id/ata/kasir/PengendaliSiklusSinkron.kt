@@ -80,18 +80,6 @@ internal class PengendaliSiklusSinkron(
         }
     }
 
-    /** Pemicu manual di luar Main thread saat perangkat sudah terhubung. */
-    fun kirimSekarang(terhubung: Boolean) {
-        if (!terhubung) return
-        executor.execute {
-            try {
-                onPicuSinkron(FfiPemicuSinkron.MANUAL)
-            } catch (_: Throwable) {
-                // Error sinkron dicatat di state ata-core; UI tidak crash.
-            }
-        }
-    }
-
     @Synchronized
     fun mulaiJadwalBerkalaJikaPerlu() {
         if (tugasBerkala != null || !aplikasiAktif || !klienTerpasang) return
