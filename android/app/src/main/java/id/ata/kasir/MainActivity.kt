@@ -136,6 +136,81 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier.padding(innerPadding),
                             )
 
+                            UiKasirState.PilihanAwal -> LayarPilihanAwal(
+                                versiCore = versi,
+                                onPilihModeToko = { viewModel.pilihModeToko() },
+                                onPilihModeContoh = { viewModel.pilihModeContoh() },
+                                modifier = Modifier.padding(innerPadding),
+                            )
+
+                            is UiKasirState.DaftarPerangkat -> {
+                                BackHandler(enabled = !s.sedangMendaftar) {
+                                    if (s.bolehKembaliKePilihanAwal) {
+                                        viewModel.kembaliKePilihanAwal()
+                                    } else {
+                                        moveTaskToBack(true)
+                                    }
+                                }
+                                LayarDaftarPerangkat(
+                                    state = s,
+                                    versiCore = versi,
+                                    onUbahTeksManual = { viewModel.perbaruiTeksManualQr(it) },
+                                    onProsesTeksQr = { viewModel.prosesTeksQr(it) },
+                                    onKonfirmasiDaftar = { viewModel.konfirmasiDaftar() },
+                                    onBatalKonfirmasi = { viewModel.batalKonfirmasiDaftar() },
+                                    onKembaliPilihanAwal = { viewModel.kembaliKePilihanAwal() },
+                                    modifier = Modifier.padding(innerPadding),
+                                )
+                            }
+
+                            is UiKasirState.PulihkanMintaKodeBaru -> {
+                                BackHandler {
+                                    if (s.bolehKembaliKePilihanAwal) {
+                                        viewModel.kembaliKePilihanAwal()
+                                    } else {
+                                        moveTaskToBack(true)
+                                    }
+                                }
+                                LayarPulihkanMintaKodeBaru(
+                                    state = s,
+                                    versiCore = versi,
+                                    onBukaDaftarBaru = { viewModel.bukaDaftarDenganKodeBaru() },
+                                    onKembaliPilihanAwal = { viewModel.kembaliKePilihanAwal() },
+                                    modifier = Modifier.padding(innerPadding),
+                                )
+                            }
+
+                            is UiKasirState.ErrorStatusAtauUrlHilang -> {
+                                BackHandler(enabled = !s.sedangMemproses) {
+                                    if (s.bolehKembaliKePilihanAwal) {
+                                        viewModel.kembaliKePilihanAwal()
+                                    } else {
+                                        moveTaskToBack(true)
+                                    }
+                                }
+                                LayarPemulihanStatusToko(
+                                    state = s,
+                                    versiCore = versi,
+                                    onCobaLagi = { viewModel.cobaEvaluasiUlang() },
+                                    onUbahInputUrl = { viewModel.perbaruiInputUrlPulih(it) },
+                                    onAjukanKonfirmasiUrl = { viewModel.ajukanKonfirmasiUrlPulih() },
+                                    onKonfirmasiPulihkanUrl = { viewModel.konfirmasiPulihkanUrlServer() },
+                                    onBatalKonfirmasiUrl = { viewModel.batalKonfirmasiUrlPulih() },
+                                    onResetStatusBelumTerdaftar = { viewModel.resetStatusRusak() },
+                                    onKembaliPilihanAwal = { viewModel.kembaliKePilihanAwal() },
+                                    modifier = Modifier.padding(innerPadding),
+                                )
+                            }
+
+                            is UiKasirState.MenyiapkanDataToko -> {
+                                BackHandler { moveTaskToBack(true) }
+                                LayarMenyiapkanDataToko(
+                                    state = s,
+                                    versiCore = versi,
+                                    modifier = Modifier.padding(innerPadding),
+                                )
+                            }
+
                             is UiKasirState.GagalFatal -> LayarErrorAman(
                                 pesan = s.pesanAman,
                                 versiCore = versi,
@@ -156,8 +231,59 @@ class MainActivity : ComponentActivity() {
                                         FfiScreen.MASUK,
                                         FfiScreen.BUKA_KASIR,
                                         FfiScreen.JUAL,
-                                        -> moveTaskToBack(true)
+                                        -> {
+                                            if (s.bolehKembaliKePilihanAwal) {
+                                                viewModel.kembaliKePilihanAwal()
+                                            } else {
+                                                moveTaskToBack(true)
+                                            }
+                                        }
                                     }
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(innerPadding),
+                                ) {
+                                if (s.bolehKembaliKePilihanAwal) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(AtaColors.SurfaceSubtle)
+                                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "Mode Contoh (Debug)",
+                                            color = AtaColors.Muted,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                        OutlinedButton(
+                                            onClick = { viewModel.kembaliKePilihanAwal() },
+                                            enabled = !s.sibuk,
+                                            shape = RoundedCornerShape(8.dp),
+                                            border = BorderStroke(1.dp, AtaColors.BorderStrong),
+                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                                                horizontal = 10.dp,
+                                                vertical = 0.dp,
+                                            ),
+                                            modifier = Modifier.height(28.dp),
+                                        ) {
+                                            Text(
+                                                text = "Pilihan Awal",
+                                                color = AtaColors.Ink,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Medium,
+                                            )
+                                        }
+                                    }
+                                }
+                                if (s.sinkronBerhenti) {
+                                    BannerSinkronBerhenti(
+                                        onCobaLagi = { viewModel.cobaEvaluasiUlang() },
+                                    )
                                 }
                                 when (s.viewState.screen) {
                                     FfiScreen.MASUK -> LayarMasuk(
@@ -169,7 +295,7 @@ class MainActivity : ComponentActivity() {
                                         onLogin = { userId, pin ->
                                             scope.launch { viewModel.login(userId, pin) }
                                         },
-                                        modifier = Modifier.padding(innerPadding),
+                                        modifier = Modifier.weight(1f),
                                     )
 
                                     FfiScreen.BUKA_KASIR -> {
@@ -190,7 +316,7 @@ class MainActivity : ComponentActivity() {
                                                     scope.launch { viewModel.logout() }
                                                 },
                                                 onBukaPilihTema = { bukaPilihTema = true },
-                                                modifier = Modifier.padding(innerPadding),
+                                                modifier = Modifier.weight(1f),
                                             )
                                         } else {
                                             LayarBukaKasir(
@@ -204,7 +330,7 @@ class MainActivity : ComponentActivity() {
                                                 onLogout = {
                                                     scope.launch { viewModel.logout() }
                                                 },
-                                                modifier = Modifier.padding(innerPadding),
+                                                modifier = Modifier.weight(1f),
                                             )
                                         }
                                     }
@@ -262,7 +388,7 @@ class MainActivity : ComponentActivity() {
                                         onLogout = {
                                             scope.launch { viewModel.logout() }
                                         },
-                                        modifier = Modifier.padding(innerPadding),
+                                        modifier = Modifier.weight(1f),
                                     )
 
                                     FfiScreen.BAYAR -> LayarBayar(
@@ -277,7 +403,7 @@ class MainActivity : ComponentActivity() {
                                             scope.launch { viewModel.kembaliKeJual() }
                                         },
                                         onBukaPilihTema = { bukaPilihTema = true },
-                                        modifier = Modifier.padding(innerPadding),
+                                        modifier = Modifier.weight(1f),
                                     )
 
                                     FfiScreen.TUTUP_KASIR -> LayarTutupKasir(
@@ -292,19 +418,18 @@ class MainActivity : ComponentActivity() {
                                             scope.launch { viewModel.kembaliKeJual() }
                                         },
                                         onBukaPilihTema = { bukaPilihTema = true },
-                                        modifier = Modifier.padding(innerPadding),
+                                        modifier = Modifier.weight(1f),
                                     )
 
                                     FfiScreen.STATUS_SINKRON -> LayarStatusSinkron(
                                         state = s.viewState,
                                         sibuk = s.sibuk,
                                         versiCore = versi,
-                                        onKirimSekarang = { viewModel.kirimSekarang() },
                                         onKembali = {
                                             scope.launch { viewModel.kembaliKeJual() }
                                         },
                                         onBukaPilihTema = { bukaPilihTema = true },
-                                        modifier = Modifier.padding(innerPadding),
+                                        modifier = Modifier.weight(1f),
                                     )
 
                                     else -> LayarSesiTerbuka(
@@ -315,8 +440,9 @@ class MainActivity : ComponentActivity() {
                                         onLogout = {
                                             scope.launch { viewModel.logout() }
                                         },
-                                        modifier = Modifier.padding(innerPadding),
+                                        modifier = Modifier.weight(1f),
                                     )
+                                }
                                 }
                             }
                         }

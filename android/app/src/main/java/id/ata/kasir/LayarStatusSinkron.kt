@@ -15,8 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,18 +30,16 @@ import java.util.Locale
 import uniffi.ata_ffi.FfiViewState
 
 /**
- * Layar Status sinkron (tugas 4.2 & 4.2b.4, ADR-0022, ADR-0024, ADR-0028).
+ * Layar Status sinkron (tugas 4.2, 4.2b.4, ADR-0022, ADR-0024, ADR-0028, ADR-0030).
  *
  * Layar ini hanya menampilkan nilai dari `ata-core` tanpa menghitung apa pun.
- * Tidak menyediakan tombol unduh (unduhan berjalan otomatis di latar belakang).
- * Tombol "Kirim sekarang" hanya aktif bila `sync.connected == true`.
+ * Sinkronisasi naik maupun turun berjalan otomatis tanpa tombol manual.
  */
 @Composable
 internal fun LayarStatusSinkron(
     state: FfiViewState,
     sibuk: Boolean,
     versiCore: String,
-    onKirimSekarang: () -> Unit,
     onKembali: () -> Unit,
     onBukaPilihTema: () -> Unit,
     modifier: Modifier = Modifier,
@@ -165,24 +161,6 @@ internal fun LayarStatusSinkron(
                     color = AtaColors.Muted,
                     fontSize = 12.sp,
                     lineHeight = 17.sp,
-                )
-            }
-            Button(
-                onClick = onKirimSekarang,
-                enabled = sync.connected && !sibuk,
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = AtaColors.Charcoal,
-                    contentColor = AtaColors.White,
-                    disabledContainerColor = AtaColors.SurfaceSubtle,
-                    disabledContentColor = AtaColors.Muted,
-                ),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    text = "Kirim sekarang",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
                 )
             }
         }

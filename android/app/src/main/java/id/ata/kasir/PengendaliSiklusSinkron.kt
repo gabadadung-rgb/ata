@@ -21,9 +21,10 @@ internal class PengendaliSiklusSinkron(
     private val onJedaUnduh: () -> Unit,
     private val onPicuUnduh: (lewatiBackoff: Boolean) -> Unit,
     private val onPicuSinkron: (pemicu: FfiPemicuSinkron) -> Unit,
+    aplikasiAktifAwal: Boolean = false,
 ) {
     @Volatile
-    var aplikasiAktif: Boolean = false
+    var aplikasiAktif: Boolean = aplikasiAktifAwal
         private set
 
     @Volatile
@@ -76,18 +77,6 @@ internal class PengendaliSiklusSinkron(
             onJedaUnduh()
         } catch (_: Throwable) {
             // Abaikan error sementara saat aplikasi masuk latar.
-        }
-    }
-
-    /** Pemicu manual di luar Main thread saat perangkat sudah terhubung. */
-    fun kirimSekarang(terhubung: Boolean) {
-        if (!terhubung) return
-        executor.execute {
-            try {
-                onPicuSinkron(FfiPemicuSinkron.MANUAL)
-            } catch (_: Throwable) {
-                // Error sinkron dicatat di state ata-core; UI tidak crash.
-            }
         }
     }
 

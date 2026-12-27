@@ -437,6 +437,39 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Keputusan pemilik:** **Perbaiki di PR tugas `4.2b.4`**.
 - **Status:** Ditutup di tugas `4.2b.4`.
 
+## BUG-0051: Belum ada pemulihan alamat server ketika perangkat sudah terdaftar dan `initialSyncDone == true`
+- **Gejala:** Jika perangkat sudah terdaftar (`deviceRegistered == true`) dan unduhan awal sudah selesai (`initialSyncDone == true`), lalu `ata_enroll_state.json` rusak atau `server_url` hilang/tidak valid, aplikasi tetap mengizinkan masuk dan berjualan dengan peringatan **"Sinkron berhenti"** dan tombol **"Coba lagi"** (antrean tidak dihapus). Namun, pemilik/admin belum bisa mengisi ulang `server_url` baru dari layar HP pada kondisi tersebut (di PR-4, isi ulang `server_url` sengaja dibatasi **hanya** saat `initialSyncDone == false` dengan dialog konfirmasi).
+- **Lokasi:** `android/app/src/main/java/id/ata/kasir/PengaturDaftarPerangkat.kt` (`evaluasiSaatDibuka`, `pulihkanUrlServerTerdaftar`) dan `android/app/src/main/java/id/ata/kasir/KasirViewModel.kt`.
+- **Dampak:** **Sedang** (penjualan lokal tetap jalan normal dan antrean aman, tetapi sinkronisasi naik/turun berhenti permanen sampai ada alur pemulihan alamat server yang terautentikasi/terotorisasi admin).
+- **Pilihan perbaikan:** (A) Tambahkan alur pemulihan URL server khusus peran pemilik/admin (mis. pindai QR konfigurasi server bertanda tangan atau verifikasi PIN pemilik) sebelum pilot (`5.5`). (B) Simpan cadangan `server_url` terenkripsi di `ata_toko.db` melalui migrasi lokal baru sehingga tidak bergantung penuh pada `ata_enroll_state.json`.
+- **Keputusan pemilik:** Dicatat sebagai pekerjaan lanjutan pada PR-4 (`4.2b.5d`); isi ulang URL server saat ini hanya diizinkan saat `initialSyncDone == false` dengan dialog konfirmasi.
+- **Status:** Terbuka (tingkat risiko **Sedang**; wajib diputuskan dan ditutup sebelum pilot / tugas `5.5`).
+
+## BUG-0052: Penulisan state sesudah `withContext` di `KasirViewModel` memakai salinan lama
+- **Gejala:** Di `KasirViewModel.kt`, fungsi `login`, `bukaKasir`, `pindaiAtauCari`, `cariProduk`, dan `kirimAksi` menulis `_state.value` dari salinan lama (`saatIni`/`terbaru`) sesudah `withContext(...)` selesai, sehingga perubahan status lain selagi menunggu (mis. `sinkronBerhenti`, `sibuk`, atau pergantian layar dari `Siap` ke layar lain) bisa tertimpa.
+- **Lokasi:** `android/app/src/main/java/id/ata/kasir/KasirViewModel.kt` (`login`, `bukaKasir`, `pindaiAtauCari`, `cariProduk`, `kirimAksi`) dan `android/app/src/main/java/id/ata/kasir/PengaturStateLayarKasir.kt`.
+- **Dampak:** **Rendah** (hanya menyangkut konsistensi tampilan UI Android; tidak memengaruhi perhitungan uang, stok, maupun transaksi di `ata-core`).
+- **Perbaikan yang diterapkan:** Menambahkan `PengaturStateLayarKasir.terapkanHasilAksi` (memakai `saatAksiSelesai`) dan mengubah seluruh penulisan sesudah `withContext(...)` pada kelima fungsi tersebut menjadi `_state.update { sekarang -> PengaturStateLayarKasir.terapkanHasilAksi(...) }`, dengan tes unit di `PengaturStateLayarKasirTest.kt`.
+- **Catatan lanjutan:** Urutan `viewState` antara callback `pengamatState.saatBerubah` dan hasil `dispatch` aksi belum dijamin karena `FfiViewState` belum memiliki nomor urut / versi perubahan state monoton. Jika kelak ditemukan `viewState` lama menimpa yang baru dari callback, perlu ditambahkan nomor urut state di `ata-core`/`ata-ffi` melalui RFC/ADR terpisah.
+- **Keputusan pemilik:** Disetujui untuk diperbaiki langsung pada PR #38 (`feat/4.2b.5d-android-ui-daftar`).
+- **Status:** Ditutup sebagian di PR #38 (salinan lama sudah diperbaiki lewat `_state.update` + `terapkanHasilAksi`; jaminan urutan `viewState` tanpa nomor urut tetap dicatat sebagai keterbatasan yang diketahui).
+
+## BUG-0053: `kembaliKePilihanAwal()`, `pilihModeContoh()`, dan `pilihModeToko()` belum menolak saat `konfirmasiDaftar()` masih berjalan di tingkat ViewModel
+- **Gejala:** Pada UI, tombol kembali ke Pilihan Awal sudah dinonaktifkan selama `sedangMendaftar == true`. Namun di tingkat `KasirViewModel.kt`, fungsi `kembaliKePilihanAwal()`, `pilihModeContoh()`, dan `pilihModeToko()` belum memeriksa status `sedangMendaftar` sebelum memanggil `lepasMesinAktif()`. Jika terpanggil lewat celah transisi atau pengujian terprogram saat `POST /v1/devices/enroll` sedang berlangsung, `mesin` aktif dapat dilepas di tengah proses.
+- **Lokasi:** `android/app/src/main/java/id/ata/kasir/KasirViewModel.kt` (`pilihModeContoh`, `pilihModeToko`, `kembaliKePilihanAwal`, `konfirmasiDaftar`).
+- **Dampak:** **Sedang** (hanya berlaku pada APK debug untuk mode contoh / pilihan awal; tidak membuka celah lintas tenant atau merusak data transaksi yang sudah tersimpan di server, tetapi dapat mengganggu pemulihan pendaftaran lokal bila terpanggil saat `enroll` aktif).
+- **Pilihan perbaikan:** (A) Tambahkan penjaga `Boolean` / `AtomicBoolean` `sedangProsesDaftar` di `KasirViewModel` yang menolak `kembaliKePilihanAwal`, `pilihModeContoh`, dan `pilihModeToko` selama pendaftaran berjalan.
+- **Keputusan pemilik:** Ditunda dari PR #38 (penilaian adversarial akhir PR #38; kode tidak diubah pada langkah ini).
+- **Status:** Terbuka (tingkat risiko **Sedang**; wajib ditutup sebelum pilot / tugas `5.5`).
+
+## BUG-0054: Kolom `teksManual` dan `inputUrl` belum membatasi panjang teks saat mengetik atau menempel
+- **Gejala:** Validasi batas 1.024 byte di `ParserQrDaftar.parse()` dan validasi URL di `KlienSinkronHttps.validasiBaseUrlHttps()` baru berjalan saat tombol ditekan. Sebelum tombol ditekan, string sangat panjang yang ditempel pengguna tetap tersimpan di state memori UI (`teksManual` / `inputUrl`).
+- **Lokasi:** `android/app/src/main/java/id/ata/kasir/KasirViewModel.kt` (`perbaruiTeksManualQr`, `perbaruiInputUrlPulih`) dan `android/app/src/main/java/id/ata/kasir/LayarPendaftaran.kt`.
+- **Dampak:** **Rendah** (masukan tetap ditolak saat diperiksa; hanya berpotensi memakai memori UI lebih besar sesaat bila pengguna menempel teks raksasa).
+- **Pilihan perbaikan:** (A) Potong atau tolak teks melebihi batas wajar (mis. 1.024–2.048 karakter) di `perbaruiTeksManualQr` dan `perbaruiInputUrlPulih`.
+- **Keputusan pemilik:** Ditunda dari PR #38 (penilaian adversarial akhir PR #38; kode tidak diubah pada langkah ini).
+- **Status:** Terbuka (tingkat risiko **Rendah**; dapat ditutup saat pemolesan sebelum pilot / tugas `5.5`).
+
 ---
 
 ## Catatan keputusan lain (dibiarkan)
