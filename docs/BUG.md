@@ -437,6 +437,14 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Keputusan pemilik:** **Perbaiki di PR tugas `4.2b.4`**.
 - **Status:** Ditutup di tugas `4.2b.4`.
 
+## BUG-0051: Belum ada pemulihan alamat server ketika perangkat sudah terdaftar dan `initialSyncDone == true`
+- **Gejala:** Jika perangkat sudah terdaftar (`deviceRegistered == true`) dan unduhan awal sudah selesai (`initialSyncDone == true`), lalu `ata_enroll_state.json` rusak atau `server_url` hilang/tidak valid, aplikasi tetap mengizinkan masuk dan berjualan dengan peringatan **"Sinkron berhenti"** dan tombol **"Coba lagi"** (antrean tidak dihapus). Namun, pemilik/admin belum bisa mengisi ulang `server_url` baru dari layar HP pada kondisi tersebut (di PR-4, isi ulang `server_url` sengaja dibatasi **hanya** saat `initialSyncDone == false` dengan dialog konfirmasi).
+- **Lokasi:** `android/app/src/main/java/id/ata/kasir/PengaturDaftarPerangkat.kt` (`evaluasiSaatDibuka`, `pulihkanUrlServerTerdaftar`) dan `android/app/src/main/java/id/ata/kasir/KasirViewModel.kt`.
+- **Dampak:** **Sedang** (penjualan lokal tetap jalan normal dan antrean aman, tetapi sinkronisasi naik/turun berhenti permanen sampai ada alur pemulihan alamat server yang terautentikasi/terotorisasi admin).
+- **Pilihan perbaikan:** (A) Tambahkan alur pemulihan URL server khusus peran pemilik/admin (mis. pindai QR konfigurasi server bertanda tangan atau verifikasi PIN pemilik) sebelum pilot (`5.5`). (B) Simpan cadangan `server_url` terenkripsi di `ata_toko.db` melalui migrasi lokal baru sehingga tidak bergantung penuh pada `ata_enroll_state.json`.
+- **Keputusan pemilik:** Dicatat sebagai pekerjaan lanjutan pada PR-4 (`4.2b.5d`); isi ulang URL server saat ini hanya diizinkan saat `initialSyncDone == false` dengan dialog konfirmasi.
+- **Status:** Terbuka (tingkat risiko **Sedang**; wajib diputuskan dan ditutup sebelum pilot / tugas `5.5`).
+
 ---
 
 ## Catatan keputusan lain (dibiarkan)

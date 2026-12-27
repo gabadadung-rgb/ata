@@ -53,7 +53,14 @@ enum class KeputusanAwalPendaftaran {
     PULIHKAN_MINTA_KODE_BARU,
     SIAPKAN_DATA_TOKO,
     SIAP_MASUK,
+    SIAP_MASUK_SINKRON_BERHENTI,
     ERROR_STATUS_ATAU_URL_HILANG,
+}
+
+/** Hasil memulihkan alamat server saat perangkat sudah terdaftar dan `initialSyncDone == false`. */
+sealed interface HasilPulihkanUrlServer {
+    data class Berhasil(val serverUrl: String) : HasilPulihkanUrlServer
+    data class Gagal(val pesanAman: String) : HasilPulihkanUrlServer
 }
 
 /** Hasil menjalankan alur pendaftaran satu kali. */
@@ -101,12 +108,18 @@ class PengaturDaftarPerangkat(
         val (deviceRegistered, initialSyncDone) = penyimpanDb.statusPerangkat()
 
         if (deviceRegistered) {
+            val keputusanRusak = if (initialSyncDone) {
+                // Syarat #2 PR-4: jangan halangi masuk dan berjualan bila unduhan awal sudah selesai.
+                KeputusanAwalPendaftaran.SIAP_MASUK_SINKRON_BERHENTI
+            } else {
+                KeputusanAwalPendaftaran.ERROR_STATUS_ATAU_URL_HILANG
+            }
             if (status.fileRusak) {
-                return KeputusanAwalPendaftaran.ERROR_STATUS_ATAU_URL_HILANG
+                return keputusanRusak
             }
             val url = status.serverUrl
             if (url.isNullOrBlank()) {
-                return KeputusanAwalPendaftaran.ERROR_STATUS_ATAU_URL_HILANG
+                return keputusanRusak
             }
             try {
                 if (status.statusDaftar != StatusDaftar.TERDAFTAR) {
@@ -118,7 +131,7 @@ class PengaturDaftarPerangkat(
                 }
                 pemasangKlien.pasang(url)
             } catch (_: Throwable) {
-                return KeputusanAwalPendaftaran.ERROR_STATUS_ATAU_URL_HILANG
+                return keputusanRusak
             }
             return if (initialSyncDone) {
                 KeputusanAwalPendaftaran.SIAP_MASUK
@@ -135,6 +148,73 @@ class PengaturDaftarPerangkat(
             StatusDaftar.BELUM -> KeputusanAwalPendaftaran.TAMPILKAN_DAFTAR
             StatusDaftar.MENDAFTAR -> KeputusanAwalPendaftaran.PULIHKAN_MINTA_KODE_BARU
             StatusDaftar.TERDAFTAR -> KeputusanAwalPendaftaran.PULIHKAN_MINTA_KODE_BARU
+        }
+    }
+
+    /**
+     * Memulihkan `server_url` dan memasang ulang klien sinkron HANYA bila perangkat sudah
+     * terdaftar (`deviceRegistered == true`) dan unduhan awal belum selesai (`initialSyncDone == false`).
+     */
+    fun pulihkanUrlServerTerdaftar(urlMentah: String): HasilPulihkanUrlServer {
+        val (deviceRegistered, initialSyncDone) = try {
+            penyimpanDb.statusPerangkat()
+        } catch (_: Throwable) {
+            return HasilPulihkanUrlServer.Gagal(
+                "Gagal membaca status perangkat lokal. Data toko tetap aman; coba lagi.",
+            )
+        }
+        if (!deviceRegistered) {
+            return HasilPulihkanUrlServer.Gagal(
+                "Perangkat belum terdaftar. Gunakan pendaftaran QR atau teks dari admin.",
+            )
+        }
+        if (initialSyncDone) {
+            return HasilPulihkanUrlServer.Gagal(
+                "Isi ulang alamat server hanya diizinkan sebelum unduhan awal selesai.",
+            )
+        }
+        val urlValid = try {
+            KlienSinkronHttps.validasiBaseUrlHttps(urlMentah)
+        } catch (_: IllegalArgumentException) {
+            return HasilPulihkanUrlServer.Gagal(
+                "Alamat server harus valid dan diawali https://.",
+            )
+        }
+        return try {
+            penyimpanStatus.simpanStatus(
+                statusBaru = StatusDaftar.TERDAFTAR,
+                urlBaru = urlValid,
+                modeBaru = ModeAplikasi.TOKO,
+            )
+            pemasangKlien.pasang(urlValid)
+            HasilPulihkanUrlServer.Berhasil(urlValid)
+        } catch (_: Throwable) {
+            HasilPulihkanUrlServer.Gagal(
+                "Gagal menyimpan alamat server atau menyiapkan koneksi. Data toko tetap aman; periksa penyimpanan lalu coba lagi.",
+            )
+        }
+    }
+
+    /**
+     * Mengatur ulang file status pendaftaran rusak ke `BELUM` HANYA bila perangkat belum terdaftar
+     * di `ata_toko.db`. Tidak pernah menghapus database maupun seed.
+     */
+    fun resetStatusRusakBelumTerdaftar(): Boolean {
+        val sudahTerdaftar = try {
+            penyimpanDb.statusPerangkat().first
+        } catch (_: Throwable) {
+            return false
+        }
+        if (sudahTerdaftar) return false
+        return try {
+            penyimpanStatus.simpanStatus(
+                statusBaru = StatusDaftar.BELUM,
+                urlBaru = null,
+                modeBaru = ModeAplikasi.TOKO,
+            )
+            true
+        } catch (_: Throwable) {
+            false
         }
     }
 
@@ -166,7 +246,13 @@ class PengaturDaftarPerangkat(
             )
         }
 
-        val seed = penyimpanSeed.buatDanSimpanSeedBaru()
+        val seed = try {
+            penyimpanSeed.buatDanSimpanSeedBaru()
+        } catch (_: Throwable) {
+            return HasilDaftarPerangkat.GagalBolehUlangQr(
+                "Gagal membuat dan menyimpan kunci perangkat. Periksa penyimpanan HP lalu coba lagi dengan QR yang sama.",
+            )
+        }
         val bukti = try {
             penyimpanStatus.simpanStatus(
                 statusBaru = StatusDaftar.MENDAFTAR,
@@ -179,10 +265,16 @@ class PengaturDaftarPerangkat(
                 enrollmentCode = qr.enrollmentCode,
             )
         } catch (_: Throwable) {
-            penyimpanStatus.simpanStatus(StatusDaftar.BELUM, urlBaru = qr.serverUrl)
-            return HasilDaftarPerangkat.GagalBolehUlangQr(
-                "Gagal menyiapkan bukti kunci perangkat. Anda dapat mencoba ulang QR yang sama.",
-            )
+            val kembaliBelum = kembalikanStatusBelumDenganAman(qr.serverUrl)
+            return if (kembaliBelum) {
+                HasilDaftarPerangkat.GagalBolehUlangQr(
+                    "Gagal menyiapkan bukti kunci perangkat. Anda dapat mencoba ulang QR yang sama.",
+                )
+            } else {
+                HasilDaftarPerangkat.GagalMintaKodeBaru(
+                    "Gagal menyiapkan bukti kunci dan memperbarui status lokal. Periksa penyimpanan HP, lalu minta kode daftar baru dari admin.",
+                )
+            }
         } finally {
             // BUG-0045 (sisi Kotlin): selalu nol-kan seed segera sesudah pemanggilan FFI.
             seed.fill(0)
@@ -197,44 +289,52 @@ class PengaturDaftarPerangkat(
                 proofSignature = bukti.proofSignature,
             )
         } catch (e: ErrorDaftar.PastiBelumTerkirim) {
-            penyimpanStatus.simpanStatus(StatusDaftar.BELUM, urlBaru = qr.serverUrl)
-            return HasilDaftarPerangkat.GagalBolehUlangQr(
-                "Tidak dapat terhubung ke server sebelum permintaan terkirim. QR yang sama boleh dicoba lagi.",
+            return hasilGagalKembaliBelum(
+                url = qr.serverUrl,
+                pesanJikaBelum = "Tidak dapat terhubung ke server sebelum permintaan terkirim. QR yang sama boleh dicoba lagi.",
+                bolehUlangQr = true,
             )
         } catch (e: ErrorDaftar.PermintaanTidakValid) {
-            penyimpanStatus.simpanStatus(StatusDaftar.BELUM, urlBaru = qr.serverUrl)
-            return HasilDaftarPerangkat.GagalBolehUlangQr(
-                "Permintaan pendaftaran ditolak server. Periksa QR lalu coba kembali.",
+            return hasilGagalKembaliBelum(
+                url = qr.serverUrl,
+                pesanJikaBelum = "Permintaan pendaftaran ditolak server. Periksa QR lalu coba kembali.",
+                bolehUlangQr = true,
             )
         } catch (e: ErrorDaftar.BuktiTidakValid) {
-            penyimpanStatus.simpanStatus(StatusDaftar.BELUM, urlBaru = qr.serverUrl)
-            return HasilDaftarPerangkat.GagalBolehUlangQr(
-                "Verifikasi kunci perangkat gagal. Silakan periksa dan coba kembali.",
+            return hasilGagalKembaliBelum(
+                url = qr.serverUrl,
+                pesanJikaBelum = "Verifikasi kunci perangkat gagal. Silakan periksa dan coba kembali.",
+                bolehUlangQr = true,
             )
         } catch (_: ErrorDaftar.KodeTidakDitemukan) {
-            penyimpanStatus.simpanStatus(StatusDaftar.BELUM, urlBaru = qr.serverUrl)
-            return HasilDaftarPerangkat.GagalMintaKodeBaru(
-                "Kode daftar tidak ditemukan. Minta kode daftar baru dari admin.",
+            return hasilGagalKembaliBelum(
+                url = qr.serverUrl,
+                pesanJikaBelum = "Kode daftar tidak ditemukan. Minta kode daftar baru dari admin.",
+                bolehUlangQr = false,
             )
         } catch (_: ErrorDaftar.KodeSudahDipakai) {
-            penyimpanStatus.simpanStatus(StatusDaftar.BELUM, urlBaru = qr.serverUrl)
-            return HasilDaftarPerangkat.GagalMintaKodeBaru(
-                "Kode daftar sudah pernah dipakai. Minta kode daftar baru dari admin.",
+            return hasilGagalKembaliBelum(
+                url = qr.serverUrl,
+                pesanJikaBelum = "Kode daftar sudah pernah dipakai. Minta kode daftar baru dari admin.",
+                bolehUlangQr = false,
             )
         } catch (_: ErrorDaftar.KonflikPerangkat) {
-            penyimpanStatus.simpanStatus(StatusDaftar.BELUM, urlBaru = qr.serverUrl)
-            return HasilDaftarPerangkat.GagalMintaKodeBaru(
-                "Kode perangkat atau kunci perangkat bentrok di server. Hubungi admin untuk kode baru.",
+            return hasilGagalKembaliBelum(
+                url = qr.serverUrl,
+                pesanJikaBelum = "Kode perangkat atau kunci perangkat bentrok di server. Hubungi admin untuk kode baru.",
+                bolehUlangQr = false,
             )
         } catch (_: ErrorDaftar.KodeKedaluwarsa) {
-            penyimpanStatus.simpanStatus(StatusDaftar.BELUM, urlBaru = qr.serverUrl)
-            return HasilDaftarPerangkat.GagalMintaKodeBaru(
-                "Kode daftar sudah kedaluwarsa. Minta kode daftar baru dari admin.",
+            return hasilGagalKembaliBelum(
+                url = qr.serverUrl,
+                pesanJikaBelum = "Kode daftar sudah kedaluwarsa. Minta kode daftar baru dari admin.",
+                bolehUlangQr = false,
             )
         } catch (_: ErrorDaftar.KodeDicabut) {
-            penyimpanStatus.simpanStatus(StatusDaftar.BELUM, urlBaru = qr.serverUrl)
-            return HasilDaftarPerangkat.GagalMintaKodeBaru(
-                "Kode daftar sudah dicabut. Minta kode daftar baru dari admin.",
+            return hasilGagalKembaliBelum(
+                url = qr.serverUrl,
+                pesanJikaBelum = "Kode daftar sudah dicabut. Minta kode daftar baru dari admin.",
+                bolehUlangQr = false,
             )
         } catch (_: ErrorDaftar.TidakPasti) {
             // Tidak pasti apakah server sudah mengonsumsi kode -> status tetap MENDAFTAR.
@@ -316,6 +416,31 @@ class PengaturDaftarPerangkat(
                 klienTerpasang = klienTerpasang,
                 pesanAman = pesan,
             )
+        }
+    }
+
+    private fun kembalikanStatusBelumDenganAman(url: String): Boolean = try {
+        penyimpanStatus.simpanStatus(StatusDaftar.BELUM, urlBaru = url)
+        true
+    } catch (_: Throwable) {
+        false
+    }
+
+    private fun hasilGagalKembaliBelum(
+        url: String,
+        pesanJikaBelum: String,
+        bolehUlangQr: Boolean,
+    ): HasilDaftarPerangkat {
+        val kembaliBelum = kembalikanStatusBelumDenganAman(url)
+        if (!kembaliBelum) {
+            return HasilDaftarPerangkat.GagalMintaKodeBaru(
+                "Gagal memperbarui status lokal. Periksa penyimpanan HP, lalu minta kode daftar baru dari admin.",
+            )
+        }
+        return if (bolehUlangQr) {
+            HasilDaftarPerangkat.GagalBolehUlangQr(pesanJikaBelum)
+        } else {
+            HasilDaftarPerangkat.GagalMintaKodeBaru(pesanJikaBelum)
         }
     }
 }

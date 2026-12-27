@@ -32,10 +32,14 @@ class PengaturDaftarPerangkatTest {
         status = StatusPerangkat.ACTIVE,
     )
 
-    private class FakeSeedStore(val jejak: MutableList<String>) : PenyimpanSeedEd25519 {
+    private class FakeSeedStore(
+        val jejak: MutableList<String>,
+        var errorSimpan: Throwable? = null,
+    ) : PenyimpanSeedEd25519 {
         var seedTerakhir: ByteArray? = null
         override fun buatDanSimpanSeedBaru(): ByteArray {
             jejak.add("simpan_seed")
+            errorSimpan?.let { throw it }
             val arr = ByteArray(32) { (it + 1).toByte() }
             seedTerakhir = arr
             return arr
@@ -430,7 +434,7 @@ class PengaturDaftarPerangkatTest {
         for (urlHilang in listOf(null, "", "   ")) {
             val jejak = mutableListOf<String>()
             val pemasang = FakePemasang(jejak)
-            val pengatur = PengaturDaftarPerangkat(
+            val pengaturSudahSinkron = PengaturDaftarPerangkat(
                 FakeSeedStore(jejak),
                 FakeStatusStore(jejak, status = StatusDaftar.TERDAFTAR, serverUrl = urlHilang),
                 FakeBukti(jejak),
@@ -439,9 +443,24 @@ class PengaturDaftarPerangkatTest {
                 pemasang,
             )
 
+            // Syarat #2 PR-4: sudah terdaftar + initialSyncDone == true -> boleh masuk dengan peringatan sinkron berhenti.
+            assertEquals(
+                KeputusanAwalPendaftaran.SIAP_MASUK_SINKRON_BERHENTI,
+                pengaturSudahSinkron.evaluasiSaatDibuka(),
+            )
+            assertNull(pemasang.urlDipasang)
+
+            val pengaturBelumSinkron = PengaturDaftarPerangkat(
+                FakeSeedStore(jejak),
+                FakeStatusStore(jejak, status = StatusDaftar.TERDAFTAR, serverUrl = urlHilang),
+                FakeBukti(jejak),
+                FakeKlien(jejak) { balasanValid },
+                FakeDb(jejak, deviceRegistered = true, initialSyncDone = false),
+                pemasang,
+            )
             assertEquals(
                 KeputusanAwalPendaftaran.ERROR_STATUS_ATAU_URL_HILANG,
-                pengatur.evaluasiSaatDibuka(),
+                pengaturBelumSinkron.evaluasiSaatDibuka(),
             )
             assertNull(pemasang.urlDipasang)
         }
@@ -461,7 +480,7 @@ class PengaturDaftarPerangkatTest {
 
             val jejak = mutableListOf<String>()
             val pemasang = FakePemasang(jejak)
-            val pengatur = PengaturDaftarPerangkat(
+            val pengaturSudahSinkron = PengaturDaftarPerangkat(
                 FakeSeedStore(jejak),
                 store,
                 FakeBukti(jejak),
@@ -470,13 +489,143 @@ class PengaturDaftarPerangkatTest {
                 pemasang,
             )
             assertEquals(
+                KeputusanAwalPendaftaran.SIAP_MASUK_SINKRON_BERHENTI,
+                pengaturSudahSinkron.evaluasiSaatDibuka(),
+            )
+            assertNull(pemasang.urlDipasang)
+
+            val pengaturBelumSinkron = PengaturDaftarPerangkat(
+                FakeSeedStore(jejak),
+                store,
+                FakeBukti(jejak),
+                FakeKlien(jejak) { balasanValid },
+                FakeDb(jejak, deviceRegistered = true, initialSyncDone = false),
+                pemasang,
+            )
+            assertEquals(
                 KeputusanAwalPendaftaran.ERROR_STATUS_ATAU_URL_HILANG,
-                pengatur.evaluasiSaatDibuka(),
+                pengaturBelumSinkron.evaluasiSaatDibuka(),
             )
             assertNull(pemasang.urlDipasang)
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun saat_simpan_seed_gagal_daftarkan_tidak_melempar_error_dan_boleh_ulang_qr() {
+        val jejak = mutableListOf<String>()
+        val seedStore = FakeSeedStore(jejak, errorSimpan = KunciDbError("keystore penuh"))
+        val statusStore = FakeStatusStore(jejak)
+        val pengatur = PengaturDaftarPerangkat(
+            seedStore,
+            statusStore,
+            FakeBukti(jejak),
+            FakeKlien(jejak) { balasanValid },
+            FakeDb(jejak),
+            FakePemasang(jejak),
+        )
+
+        val hasil = pengatur.daftarkan(qr)
+        assertTrue(hasil is HasilDaftarPerangkat.GagalBolehUlangQr)
+        assertEquals(StatusDaftar.BELUM, statusStore.status)
+        assertFalse(jejak.contains("status:mendaftar"))
+        assertFalse(jejak.contains("enroll"))
+    }
+
+    @Test
+    fun saat_kembalikan_status_belum_gagal_daftarkan_tidak_melempar_error() {
+        val jejak = mutableListOf<String>()
+        val statusStore = FakeStatusStore(
+            jejak,
+            errorSaatSimpanStatus = { statusBaru ->
+                if (statusBaru == StatusDaftar.BELUM) IOException("disk penuh") else null
+            },
+        )
+        val pengatur = PengaturDaftarPerangkat(
+            FakeSeedStore(jejak),
+            statusStore,
+            FakeBukti(jejak),
+            FakeKlien(jejak) { throw ErrorDaftar.PastiBelumTerkirim("DNS gagal") },
+            FakeDb(jejak),
+            FakePemasang(jejak),
+        )
+
+        val hasil = pengatur.daftarkan(qr)
+        // Fail-safe: karena status lokal masih tertahan di MENDAFTAR, minta kode baru agar aman.
+        assertTrue(hasil is HasilDaftarPerangkat.GagalMintaKodeBaru)
+        assertEquals(StatusDaftar.MENDAFTAR, statusStore.status)
+    }
+
+    @Test
+    fun pulihkan_url_server_hanya_saat_terdaftar_dan_belum_unduhan_awal() {
+        val jejak = mutableListOf<String>()
+        val statusStore = FakeStatusStore(jejak, status = StatusDaftar.TERDAFTAR, serverUrl = null, mode = ModeAplikasi.TOKO)
+        val pemasang = FakePemasang(jejak)
+        val dbBelumSync = FakeDb(jejak, deviceRegistered = true, initialSyncDone = false)
+        val pengatur = PengaturDaftarPerangkat(
+            FakeSeedStore(jejak),
+            statusStore,
+            FakeBukti(jejak),
+            FakeKlien(jejak) { balasanValid },
+            dbBelumSync,
+            pemasang,
+        )
+
+        // Ditolak jika URL bukan HTTPS
+        val gagalHttp = pengatur.pulihkanUrlServerTerdaftar("http://toko.contoh.id")
+        assertTrue(gagalHttp is HasilPulihkanUrlServer.Gagal)
+        assertNull(pemasang.urlDipasang)
+
+        // Berhasil jika HTTPS valid dan initialSyncDone == false
+        val sukses = pengatur.pulihkanUrlServerTerdaftar("https://toko.contoh.id")
+        assertTrue(sukses is HasilPulihkanUrlServer.Berhasil)
+        assertEquals(StatusDaftar.TERDAFTAR, statusStore.status)
+        assertEquals("https://toko.contoh.id", statusStore.serverUrl)
+        assertEquals("https://toko.contoh.id", pemasang.urlDipasang)
+
+        // Ditolak jika initialSyncDone == true (syarat #1 PR-4)
+        val dbSudahSync = FakeDb(jejak, deviceRegistered = true, initialSyncDone = true)
+        val pengaturSudahSync = PengaturDaftarPerangkat(
+            FakeSeedStore(jejak),
+            statusStore,
+            FakeBukti(jejak),
+            FakeKlien(jejak) { balasanValid },
+            dbSudahSync,
+            pemasang,
+        )
+        val ditolakSudahSync = pengaturSudahSync.pulihkanUrlServerTerdaftar("https://lain.contoh.id")
+        assertTrue(ditolakSudahSync is HasilPulihkanUrlServer.Gagal)
+        assertEquals("https://toko.contoh.id", statusStore.serverUrl)
+    }
+
+    @Test
+    fun reset_status_rusak_ditolak_jika_sudah_terdaftar() {
+        val jejak1 = mutableListOf<String>()
+        val status1 = FakeStatusStore(jejak1, status = StatusDaftar.TERDAFTAR, serverUrl = "https://toko.contoh.id")
+        val pengaturTerdaftar = PengaturDaftarPerangkat(
+            FakeSeedStore(jejak1),
+            status1,
+            FakeBukti(jejak1),
+            FakeKlien(jejak1) { balasanValid },
+            FakeDb(jejak1, deviceRegistered = true, initialSyncDone = false),
+            FakePemasang(jejak1),
+        )
+        assertFalse(pengaturTerdaftar.resetStatusRusakBelumTerdaftar())
+        assertEquals(StatusDaftar.TERDAFTAR, status1.status)
+
+        val jejak2 = mutableListOf<String>()
+        val status2 = FakeStatusStore(jejak2, status = StatusDaftar.MENDAFTAR, serverUrl = "https://toko.contoh.id")
+        val pengaturBelum = PengaturDaftarPerangkat(
+            FakeSeedStore(jejak2),
+            status2,
+            FakeBukti(jejak2),
+            FakeKlien(jejak2) { balasanValid },
+            FakeDb(jejak2, deviceRegistered = false, initialSyncDone = false),
+            FakePemasang(jejak2),
+        )
+        assertTrue(pengaturBelum.resetStatusRusakBelumTerdaftar())
+        assertEquals(StatusDaftar.BELUM, status2.status)
     }
 
     @Test
