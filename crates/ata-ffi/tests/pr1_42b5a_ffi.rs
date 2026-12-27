@@ -46,7 +46,11 @@ fn buat_bukti_daftar_ed25519_valid_dan_tolak_masukan_salah() {
     assert_eq!(bukti.proof_signature.len(), 64);
 
     let pk_arr: [u8; 32] = bukti.public_key.as_slice().try_into().expect("32 byte");
-    let sig_arr: [u8; 64] = bukti.proof_signature.as_slice().try_into().expect("64 byte");
+    let sig_arr: [u8; 64] = bukti
+        .proof_signature
+        .as_slice()
+        .try_into()
+        .expect("64 byte");
     let verifying = VerifyingKey::from_bytes(&pk_arr).expect("public key valid");
     let sig = Signature::from_bytes(&sig_arr);
     let code_hash = hash_kode_daftar(&kode_raw);

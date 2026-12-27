@@ -133,6 +133,7 @@ pub enum UiErrorCode {
     SaleNotFound,
     FeatureNotAvailable,
     DeviceNotReady,
+    AlreadyRegistered,
     ArithmeticOverflow,
     InternalLock,
     DbError,
@@ -164,6 +165,7 @@ impl UiErrorCode {
             Self::SaleNotFound => "SALE_NOT_FOUND",
             Self::FeatureNotAvailable => "FEATURE_NOT_AVAILABLE",
             Self::DeviceNotReady => "DEVICE_NOT_READY",
+            Self::AlreadyRegistered => "ALREADY_REGISTERED",
             Self::ArithmeticOverflow => "ARITHMETIC_OVERFLOW",
             Self::InternalLock => "INTERNAL_LOCK",
             Self::DbError => "DB_ERROR",
@@ -438,6 +440,8 @@ pub struct SyncView {
     pub downlink_in_progress: bool,
     pub downlink_last_at_ms: Option<i64>,
     pub downlink_last_error_code: Option<String>,
+    pub downlink_pages_done: u64,
+    pub downlink_changes_done: u64,
 }
 
 /// Satu pekerjaan cetak struk dalam antrean.
@@ -505,6 +509,10 @@ struct KonteksDalam {
     has_print_failure: bool,
     connected_sync: bool,
     downlink_in_progress: bool,
+    /// Jumlah halaman unduhan yang berhasil diterapkan sejak `MesinKasir` dibuka (tidak reset per gelombang).
+    downlink_pages_done: u64,
+    /// Jumlah perubahan data yang berhasil diterapkan sejak `MesinKasir` dibuka (tidak reset per gelombang).
+    downlink_changes_done: u64,
     /// Fallback kode error unduh jika penulisan ke database sendiri gagal (mencegah BUG-0028).
     downlink_error_memori: Option<String>,
     /// Nomor urut state monotonik: naik setiap mutasi `dispatch` maupun langkah tulis sinkron.
@@ -1198,6 +1206,15 @@ impl IntiMesin {
                 let res = match hasil {
                     Ok(h) => {
                         dalam.downlink_error_memori = None;
+                        if let HasilTerapUnduh::Diterapkan {
+                            jumlah_perubahan, ..
+                        } = &h
+                        {
+                            dalam.downlink_pages_done = dalam.downlink_pages_done.saturating_add(1);
+                            dalam.downlink_changes_done = dalam
+                                .downlink_changes_done
+                                .saturating_add(*jumlah_perubahan as u64);
+                        }
                         Ok(h)
                     }
                     Err(ErrorUnduh::PaketTidakKonsisten(pesan))
@@ -1321,6 +1338,8 @@ impl MesinKasir {
             has_print_failure,
             connected_sync: false,
             downlink_in_progress: false,
+            downlink_pages_done: 0,
+            downlink_changes_done: 0,
             downlink_error_memori: None,
             state_seq: 0,
         };
@@ -1476,8 +1495,16 @@ impl MesinKasir {
                 .dalam
                 .lock()
                 .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
-            simpan_identitas_db(dalam.db.conn_mut(), input)
-                .map_err(|e| UiError::dengan_detail(UiErrorCode::DbError, e.to_string()))?;
+            simpan_identitas_db(dalam.db.conn_mut(), input).map_err(|e| match e {
+                ErrorUnduh::FormatRusak(pesan) => {
+                    UiError::dengan_detail(UiErrorCode::InvalidInput, pesan)
+                }
+                ErrorUnduh::PerangkatSudahTerdaftar => {
+                    UiError::kode(UiErrorCode::AlreadyRegistered)
+                }
+                ErrorUnduh::Database(_) => UiError::kode(UiErrorCode::DbError),
+                _ => UiError::kode(UiErrorCode::InvalidInput),
+            })?;
             dalam.state_seq = dalam.state_seq.saturating_add(1);
             let s = susun_view_state(&dalam, self.inti.jam.sekarang_ms())?;
             (dalam.state_seq, s)
@@ -2460,6 +2487,8 @@ fn susun_view_state(dalam: &KonteksDalam, sekarang_ms: i64) -> Result<ViewState,
                 downlink_last_at_ms,
                 downlink_last_error_code: downlink_last_error_db
                     .or_else(|| dalam.downlink_error_memori.clone()),
+                downlink_pages_done: dalam.downlink_pages_done,
+                downlink_changes_done: dalam.downlink_changes_done,
             }
         },
         alerts,

@@ -4,11 +4,11 @@
 //! dan tidak bergantung pada pustaka lintas bahasa.
 
 use std::fmt;
-use std::hint::black_box;
 use std::path::Path;
 use std::sync::Arc;
 
 use ata_core::db::KunciDb;
+use ata_core::pendaftaran::{hash_kode_daftar, pesan_bukti_kunci};
 use ata_core::penjualan::StatusKeranjang;
 use ata_core::sesi::Peran;
 use ata_core::ui::{
@@ -17,6 +17,7 @@ use ata_core::ui::{
     SearchItemView, SearchView, SessionView, StatusCetak, SumberJam, SyncView, UiError,
     UiErrorCode, UserSummary, ViewState,
 };
+use zeroize::{Zeroize, Zeroizing};
 
 uniffi::setup_scaffolding!();
 
@@ -136,6 +137,7 @@ pub enum FfiUiErrorCode {
     SaleNotFound,
     FeatureNotAvailable,
     DeviceNotReady,
+    AlreadyRegistered,
     ArithmeticOverflow,
     InternalLock,
     DbError,
@@ -365,6 +367,8 @@ pub struct FfiSyncView {
     pub downlink_in_progress: bool,
     pub downlink_last_at_ms: Option<i64>,
     pub downlink_last_error_code: Option<String>,
+    pub downlink_pages_done: u64,
+    pub downlink_changes_done: u64,
 }
 
 /// Satu baris barang pada struk penjualan yang sudah disimpan.
@@ -585,21 +589,13 @@ impl FfiMesinKasir {
     }
 }
 
-/// Menimpa buffer sementara dengan nol agar sisa kunci tidak tertinggal di memori.
-///
-/// Menggunakan `core::hint::black_box` tanpa `unsafe` dan tanpa menambah crate baru.
+/// Menimpa buffer sementara dengan nol memakai `zeroize` (`BUG-0045`).
 fn hapus_sementara_vec(buf: &mut [u8]) {
-    for b in buf.iter_mut() {
-        *b = 0;
-    }
-    let _ = black_box(buf);
+    buf.zeroize();
 }
 
 fn hapus_sementara_array(buf: &mut [u8; 32]) {
-    for b in buf.iter_mut() {
-        *b = 0;
-    }
-    let _ = black_box(buf);
+    buf.zeroize();
 }
 
 fn peta_view_state(s: ViewState) -> FfiViewState {
@@ -826,6 +822,8 @@ fn peta_sync(s: SyncView) -> FfiSyncView {
         downlink_in_progress: s.downlink_in_progress,
         downlink_last_at_ms: s.downlink_last_at_ms,
         downlink_last_error_code: s.downlink_last_error_code,
+        downlink_pages_done: s.downlink_pages_done,
+        downlink_changes_done: s.downlink_changes_done,
     }
 }
 
@@ -867,6 +865,7 @@ fn peta_error(err: UiError) -> FfiUiError {
         UiErrorCode::SaleNotFound => FfiUiErrorCode::SaleNotFound,
         UiErrorCode::FeatureNotAvailable => FfiUiErrorCode::FeatureNotAvailable,
         UiErrorCode::DeviceNotReady => FfiUiErrorCode::DeviceNotReady,
+        UiErrorCode::AlreadyRegistered => FfiUiErrorCode::AlreadyRegistered,
         UiErrorCode::ArithmeticOverflow => FfiUiErrorCode::ArithmeticOverflow,
         UiErrorCode::InternalLock => FfiUiErrorCode::InternalLock,
         UiErrorCode::DbError => FfiUiErrorCode::DbError,
@@ -882,47 +881,112 @@ fn peta_error(err: UiError) -> FfiUiError {
     FfiUiError::dari(code, detail)
 }
 
-/// Menurunkan kunci publik Ed25519 (32 byte) dari seed privat 32 byte memakai `ed25519-dalek` 3.0.0.
+/// Hasil pembuatan bukti pendaftaran perangkat (`public_key` 32 byte dan `proof_signature` 64 byte).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiBuktiDaftarEd25519 {
+    pub public_key: Vec<u8>,
+    pub proof_signature: Vec<u8>,
+}
+
+fn decode_kode_daftar_hex(input: &str) -> Result<Zeroizing<[u8; 16]>, FfiUiError> {
+    let bersih = input.trim();
+    if bersih.len() != 32 {
+        return Err(FfiUiError::dari(
+            FfiUiErrorCode::InvalidInput,
+            Some("enrollment_code wajib tepat 32 karakter hex".to_owned()),
+        ));
+    }
+    let mut out = Zeroizing::new([0_u8; 16]);
+    let bytes = bersih.as_bytes();
+    for i in 0..16 {
+        let hi = (bytes[i * 2] as char).to_digit(16).ok_or_else(|| {
+            FfiUiError::dari(
+                FfiUiErrorCode::InvalidInput,
+                Some("enrollment_code bukan format hex valid".to_owned()),
+            )
+        })?;
+        let lo = (bytes[i * 2 + 1] as char).to_digit(16).ok_or_else(|| {
+            FfiUiError::dari(
+                FfiUiErrorCode::InvalidInput,
+                Some("enrollment_code bukan format hex valid".to_owned()),
+            )
+        })?;
+        out[i] = ((hi << 4) | lo) as u8;
+    }
+    Ok(out)
+}
+
+/// Menyusun kunci publik dan tanda tangan *proof of possession* pendaftaran perangkat (`BUG-0039`).
 ///
-/// Seed sementara selalu dihapus dari memori lokal setelah selesai.
+/// Seed privat Ed25519 cukup melintasi batas FFI satu kali dan dibersihkan otomatis oleh `Zeroizing`.
 #[uniffi::export]
-pub fn ed25519_public_key(mut seed: Vec<u8>) -> Result<Vec<u8>, FfiUiError> {
-    let hasil = (|| {
-        let mut seed_arr: [u8; 32] = seed.as_slice().try_into().map_err(|_| {
+pub fn buat_bukti_daftar_ed25519(
+    seed: Vec<u8>,
+    tenant_id: Vec<u8>,
+    enrollment_code: String,
+) -> Result<FfiBuktiDaftarEd25519, FfiUiError> {
+    use ed25519_dalek::Signer;
+    let seed = Zeroizing::new(seed);
+    let seed_arr: Zeroizing<[u8; 32]> =
+        Zeroizing::new(seed.as_slice().try_into().map_err(|_| {
             FfiUiError::dari(
                 FfiUiErrorCode::InvalidInput,
                 Some("seed Ed25519 wajib 32 byte".to_owned()),
             )
-        })?;
-        let signing = ed25519_dalek::SigningKey::from_bytes(&seed_arr);
-        let pub_bytes = signing.verifying_key().to_bytes().to_vec();
-        hapus_sementara_array(&mut seed_arr);
-        Ok(pub_bytes)
-    })();
-    hapus_sementara_vec(&mut seed);
-    hasil
+        })?);
+    let tenant_arr: [u8; 16] = tenant_id.as_slice().try_into().map_err(|_| {
+        FfiUiError::dari(
+            FfiUiErrorCode::InvalidInput,
+            Some("tenant_id wajib 16 byte".to_owned()),
+        )
+    })?;
+    let kode_raw = decode_kode_daftar_hex(&enrollment_code)?;
+    let code_hash = hash_kode_daftar(&kode_raw);
+
+    let signing = ed25519_dalek::SigningKey::from_bytes(&seed_arr);
+    let public_key = signing.verifying_key().to_bytes();
+    let pesan = pesan_bukti_kunci(&tenant_arr, &code_hash, &public_key);
+    let sig = signing.sign(&pesan).to_bytes();
+
+    Ok(FfiBuktiDaftarEd25519 {
+        public_key: public_key.to_vec(),
+        proof_signature: sig.to_vec(),
+    })
+}
+
+/// Menurunkan kunci publik Ed25519 (32 byte) dari seed privat 32 byte memakai `ed25519-dalek` 3.0.0.
+///
+/// Seed sementara selalu dihapus otomatis oleh `Zeroizing` (`BUG-0045`).
+#[uniffi::export]
+pub fn ed25519_public_key(seed: Vec<u8>) -> Result<Vec<u8>, FfiUiError> {
+    let seed = Zeroizing::new(seed);
+    let seed_arr: Zeroizing<[u8; 32]> =
+        Zeroizing::new(seed.as_slice().try_into().map_err(|_| {
+            FfiUiError::dari(
+                FfiUiErrorCode::InvalidInput,
+                Some("seed Ed25519 wajib 32 byte".to_owned()),
+            )
+        })?);
+    let signing = ed25519_dalek::SigningKey::from_bytes(&seed_arr);
+    Ok(signing.verifying_key().to_bytes().to_vec())
 }
 
 /// Menandatangani pesan memakai seed privat Ed25519 (32 byte) dengan `ed25519-dalek` 3.0.0.
 ///
-/// Seed sementara selalu dihapus dari memori lokal setelah selesai.
+/// Seed sementara selalu dihapus otomatis oleh `Zeroizing` (`BUG-0045`).
 #[uniffi::export]
-pub fn ed25519_sign(mut seed: Vec<u8>, message: Vec<u8>) -> Result<Vec<u8>, FfiUiError> {
-    let hasil = (|| {
-        use ed25519_dalek::Signer;
-        let mut seed_arr: [u8; 32] = seed.as_slice().try_into().map_err(|_| {
+pub fn ed25519_sign(seed: Vec<u8>, message: Vec<u8>) -> Result<Vec<u8>, FfiUiError> {
+    use ed25519_dalek::Signer;
+    let seed = Zeroizing::new(seed);
+    let seed_arr: Zeroizing<[u8; 32]> =
+        Zeroizing::new(seed.as_slice().try_into().map_err(|_| {
             FfiUiError::dari(
                 FfiUiErrorCode::InvalidInput,
                 Some("seed Ed25519 wajib 32 byte".to_owned()),
             )
-        })?;
-        let signing = ed25519_dalek::SigningKey::from_bytes(&seed_arr);
-        let sig = signing.sign(&message).to_bytes().to_vec();
-        hapus_sementara_array(&mut seed_arr);
-        Ok(sig)
-    })();
-    hapus_sementara_vec(&mut seed);
-    hasil
+        })?);
+    let signing = ed25519_dalek::SigningKey::from_bytes(&seed_arr);
+    Ok(signing.sign(&message).to_bytes().to_vec())
 }
 
 /// Identitas perangkat hasil pendaftaran server (`POST /v1/devices/enroll`).

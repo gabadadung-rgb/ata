@@ -7,20 +7,14 @@ use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// Domain hash kode daftar agar tidak bentrok dengan hash lain di sistem.
-const DOMAIN_KODE_DAFTAR: &str = "ata.enroll.code.v1";
-
-/// Domain pesan bukti kepemilikan kunci publik (proof of possession).
-const DOMAIN_BUKTI_KUNCI: &[u8] = b"ata.enroll.pop.v1";
-
 /// Panjang kode daftar mentah (128-bit = 16 byte = 32 karakter hex).
-pub const PANJANG_KODE_BYTE: usize = 16;
+pub use ata_core::pendaftaran::PANJANG_KODE_BYTE;
 
 /// Panjang hash BLAKE3 kode daftar.
-pub const PANJANG_HASH_KODE: usize = 32;
+pub use ata_core::pendaftaran::PANJANG_HASH_KODE;
 
 /// Panjang kunci publik Ed25519.
-pub const PANJANG_KUNCI_PUBLIK_ED25519: usize = 32;
+pub use ata_core::pendaftaran::PANJANG_KUNCI_PUBLIK_ED25519;
 
 /// Panjang tanda tangan Ed25519.
 pub const PANJANG_TANDA_TANGAN_ED25519: usize = 64;
@@ -198,7 +192,7 @@ pub fn decode_kode_daftar(input: &str) -> Result<[u8; PANJANG_KODE_BYTE], String
 /// Menghitung `BLAKE3_derive_key("ata.enroll.code.v1", kode_raw)`.
 #[must_use]
 pub fn hash_kode_daftar(kode_raw: &[u8; PANJANG_KODE_BYTE]) -> [u8; PANJANG_HASH_KODE] {
-    blake3::derive_key(DOMAIN_KODE_DAFTAR, kode_raw)
+    ata_core::pendaftaran::hash_kode_daftar(kode_raw)
 }
 
 /// Menyusun pesan baku yang ditandatangani perangkat sebagai bukti kepemilikan kunci.
@@ -208,14 +202,7 @@ pub fn pesan_bukti_kunci(
     code_hash: &[u8; PANJANG_HASH_KODE],
     public_key: &[u8; PANJANG_KUNCI_PUBLIK_ED25519],
 ) -> Vec<u8> {
-    let mut pesan = Vec::with_capacity(
-        DOMAIN_BUKTI_KUNCI.len() + 16 + PANJANG_HASH_KODE + PANJANG_KUNCI_PUBLIK_ED25519,
-    );
-    pesan.extend_from_slice(DOMAIN_BUKTI_KUNCI);
-    pesan.extend_from_slice(tenant_id.as_bytes());
-    pesan.extend_from_slice(code_hash);
-    pesan.extend_from_slice(public_key);
-    pesan
+    ata_core::pendaftaran::pesan_bukti_kunci(tenant_id.as_bytes(), code_hash, public_key)
 }
 
 /// Memverifikasi tanda tangan Ed25519 bukti kepemilikan kunci publik saat pendaftaran.

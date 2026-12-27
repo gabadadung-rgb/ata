@@ -18,13 +18,13 @@ use ata_core::pendaftaran::{
     PANJANG_KUNCI_PUBLIK_ED25519, hash_kode_daftar, pesan_bukti_kunci,
 };
 use ata_core::sinkron_turun::proto::downlink_change::Entity;
-use ata_core::sinkron_turun::proto::{ChangeOperation, DownlinkChange, DownlinkPacket, ProductChange};
+use ata_core::sinkron_turun::proto::{
+    ChangeOperation, DownlinkChange, DownlinkPacket, ProductChange,
+};
 use ata_core::sinkron_turun::{
     ErrorUnduhJaringan, IdentitasPerangkatBaru, PengunduhSinkron, bungkus_paket_online,
 };
-use ata_core::ui::{
-    MesinKasir, PembuatId, PengamatState, PemicuUnduh, SumberJam, UiErrorCode, ViewState,
-};
+use ata_core::ui::{MesinKasir, PembuatId, PengamatState, SumberJam, UiErrorCode, ViewState};
 use prost::Message;
 use tempfile::tempdir;
 
@@ -158,18 +158,18 @@ impl PengunduhSinkron for PengunduhAntrean {
     }
 }
 
-fn buka_mesin_kosong() -> (tempfile::TempDir, MesinKasir) {
-    let dir = tempdir().expect("tempdir berhasil");
+fn buka_mesin_kosong() -> Result<(tempfile::TempDir, MesinKasir), String> {
+    let dir = tempdir().map_err(|e| format!("tempdir gagal: {e}"))?;
     let path = dir.path().join("ata_toko.db");
     let mesin = MesinKasir::buka(
-        path,
-        ata_core::db::KunciDb::dari_bytes(KUNCI_UJI),
+        &path,
+        &ata_core::db::KunciDb::dari_bytes(KUNCI_UJI),
         Arc::new(JamUji),
         Arc::new(IdUji::baru()),
         1,
     )
-    .expect("buka MesinKasir berhasil");
-    (dir, mesin)
+    .map_err(|e| format!("buka MesinKasir gagal: {e:?}"))?;
+    Ok((dir, mesin))
 }
 
 fn identitas_valid() -> IdentitasPerangkatBaru {
@@ -211,7 +211,7 @@ fn bug0039_hash_kode_daftar_dan_pesan_bukti_kunci_vektor_tetap() {
 
 #[test]
 fn bug0042_pemetaan_error_identitas_perangkat_bersih() {
-    let (_dir, mesin) = buka_mesin_kosong();
+    let (_dir, mesin) = buka_mesin_kosong().expect("buka mesin berhasil");
 
     let mut store_kosong = identitas_valid();
     store_kosong.store_code = "   ".to_owned();
@@ -248,7 +248,7 @@ fn bug0042_pemetaan_error_identitas_perangkat_bersih() {
 
 #[test]
 fn progres_unduhan_akumulatif_dan_tidak_naik_saat_kosong_atau_gagal() {
-    let (_dir, mesin) = buka_mesin_kosong();
+    let (_dir, mesin) = buka_mesin_kosong().expect("buka mesin berhasil");
     mesin
         .simpan_identitas_perangkat(&identitas_valid())
         .expect("simpan identitas berhasil");
@@ -258,25 +258,21 @@ fn progres_unduhan_akumulatif_dan_tidak_naik_saat_kosong_atau_gagal() {
     assert_eq!(awal.sync.downlink_changes_done, 0);
 
     let pengamat = Arc::new(PengamatRekam::baru());
-    let _sub_id = mesin
-        .subscribe(pengamat.clone())
-        .expect("subscribe berhasil");
+    let _sub_id = mesin.subscribe(pengamat.clone());
 
     let hal1 = buat_amplop(0, 2, true, vec![perubahan_produk(1), perubahan_produk(2)])
         .expect("amplop hal1 valid");
     let hal2 = buat_amplop(2, 3, false, vec![perubahan_produk(3)]).expect("amplop hal2 valid");
     let hal_kosong = buat_amplop(3, 3, false, vec![]).expect("amplop kosong valid");
 
-    mesin
-        .pasang_pengunduh_sinkron(Arc::new(PengunduhAntrean::baru(vec![
-            Ok(hal1),
-            Ok(hal2),
-            Ok(hal_kosong),
-            Err(ErrorUnduhJaringan::Sementara("putus".to_owned())),
-        ])))
-        .expect("pasang pengunduh berhasil");
+    mesin.pasang_pengunduh_sinkron(Arc::new(PengunduhAntrean::baru(vec![
+        Ok(hal1),
+        Ok(hal2),
+        Ok(hal_kosong),
+        Err(ErrorUnduhJaringan::Sementara("putus".to_owned())),
+    ])));
 
-    mesin.picu_unduh(PemicuUnduh::Manual);
+    mesin.picu_unduh().expect("picu unduh berhasil");
     assert!(mesin.tunggu_unduh_selesai(Duration::from_secs(5)));
 
     let setelah_2 = mesin.state_saat_ini().expect("state sesudah 2 halaman");
@@ -285,14 +281,14 @@ fn progres_unduhan_akumulatif_dan_tidak_naik_saat_kosong_atau_gagal() {
     assert_eq!(setelah_2.sync.downlink_changes_done, 3);
 
     // Halaman kosong (TidakAdaPerubahan) tidak menambah hitungan.
-    mesin.picu_unduh(PemicuUnduh::Manual);
+    mesin.picu_unduh().expect("picu unduh berhasil");
     assert!(mesin.tunggu_unduh_selesai(Duration::from_secs(5)));
     let setelah_kosong = mesin.state_saat_ini().expect("state sesudah kosong");
     assert_eq!(setelah_kosong.sync.downlink_pages_done, 2);
     assert_eq!(setelah_kosong.sync.downlink_changes_done, 3);
 
     // Gagal jaringan tidak menambah hitungan.
-    mesin.picu_unduh(PemicuUnduh::Manual);
+    mesin.picu_unduh().expect("picu unduh berhasil");
     assert!(mesin.tunggu_unduh_selesai(Duration::from_secs(5)));
     let setelah_gagal = mesin.state_saat_ini().expect("state sesudah gagal");
     assert_eq!(setelah_gagal.sync.downlink_pages_done, 2);
@@ -305,7 +301,7 @@ fn progres_unduhan_akumulatif_dan_tidak_naik_saat_kosong_atau_gagal() {
 
 #[test]
 fn progres_unduhan_tidak_reset_melewati_gelombang_50_halaman() {
-    let (_dir, mesin) = buka_mesin_kosong();
+    let (_dir, mesin) = buka_mesin_kosong().expect("buka mesin berhasil");
     mesin
         .simpan_identitas_perangkat(&identitas_valid())
         .expect("simpan identitas berhasil");
@@ -319,11 +315,9 @@ fn progres_unduhan_tidak_reset_melewati_gelombang_50_halaman() {
         daftar.push(Ok(bytes));
     }
 
-    mesin
-        .pasang_pengunduh_sinkron(Arc::new(PengunduhAntrean::baru(daftar)))
-        .expect("pasang pengunduh berhasil");
+    mesin.pasang_pengunduh_sinkron(Arc::new(PengunduhAntrean::baru(daftar)));
 
-    mesin.picu_unduh(PemicuUnduh::Manual);
+    mesin.picu_unduh().expect("picu unduh berhasil");
     assert!(mesin.tunggu_unduh_selesai(Duration::from_secs(15)));
 
     let akhir = mesin.state_saat_ini().expect("state akhir tersedia");
