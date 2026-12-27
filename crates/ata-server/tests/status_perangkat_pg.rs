@@ -203,24 +203,27 @@ impl PengirimSinkron for PengirimHttpsTes {
             self.base_url
         );
         let client = self.client.clone();
-        let res = tokio::task::block_in_place(|| {
-            self.rt.block_on(async move {
-                let resp = client
-                    .get(url)
-                    .send()
-                    .await
-                    .map_err(|e| ErrorKirim::Jaringan(e.to_string()))?;
-                if !resp.status().is_success() {
-                    return Err(ErrorKirim::ServerSementara(format!(
-                        "HTTP {}",
-                        resp.status()
-                    )));
-                }
-                resp.json::<BalasanStatusPerangkat>()
-                    .await
-                    .map_err(|e| ErrorKirim::BalasanRusak(e.to_string()))
-            })
-        })?;
+        let fut = async move {
+            let resp = client
+                .get(url)
+                .send()
+                .await
+                .map_err(|e| ErrorKirim::Jaringan(e.to_string()))?;
+            if !resp.status().is_success() {
+                return Err(ErrorKirim::ServerSementara(format!(
+                    "HTTP {}",
+                    resp.status()
+                )));
+            }
+            resp.json::<BalasanStatusPerangkat>()
+                .await
+                .map_err(|e| ErrorKirim::BalasanRusak(e.to_string()))
+        };
+        let res = if tokio::runtime::Handle::try_current().is_ok() {
+            tokio::task::block_in_place(|| self.rt.block_on(fut))
+        } else {
+            self.rt.block_on(fut)
+        }?;
         let status = match res.status.as_str() {
             "active" => StatusPerangkatServer::Active,
             "draining" => StatusPerangkatServer::Draining,
@@ -245,19 +248,22 @@ impl PengirimSinkron for PengirimHttpsTes {
         };
         let url = format!("{}/v1/commands", self.base_url);
         let client = self.client.clone();
-        let bal = tokio::task::block_in_place(|| {
-            self.rt.block_on(async move {
-                let resp = client
-                    .post(url)
-                    .json(&req)
-                    .send()
-                    .await
-                    .map_err(|e| ErrorKirim::Jaringan(e.to_string()))?;
-                resp.json::<BalasanPerintah>()
-                    .await
-                    .map_err(|e| ErrorKirim::BalasanRusak(e.to_string()))
-            })
-        })?;
+        let fut = async move {
+            let resp = client
+                .post(url)
+                .json(&req)
+                .send()
+                .await
+                .map_err(|e| ErrorKirim::Jaringan(e.to_string()))?;
+            resp.json::<BalasanPerintah>()
+                .await
+                .map_err(|e| ErrorKirim::BalasanRusak(e.to_string()))
+        };
+        let bal = if tokio::runtime::Handle::try_current().is_ok() {
+            tokio::task::block_in_place(|| self.rt.block_on(fut))
+        } else {
+            self.rt.block_on(fut)
+        }?;
         let status = match bal.status {
             StatusBalasan::Accepted => StatusBalasanServer::Accepted,
             StatusBalasan::Duplicate => StatusBalasanServer::Duplicate,
@@ -381,10 +387,17 @@ async fn ujung_ke_ujung_ata_core_ke_server_https() {
             paid: 10_000,
         })
         .unwrap();
-    assert_eq!(s_bayar.sync.sent_seq, 2);
     assert_eq!(s_bayar.sync.durable_seq, 0);
-    assert_eq!(s_bayar.sync.unsent_count, 0);
     assert_eq!(s_bayar.sync.undurable_count, 2);
+    assert!(
+        mesin.tunggu_sinkron_selesai(std::time::Duration::from_secs(5)),
+        "pekerja sinkron tidak selesai dalam 5 detik"
+    );
+    let s_setelah_sinkron = mesin.state_saat_ini().unwrap();
+    assert_eq!(s_setelah_sinkron.sync.sent_seq, 2);
+    assert_eq!(s_setelah_sinkron.sync.durable_seq, 0);
+    assert_eq!(s_setelah_sinkron.sync.unsent_count, 0);
+    assert_eq!(s_setelah_sinkron.sync.undurable_count, 2);
 
     let r = mesin.picu_sinkron(PemicuSinkron::Manual).unwrap();
     assert_eq!(r.sent_seq, 2);
