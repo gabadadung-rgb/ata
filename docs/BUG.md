@@ -470,6 +470,23 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Keputusan pemilik:** Ditunda dari PR #38 (penilaian adversarial akhir PR #38; kode tidak diubah pada langkah ini).
 - **Status:** Terbuka (tingkat risiko **Rendah**; dapat ditutup saat pemolesan sebelum pilot / tugas `5.5`).
 
+## BUG-0055: Tidak bisa keluar dari Mode Latihan kembali ke Pilihan Awal
+- **Gejala:** Saat berada di Mode Latihan (`ata.db`), menekan tombol kembali ke Pilihan Awal di layar maupun tombol Kembali HP tidak melakukan apa pun (termasuk sesudah aplikasi ditutup lalu dibuka lagi).
+- **Penyebab terverifikasi:** `isi_data_contoh_dev()` di `crates/ata-core/src/ui.rs` memasukkan baris ke `device_state WHERE one = 1`, sehingga `deviceRegistered` bernilai `true` di Mode Latihan. `KasirViewModel.kembaliKePilihanAwal()` sebelumnya berhenti lebih awal bila `deviceRegistered == true` tanpa membedakan Mode Latihan vs Mode Toko.
+- **Lokasi:** `android/app/src/main/java/id/ata/kasir/KasirViewModel.kt` (`kembaliKePilihanAwal`, `bukaModeContoh`, `bukaModeToko`), `android/app/src/main/java/id/ata/kasir/PengaturStateLayarKasir.kt`, dan `android/app/src/main/java/id/ata/kasir/MainActivity.kt`.
+- **Dampak:** **Sedang** (pada APK debug, penguji terjebak di Mode Latihan dan tidak bisa kembali memilih Hubungkan ke Toko tanpa menghapus data aplikasi).
+- **Perbaikan:** Melacak `sedangModeLatihan` di `KasirViewModel` dan memeriksa `PengaturStateLayarKasir.bolehKeluarKePilihanAwal(isDebugBuild, sedangModeLatihan, deviceRegistered)` serta `tombolKembaliHpKePilihanAwal(...)`. Larangan keluar kini hanya berlaku untuk **Mode Toko** yang sudah terdaftar, bukan Mode Latihan.
+- **Keputusan pemilik:** Disetujui untuk diperbaiki langsung pada PR #39.
+- **Status:** Ditutup di PR #39 (menunggu uji manual di HP asli).
+
+## BUG-0056: Teks layar di seluruh aplikasi masih memakai bahasa teknis
+- **Gejala:** Layar pilihan awal, pendaftaran, konfirmasi, pemulihan, Status kirim data, Tutup kasir, Bayar, dan layar error menampilkan istilah teknis seperti `JSON`, `ata.db`, `ata_toko.db`, `build debug`, `server`, `server toko`, `HTTPS`, `ID Toko: <UUID>`, `Ata Core`, `ata-core`, `database`, `sinkron`/`tersinkron`, `perintah`, `QR lama`, `Versi inti`, dan pesan error `Keystore`.
+- **Lokasi:** `android/app/src/main/java/id/ata/kasir/` (`LayarPendaftaran.kt`, `LayarStatusSinkron.kt`, `LayarTutupKasir.kt`, `LayarBayar.kt`, `MainActivity.kt`, `KasirViewModel.kt`, `PengaturStateLayarKasir.kt`, `PengaturDaftarPerangkat.kt`).
+- **Dampak:** **Rendah** (membingungkan kasir/pemilik warung nonteknis).
+- **Perbaikan:** Menetapkan aturan istilah di `docs/adr/ADR-0031-istilah-bahasa-awam-layar-pengguna.md` (`"toko"` hanya warung pengguna, `"server"` -> `"pusat Ata"`, `"alamat toko"/"alamat server"` URL -> `"alamat pusat Ata"`, `"admin toko"` pemberi kode -> `"tim Ata"`, `"sinkron"/"tersinkron"` -> `"kirim data"/"terkirim"`, judul layar `"Status sinkron"` -> `"Status kirim data"`). Menghapus tampilan `ID Toko` dari dialog konfirmasi (alamat pusat Ata tetap tampil), menambah kalimat **"Kode didapat dari tim Ata."**, dan menyeragamkan error salah format menjadi **"Kode tidak dikenali. Minta kode baru."**. Format data di dalam QR tidak diubah dan tidak menambah library.
+- **Keputusan pemilik:** Disetujui untuk diperbaiki langsung pada PR #39.
+- **Status:** Ditutup di PR #39 (menunggu uji manual di HP asli).
+
 ---
 
 ## Catatan keputusan lain (dibiarkan)

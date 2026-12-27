@@ -47,9 +47,9 @@ internal fun LayarStatusSinkron(
     val sync = state.sync
     // Syarat #5: jangan menulis "Terhubung" sebelum pernah ada sinkronisasi yang berhasil.
     val teksKoneksi = when {
-        !sync.connected -> "Belum terhubung ke server"
+        !sync.connected -> "Belum terhubung ke pusat Ata"
         sync.heldStatus != null -> "Pengiriman ditahan"
-        sync.lastSyncAtMs == null -> "Menunggu sinkronisasi pertama"
+        sync.lastSyncAtMs == null -> "Menunggu kirim data pertama"
         sync.online -> "Terhubung"
         else -> "Sedang offline"
     }
@@ -82,7 +82,7 @@ internal fun LayarStatusSinkron(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "Status sinkron",
+                    text = PengaturStateLayarKasir.LABEL_STATUS_KIRIM_DATA,
                     color = AtaColors.Ink,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -135,7 +135,7 @@ internal fun LayarStatusSinkron(
             )
             if (!sync.connected) {
                 Text(
-                    text = "HP ini belum terhubung ke server. Semua transaksi tetap tersimpan aman di perangkat dan belum dikirim keluar.",
+                    text = "HP ini belum terhubung ke pusat Ata. Semua transaksi tetap tersimpan aman di HP dan belum dikirim keluar.",
                     color = AtaColors.Muted,
                     fontSize = 13.sp,
                     lineHeight = 18.sp,
@@ -144,7 +144,7 @@ internal fun LayarStatusSinkron(
             if (sync.heldStatus != null) {
                 val pesanTahan = when (sync.heldStatus) {
                     "DEVICE_REJECTED" -> "Perangkat perlu didaftarkan ulang. Data di HP tetap aman dan tidak hilang."
-                    "UNSUPPORTED_VERSION" -> "Server perlu diperbarui dulu sebelum catatan baru bisa dikirim."
+                    "UNSUPPORTED_VERSION" -> "Aplikasi pusat Ata perlu diperbarui dulu sebelum catatan baru bisa dikirim."
                     else -> "Ada catatan yang perlu diperiksa dulu sebelum pengiriman dilanjutkan. Anda tetap bisa berjualan seperti biasa."
                 }
                 Text(
@@ -157,7 +157,7 @@ internal fun LayarStatusSinkron(
             }
             if (sync.lastErrorCode != null && sync.heldStatus == null) {
                 Text(
-                    text = "Koneksi ke server sempat terganggu. Aplikasi akan mencoba mengirim ulang secara otomatis saat jaringan kembali stabil.",
+                    text = "Koneksi ke pusat Ata sempat terganggu. Aplikasi akan mencoba mengirim ulang secara otomatis saat jaringan kembali stabil.",
                     color = AtaColors.Muted,
                     fontSize = 12.sp,
                     lineHeight = 17.sp,
@@ -185,7 +185,7 @@ internal fun LayarStatusSinkron(
             BarisRingkasan("Belum masuk cadangan", "${sync.undurableCount} catatan")
             BarisRingkasan("Terakhir terkirim", teksUrutanTerkirim)
             BarisRingkasan("Terakhir dicadangkan", teksUrutanCadangan)
-            BarisRingkasan("Sinkron terakhir", teksWaktuTerakhir)
+            BarisRingkasan("Kirim data terakhir", teksWaktuTerakhir)
         }
 
         // Status pembaruan data toko (otomatis, tanpa tombol unduh).
@@ -233,7 +233,7 @@ internal fun LayarStatusSinkron(
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                text = "Terkirim artinya catatan sudah sampai ke server. Masuk cadangan artinya sudah ikut tersimpan di salinan cadangan pusat, jadi tetap aman walau server sedang bermasalah. Selama belum ada yang masuk cadangan, semua transaksi tetap disimpan utuh di HP dan tidak akan dihapus.",
+                text = "Terkirim artinya catatan sudah sampai ke pusat Ata. Masuk cadangan artinya sudah ikut tersimpan di salinan cadangan pusat, jadi tetap aman walau pusat Ata sedang bermasalah. Selama belum ada yang masuk cadangan, semua transaksi tetap disimpan utuh di HP dan tidak akan dihapus.",
                 color = AtaColors.Muted,
                 fontSize = 12.sp,
                 lineHeight = 18.sp,
@@ -242,7 +242,7 @@ internal fun LayarStatusSinkron(
 
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = "Versi inti $versiCore",
+            text = "Versi aplikasi $versiCore",
             color = AtaColors.Muted,
             fontSize = 11.sp,
         )

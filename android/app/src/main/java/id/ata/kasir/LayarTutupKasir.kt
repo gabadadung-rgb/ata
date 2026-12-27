@@ -179,7 +179,7 @@ internal fun LayarTutupKasir(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = "Perhatian: ${state.sync.unsentCount} perintah belum tersinkron",
+                        text = "Perhatian: ${state.sync.unsentCount} catatan belum terkirim",
                         color = AtaColors.Ink,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -524,7 +524,7 @@ internal fun LayarHasilTutupKasir(
                 }
 
                 HorizontalDivider(color = AtaColors.Border)
-                BarisRingkasan("Belum terkirim", "${state.sync.unsentCount} perintah")
+                BarisRingkasan("Belum terkirim", "${state.sync.unsentCount} catatan")
 
                 if (pesanError != null) {
                     BannerError(pesanError)

@@ -1,5 +1,6 @@
 package id.ata.kasir
 
+import uniffi.ata_ffi.FfiScreen
 import uniffi.ata_ffi.FfiViewState
 
 /**
@@ -59,11 +60,45 @@ sealed interface UiKasirState {
  * Logika murni keputusan layar kasir tanpa ketergantungan Android agar mudah diuji di JVM.
  */
 internal object PengaturStateLayarKasir {
+    const val PESAN_KODE_TIDAK_DIKENALI: String = "Kode tidak dikenali. Minta kode baru."
+    const val LABEL_STATUS_KIRIM_DATA: String = "Status kirim data"
+    const val PESAN_PENGIRIMAN_BERHENTI: String =
+        "Pengiriman data berhenti. Anda tetap bisa berjualan; catatan belum terkirim tetap aman."
+    const val PESAN_DATA_BELUM_DIBUKA_AMAN: String =
+        "Data di HP belum dapat dibuka dengan aman. Data lama tidak diubah atau dihapus."
+
     fun bolehKembaliKePilihanAwal(
         isDebugBuild: Boolean,
         modeContoh: Boolean,
         deviceRegistered: Boolean,
     ): Boolean = isDebugBuild && (modeContoh || !deviceRegistered)
+
+    /**
+     * Penjaga keluar ke Pilihan Awal (`BUG-0055`):
+     * larangan keluar hanya berlaku untuk **mode toko** yang sudah terdaftar, bukan **mode latihan**
+     * (karena `isi_data_contoh_dev` ikut menulis baris `device_state` sehingga `deviceRegistered == true`).
+     */
+    fun bolehKeluarKePilihanAwal(
+        isDebugBuild: Boolean,
+        sedangModeLatihan: Boolean,
+        deviceRegistered: Boolean,
+    ): Boolean = bolehKembaliKePilihanAwal(
+        isDebugBuild = isDebugBuild,
+        modeContoh = sedangModeLatihan,
+        deviceRegistered = deviceRegistered,
+    )
+
+    /** Menentukan apakah tombol Kembali HP pada layar utama harus kembali ke Pilihan Awal. */
+    fun tombolKembaliHpKePilihanAwal(
+        screen: FfiScreen,
+        bolehKembaliKePilihanAwal: Boolean,
+    ): Boolean = bolehKembaliKePilihanAwal && when (screen) {
+        FfiScreen.MASUK,
+        FfiScreen.BUKA_KASIR,
+        FfiScreen.JUAL,
+        -> true
+        else -> false
+    }
 
     /**
      * Memperbarui state saat callback `ata-core` masuk.

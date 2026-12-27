@@ -55,6 +55,8 @@ class KasirViewModel(
     private var mesin: FfiMesinKasir? = null
     private var idPengamat: ULong? = null
     private var pengaturDaftar: PengaturDaftarPerangkat? = null
+    @Volatile
+    private var sedangModeLatihan = false
     private var sudahMulai = false
     @Volatile
     private var aplikasiAktif = false
@@ -110,7 +112,7 @@ class KasirViewModel(
         }
     }
 
-    /** Memilih Mode Contoh offline (hanya tersedia di APK debug; memakai `ata.db`). */
+    /** Memilih Mode Latihan offline (khusus debug; memakai database latihan terpisah). */
     fun pilihModeContoh() {
         if (!isDebugBuild) return
         viewModelScope.launch {
@@ -119,7 +121,7 @@ class KasirViewModel(
         }
     }
 
-    /** Memilih Mode Toko (memakai `ata_toko.db` tanpa data contoh). */
+    /** Memilih Mode Toko (tanpa data latihan). */
     fun pilihModeToko() {
         viewModelScope.launch {
             lepasMesinAktif()
@@ -127,10 +129,14 @@ class KasirViewModel(
         }
     }
 
-    /** Kembali ke Pilihan Awal selama perangkat belum terdaftar (APK debug saja). */
+    /**
+     * Kembali ke Pilihan Awal selama di mode latihan atau mode toko yang belum terdaftar.
+     * Larangan keluar hanya berlaku untuk mode toko yang sudah terdaftar (`BUG-0055`).
+     */
     fun kembaliKePilihanAwal() {
         if (!isDebugBuild) return
         viewModelScope.launch {
+            val modeLatihanSaatIni = sedangModeLatihan
             val sudahTerdaftar = withContext(dispatcherIo) {
                 try {
                     mesin?.stateSaatIni()?.sync?.deviceRegistered == true
@@ -138,7 +144,12 @@ class KasirViewModel(
                     false
                 }
             }
-            if (sudahTerdaftar) return@launch
+            val bolehKeluar = PengaturStateLayarKasir.bolehKeluarKePilihanAwal(
+                isDebugBuild = isDebugBuild,
+                sedangModeLatihan = modeLatihanSaatIni,
+                deviceRegistered = sudahTerdaftar,
+            )
+            if (!bolehKeluar) return@launch
             lepasMesinAktif()
             withContext(dispatcherIo) {
                 try {
@@ -196,6 +207,7 @@ class KasirViewModel(
         hasil.onSuccess { (instance, subId, viewState) ->
             pasangMesinDanPengendali(instance, subId)
             pengaturDaftar = null
+            sedangModeLatihan = true
             _state.value = UiKasirState.Siap(
                 viewState = viewState,
                 bolehKembaliKePilihanAwal = PengaturStateLayarKasir.bolehKembaliKePilihanAwal(
@@ -251,6 +263,7 @@ class KasirViewModel(
 
         hasil.onSuccess { (instance, subId, viewState) ->
             pasangMesinDanPengendali(instance, subId)
+            sedangModeLatihan = false
             val pengatur = PengaturDaftarPerangkat(
                 penyimpanSeed = PenyimpanSeedAndroid(context.noBackupFilesDir),
                 penyimpanStatus = penyimpanStatus,
@@ -302,6 +315,7 @@ class KasirViewModel(
         idPengamat = null
         pengendaliSinkron = null
         pengaturDaftar = null
+        sedangModeLatihan = false
         if (instance != null && subId != null) {
             withContext(dispatcherIo) {
                 try {
@@ -372,9 +386,9 @@ class KasirViewModel(
                 }
                 KeputusanAwalPendaftaran.ERROR_STATUS_ATAU_URL_HILANG -> {
                     val pesan = if (viewState.sync.deviceRegistered) {
-                        "File status atau alamat server hilang/rusak sebelum unduhan awal selesai. Data toko tetap aman dan tidak dihapus."
+                        "Alamat pusat Ata tidak ditemukan. Data toko tetap aman dan tidak dihapus."
                     } else {
-                        "File status pendaftaran rusak atau tidak dapat dibaca. Data lokal tidak dihapus."
+                        "Pengaturan pendaftaran perlu diperbarui. Data di HP tidak dihapus."
                     }
                     _state.value = UiKasirState.ErrorStatusAtauUrlHilang(
                         deviceRegistered = viewState.sync.deviceRegistered,
@@ -386,12 +400,12 @@ class KasirViewModel(
             }
         }.onFailure {
             _state.value = UiKasirState.GagalFatal(
-                "Aplikasi belum dapat membaca status pendaftaran perangkat.",
+                "Aplikasi belum dapat membaca pengaturan pendaftaran.",
             )
         }
     }
 
-    /** Memperbarui teks tempel manual pada layar pendaftaran QR. */
+    /** Memperbarui teks tempel manual pada layar pendaftaran. */
     fun perbaruiTeksManualQr(teks: String) {
         _state.update { sekarang ->
             if (sekarang is UiKasirState.DaftarPerangkat && !sekarang.sedangMendaftar) {
@@ -402,14 +416,14 @@ class KasirViewModel(
         }
     }
 
-    /** Memvalidasi hasil pindai QR atau tempel teks lalu membuka dialog konfirmasi nama server. */
+    /** Memvalidasi hasil pindai kode atau tempel kode lalu membuka dialog konfirmasi alamat toko. */
     fun prosesTeksQr(raw: String) {
         val saatIni = _state.value as? UiKasirState.DaftarPerangkat ?: return
         if (saatIni.sedangMendaftar) return
         val hasil = try {
             Result.success(ParserQrDaftar.parse(raw))
-        } catch (e: IllegalArgumentException) {
-            Result.failure(e)
+        } catch (_: IllegalArgumentException) {
+            Result.failure(IllegalArgumentException(PengaturStateLayarKasir.PESAN_KODE_TIDAK_DIKENALI))
         }
         hasil.onSuccess { qr ->
             _state.value = saatIni.copy(
@@ -417,15 +431,15 @@ class KasirViewModel(
                 pesanError = null,
                 pesanInfo = null,
             )
-        }.onFailure { err ->
+        }.onFailure {
             _state.value = saatIni.copy(
                 calonQr = null,
-                pesanError = err.message ?: "Format QR atau teks pendaftaran tidak valid.",
+                pesanError = PengaturStateLayarKasir.PESAN_KODE_TIDAK_DIKENALI,
             )
         }
     }
 
-    /** Menutup dialog konfirmasi nama server tanpa mengirim permintaan jaringan. */
+    /** Menutup dialog konfirmasi alamat toko tanpa mengirim permintaan jaringan. */
     fun batalKonfirmasiDaftar() {
         _state.update { sekarang ->
             if (sekarang is UiKasirState.DaftarPerangkat && !sekarang.sedangMendaftar) {
@@ -460,7 +474,7 @@ class KasirViewModel(
                     pengatur.daftarkan(qr)
                 } catch (_: Throwable) {
                     HasilDaftarPerangkat.GagalBolehUlangQr(
-                        "Terjadi kendala saat mendaftarkan perangkat. Anda dapat mencoba ulang QR yang sama.",
+                        "Pendaftaran belum berhasil. Anda bisa mencoba lagi dengan kode yang sama.",
                     )
                 }
             }
@@ -504,7 +518,7 @@ class KasirViewModel(
                             sekarang.copy(
                                 sedangMendaftar = false,
                                 pesanError = hasil.pesanAman,
-                                pesanInfo = "QR yang sama masih boleh dicoba lagi.",
+                                pesanInfo = "Kode yang sama masih boleh dicoba lagi.",
                             )
                         } else {
                             sekarang
@@ -530,7 +544,7 @@ class KasirViewModel(
         }
     }
 
-    /** Mengubah kolom input pemulihan URL server (`initialSyncDone == false`). */
+    /** Mengubah kolom input pemulihan alamat toko (`initialSyncDone == false`). */
     fun perbaruiInputUrlPulih(teks: String) {
         _state.update { sekarang ->
             if (sekarang is UiKasirState.ErrorStatusAtauUrlHilang && !sekarang.sedangMemproses) {
@@ -541,14 +555,14 @@ class KasirViewModel(
         }
     }
 
-    /** Memvalidasi URL pemulihan lalu membuka dialog konfirmasi (syarat #1 PR-4). */
+    /** Memvalidasi alamat toko pemulihan lalu membuka dialog konfirmasi (syarat #1 PR-4). */
     fun ajukanKonfirmasiUrlPulih() {
         val saatIni = _state.value as? UiKasirState.ErrorStatusAtauUrlHilang ?: return
         if (!saatIni.deviceRegistered || saatIni.initialSyncDone || saatIni.sedangMemproses) return
         val hasilValid = try {
             Result.success(KlienSinkronHttps.validasiBaseUrlHttps(saatIni.inputUrl))
         } catch (_: IllegalArgumentException) {
-            Result.failure(IllegalArgumentException("Alamat server harus valid dan diawali https://."))
+            Result.failure(IllegalArgumentException("Alamat pusat Ata belum benar. Pastikan diawali https://."))
         }
         hasilValid.onSuccess { urlValid ->
             _state.value = saatIni.copy(calonUrlPulih = urlValid, pesanError = null)
@@ -647,9 +661,9 @@ class KasirViewModel(
     }
 
     private fun terjemahkanErrorInisialisasi(err: Throwable): String = when (err) {
-        is KunciDbError -> err.message ?: "Kunci database tidak dapat dibuka."
+        is KunciDbError -> PengaturStateLayarKasir.PESAN_DATA_BELUM_DIBUKA_AMAN
         is FfiUiException -> terjemahkanError(err)
-        else -> "Aplikasi belum dapat membuka penyimpanan lokal dengan aman."
+        else -> "Aplikasi belum dapat membuka data di HP dengan aman."
     }
 
     /**
@@ -997,7 +1011,7 @@ class KasirViewModel(
     suspend fun bukaStatusSinkron() {
         kirimAksi(
             FfiAction.Navigate(screen = FfiScreen.STATUS_SINKRON),
-            "Gagal membuka layar Status sinkron.",
+            "Gagal membuka layar Status kirim data.",
         )
     }
 

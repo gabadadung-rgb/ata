@@ -284,4 +284,92 @@ class PengaturStateLayarKasirTest {
             assertEquals(stateLayar, sesudah)
         }
     }
+
+    @Test
+    fun bug_0055_mode_latihan_dengan_device_registered_true_tetap_bisa_keluar_tombol_layar_dan_back_hp() {
+        // isi_data_contoh_dev membuat baris device_state sehingga deviceRegistered == true di mode latihan.
+        assertTrue(
+            "Tombol layar di mode latihan wajib tetap bisa keluar walau deviceRegistered == true",
+            PengaturStateLayarKasir.bolehKeluarKePilihanAwal(
+                isDebugBuild = true,
+                sedangModeLatihan = true,
+                deviceRegistered = true,
+            ),
+        )
+        // Simulasi aplikasi ditutup lalu dibuka lagi pada mode latihan:
+        // state Siap dibuat ulang dari ModeAplikasi.CONTOH dengan deviceRegistered == true.
+        val setelahBukaUlang = PengaturStateLayarKasir.bolehKembaliKePilihanAwal(
+            isDebugBuild = true,
+            modeContoh = true,
+            deviceRegistered = true,
+        )
+        assertTrue("Sesudah dibuka ulang di mode latihan, tetap boleh keluar ke Pilihan Awal", setelahBukaUlang)
+
+        // Tombol Kembali HP pada layar utama (MASUK, BUKA_KASIR, JUAL) di mode latihan harus kembali ke Pilihan Awal.
+        for (layarUtama in listOf(FfiScreen.MASUK, FfiScreen.BUKA_KASIR, FfiScreen.JUAL)) {
+            assertTrue(
+                "Tombol Kembali HP di layar $layarUtama mode latihan wajib kembali ke Pilihan Awal",
+                PengaturStateLayarKasir.tombolKembaliHpKePilihanAwal(
+                    screen = layarUtama,
+                    bolehKembaliKePilihanAwal = setelahBukaUlang,
+                ),
+            )
+        }
+
+        // Mode toko yang sudah terdaftar TIDAK boleh keluar ke Pilihan Awal.
+        assertFalse(
+            "Mode toko yang sudah terdaftar wajib tetap dilarang keluar",
+            PengaturStateLayarKasir.bolehKeluarKePilihanAwal(
+                isDebugBuild = true,
+                sedangModeLatihan = false,
+                deviceRegistered = true,
+            ),
+        )
+        assertFalse(
+            "Release build tidak boleh keluar ke Pilihan Awal",
+            PengaturStateLayarKasir.bolehKeluarKePilihanAwal(
+                isDebugBuild = false,
+                sedangModeLatihan = true,
+                deviceRegistered = true,
+            ),
+        )
+    }
+
+    @Test
+    fun bug_0056_pesan_error_kode_pendaftaran_selalu_bahasa_sehari_hari() {
+        val pesan = PengaturStateLayarKasir.PESAN_KODE_TIDAK_DIKENALI
+        assertEquals("Kode tidak dikenali. Minta kode baru.", pesan)
+        for (kataTeknis in listOf("JSON", "json", "tenant_id", "UUID", "uuid", "field", "ata.db", "ata_toko", "HTTPS")) {
+            assertFalse("Pesan tidak boleh memuat '$kataTeknis'", pesan.contains(kataTeknis))
+        }
+    }
+
+    @Test
+    fun bug_0056_teks_layar_lain_juga_tanpa_istilah_teknis() {
+        val semuaTeks = listOf(
+            PengaturStateLayarKasir.LABEL_STATUS_KIRIM_DATA,
+            PengaturStateLayarKasir.PESAN_PENGIRIMAN_BERHENTI,
+            PengaturStateLayarKasir.PESAN_DATA_BELUM_DIBUKA_AMAN,
+        )
+        val terlarang = listOf(
+            "Ata Core",
+            "ata-core",
+            "database",
+            "server",
+            "sinkron",
+            "tersinkron",
+            "perintah",
+            "QR",
+            "Versi inti",
+            "Keystore",
+        )
+        for (teks in semuaTeks) {
+            for (kata in terlarang) {
+                assertFalse(
+                    "Teks '$teks' tidak boleh mengandung '$kata'",
+                    teks.contains(kata, ignoreCase = true),
+                )
+            }
+        }
+    }
 }
