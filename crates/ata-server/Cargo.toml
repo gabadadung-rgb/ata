@@ -68,5 +68,9 @@ required-features = ["pg-tests"]
 name = "bootstrap_toko_pg"
 required-features = ["pg-tests"]
 
+[[test]]
+name = "kode_daftar_cli_pg"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true

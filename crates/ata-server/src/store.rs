@@ -655,12 +655,8 @@ impl StorePg {
         created_by: Uuid,
         masa_berlaku_detik: i64,
     ) -> Result<KodeDaftarBaru, ErrorDaftar> {
-        let kode_perangkat = device_code.trim();
-        if kode_perangkat.is_empty() {
-            return Err(ErrorDaftar::MasukanTidakValid(
-                "device_code tidak boleh kosong".to_owned(),
-            ));
-        }
+        let kode_perangkat = crate::enroll::validasi_device_code(device_code)
+            .map_err(ErrorDaftar::MasukanTidakValid)?;
         let masa_berlaku = validasi_masa_berlaku_detik(masa_berlaku_detik)
             .map_err(ErrorDaftar::MasukanTidakValid)?;
 
@@ -669,6 +665,11 @@ impl StorePg {
             .get()
             .await
             .map_err(|e| ErrorDaftar::Database(format!("gagal mengambil koneksi pool: {e}")))?;
+
+        crate::bootstrap::pastikan_peran_bukan_admin(&client)
+            .await
+            .map_err(|e| ErrorDaftar::Database(e.to_string()))?;
+
         let tx = client
             .transaction()
             .await
@@ -881,6 +882,17 @@ impl StorePg {
             return Err(ErrorDaftar::KodeSudahDipakai);
         }
 
+        let row_store = tx
+            .query_one(
+                "SELECT store_code FROM store WHERE tenant_id = $1 AND store_id = $2",
+                &[&masuk.tenant_id, &store_id],
+            )
+            .await
+            .map_err(|e| ErrorDaftar::Database(format!("gagal membaca store_code: {e}")))?;
+        let store_code: String = row_store
+            .try_get(0)
+            .map_err(|e| ErrorDaftar::Database(format!("kolom store_code tidak terbaca: {e}")))?;
+
         tx.commit().await.map_err(|e| {
             ErrorDaftar::Database(format!("gagal commit pendaftaran perangkat: {e}"))
         })?;
@@ -888,6 +900,7 @@ impl StorePg {
         Ok(BalasanDaftarPerangkat {
             device_id: device_id.to_string(),
             store_id: store_id.to_string(),
+            store_code,
             device_code,
             status: StatusPerangkat::Active,
         })
