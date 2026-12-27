@@ -18,7 +18,7 @@ use crate::penjualan::{
     InputBuatKeranjang, InputHapusBaris, InputTambahBarang, InputUbahJumlah,
     InputUbahStatusKeranjang, StatusKeranjang, atur_diskon_baris, atur_diskon_keranjang,
     baca_keranjang, batalkan_keranjang, bayar_tunai, buat_keranjang, hapus_baris,
-    lanjutkan_keranjang, tahan_keranjang, tambah_barang, ubah_jumlah_baris,
+    lanjutkan_keranjang_segar, tahan_keranjang, tambah_barang, ubah_jumlah_baris,
 };
 use crate::perintah::{CashMoveCategory, PANJANG_ID};
 use crate::sesi::{
@@ -420,6 +420,15 @@ pub struct PrintJobView {
     pub state: StatusCetak,
 }
 
+/// Pemberitahuan perubahan harga satu produk saat keranjang `held` dilanjutkan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PriceChangeView {
+    pub product_id: [u8; PANJANG_ID],
+    pub name: String,
+    pub old_price: i64,
+    pub new_price: i64,
+}
+
 /// Keadaan lengkap layar yang dikembalikan `ata-core` ke UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ViewState {
@@ -433,6 +442,10 @@ pub struct ViewState {
     pub last_close: Option<LastCloseView>,
     pub cart: Option<CartView>,
     pub held_carts: Vec<HeldCartSummary>,
+    /// Daftar harga yang berubah saat `ResumeCart` terakhir dijalankan.
+    pub price_changes: Vec<PriceChangeView>,
+    /// Jumlah keranjang berstatus `open` di database lokal saat ini.
+    pub open_cart_count: u64,
     pub payment: Option<PaymentView>,
     pub search: SearchView,
     pub sync: SyncView,
@@ -456,6 +469,7 @@ struct KonteksDalam {
     screen: Screen,
     cashier: Option<PenggunaAktif>,
     active_cart_id: Option<[u8; PANJANG_ID]>,
+    last_price_changes: Vec<PriceChangeView>,
     last_payment: Option<PaymentView>,
     last_close: Option<LastCloseView>,
     last_search: SearchView,
@@ -519,6 +533,7 @@ impl MesinKasir {
             screen: Screen::Masuk,
             cashier: None,
             active_cart_id,
+            last_price_changes: Vec::new(),
             last_payment: None,
             last_close: None,
             last_search: SearchView {
@@ -777,6 +792,7 @@ fn jalankan_aksi(
             let pengguna = login_pin(&mut dalam.db, &user_id, &pin, jam.sekarang_ms())
                 .map_err(peta_error_sesi)?;
             dalam.cashier = Some(pengguna);
+            dalam.last_price_changes.clear();
             dalam.last_payment = None;
             if ada_sesi_terbuka_conn(dalam.db.conn())? {
                 dalam.active_cart_id = cari_keranjang_terbuka_terbaru(dalam.db.conn())?;
@@ -789,6 +805,7 @@ fn jalankan_aksi(
         }
         Action::Logout => {
             dalam.cashier = None;
+            dalam.last_price_changes.clear();
             dalam.screen = Screen::Masuk;
             Ok(true)
         }
@@ -814,6 +831,7 @@ fn jalankan_aksi(
             .map_err(peta_error_sesi)?;
             let _ = hasil;
             dalam.active_cart_id = None;
+            dalam.last_price_changes.clear();
             dalam.last_close = None;
             dalam.last_payment = None;
             dalam.screen = Screen::Jual;
@@ -933,20 +951,32 @@ fn jalankan_aksi(
             if dalam.active_cart_id == Some(cart_id) {
                 dalam.active_cart_id = None;
             }
+            dalam.last_price_changes.clear();
             dalam.screen = Screen::Jual;
             Ok(true)
         }
         Action::ResumeCart { cart_id, revision } => {
             let _ = wajib_login(dalam)?;
-            lanjutkan_keranjang(
+            let hasil = lanjutkan_keranjang_segar(
                 &mut dalam.db,
                 &InputUbahStatusKeranjang {
                     cart_id,
                     expected_revision: revision,
                 },
+                jam.sekarang_ms(),
             )
             .map_err(peta_error_penjualan)?;
             dalam.active_cart_id = Some(cart_id);
+            dalam.last_price_changes = hasil
+                .perubahan_harga
+                .into_iter()
+                .map(|p| PriceChangeView {
+                    product_id: p.product_id,
+                    name: p.name,
+                    old_price: p.old_price,
+                    new_price: p.new_price,
+                })
+                .collect();
             dalam.last_payment = None;
             dalam.screen = Screen::Jual;
             Ok(true)
@@ -964,6 +994,7 @@ fn jalankan_aksi(
             if dalam.active_cart_id == Some(cart_id) {
                 dalam.active_cart_id = None;
             }
+            dalam.last_price_changes.clear();
             dalam.screen = Screen::Jual;
             Ok(true)
         }
@@ -991,6 +1022,7 @@ fn jalankan_aksi(
             if dalam.active_cart_id == Some(cart_id) {
                 dalam.active_cart_id = None;
             }
+            dalam.last_price_changes.clear();
             let (created_at_ms, lines) = baca_struk_view(dalam.db.conn(), &hasil.sale_id)?;
             dalam.last_payment = Some(PaymentView {
                 sale_id: hasil.sale_id,
@@ -1045,6 +1077,7 @@ fn jalankan_aksi(
             )
             .map_err(peta_error_sesi)?;
             dalam.active_cart_id = None;
+            dalam.last_price_changes.clear();
             dalam.last_payment = None;
             dalam.last_close = Some(LastCloseView {
                 session_id: hasil.session_id,
@@ -1215,6 +1248,7 @@ fn susun_view_state(dalam: &KonteksDalam, sekarang_ms: i64) -> Result<ViewState,
         None => None,
     };
     let held_carts = baca_daftar_keranjang_held(&dalam.db)?;
+    let open_cart_count = hitung_keranjang_terbuka(conn)?;
     let unsent_count = hitung_belum_terkirim(conn)?;
     let print_queue = baca_antrean_cetak(conn)?;
 
@@ -1246,6 +1280,8 @@ fn susun_view_state(dalam: &KonteksDalam, sekarang_ms: i64) -> Result<ViewState,
         last_close: dalam.last_close.clone(),
         cart,
         held_carts,
+        price_changes: dalam.last_price_changes.clone(),
+        open_cart_count,
         payment: dalam.last_payment.clone(),
         search: dalam.last_search.clone(),
         sync: SyncView {
@@ -1256,6 +1292,15 @@ fn susun_view_state(dalam: &KonteksDalam, sekarang_ms: i64) -> Result<ViewState,
         alerts,
         print_queue,
     })
+}
+
+fn hitung_keranjang_terbuka(conn: &rusqlite::Connection) -> Result<u64, UiError> {
+    let jumlah: i64 = conn
+        .query_row("SELECT COUNT(*) FROM cart WHERE state = 'open'", [], |r| {
+            r.get(0)
+        })
+        .map_err(peta_error_sqlite)?;
+    u64::try_from(jumlah).map_err(|_| UiError::kode(UiErrorCode::DbError))
 }
 
 fn baca_identitas_perangkat(conn: &rusqlite::Connection) -> Result<(String, String), UiError> {

@@ -672,6 +672,13 @@ pub fn tutup_kasir(
         return Err(ErrorSesi::TidakAdaSesiTerbuka);
     }
 
+    // BUG-0021 (pilihan C): batalkan semua keranjang open saat tutup kasir.
+    // Keranjang held dibiarkan tetap held dan harganya disegarkan saat dilanjutkan.
+    tx.execute(
+        "UPDATE cart SET state = 'dropped', revision = revision + 1 WHERE state = 'open'",
+        [],
+    )?;
+
     simpan_perintah_dan_majukan_state(&tx, state.next_seq, &input.command_id, &perintah)?;
     tx.commit()?;
 

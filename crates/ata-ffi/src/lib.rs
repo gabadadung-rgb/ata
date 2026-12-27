@@ -398,6 +398,15 @@ pub struct FfiPrintJobView {
     pub state: FfiStatusCetak,
 }
 
+/// Pemberitahuan perubahan harga satu produk saat keranjang `held` dilanjutkan.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiPriceChangeView {
+    pub product_id: Vec<u8>,
+    pub name: String,
+    pub old_price: i64,
+    pub new_price: i64,
+}
+
 /// Keadaan layar yang dikembalikan `ata-core` ke UI platform.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiViewState {
@@ -411,6 +420,8 @@ pub struct FfiViewState {
     pub last_close: Option<FfiLastCloseView>,
     pub cart: Option<FfiCartView>,
     pub held_carts: Vec<FfiHeldCartSummary>,
+    pub price_changes: Vec<FfiPriceChangeView>,
+    pub open_cart_count: u64,
     pub payment: Option<FfiPaymentView>,
     pub search: FfiSearchView,
     pub sync: FfiSyncView,
@@ -591,6 +602,17 @@ fn peta_view_state(s: ViewState) -> FfiViewState {
         last_close: s.last_close.map(peta_last_close),
         cart: s.cart.map(peta_cart),
         held_carts: s.held_carts.into_iter().map(peta_held_cart).collect(),
+        price_changes: s
+            .price_changes
+            .into_iter()
+            .map(|p| FfiPriceChangeView {
+                product_id: p.product_id.to_vec(),
+                name: p.name,
+                old_price: p.old_price,
+                new_price: p.new_price,
+            })
+            .collect(),
+        open_cart_count: s.open_cart_count,
         payment: s.payment.map(peta_payment),
         search: peta_search(s.search),
         sync: peta_sync(s.sync),
