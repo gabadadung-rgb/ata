@@ -317,6 +317,22 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Keputusan pemilik:** Dicatat dan ditunda.
 - **Status:** Terbuka (wajib ditutup sebelum produksi / tugas `5.5`).
 
+## BUG-0036: Flag ganda di `ata-buat-kode-daftar` diam-diam menimpa nilai sebelumnya
+- **Gejala:** Pada `parse_argumen` di `ata-buat-kode-daftar`, jika operator memberikan flag yang sama lebih dari sekali (misalnya `--device-code A --device-code B`), nilai terakhir diam-diam menimpa nilai sebelumnya tanpa pesan error.
+- **Lokasi:** `crates/ata-server/src/bin/ata-buat-kode-daftar.rs` (`parse_argumen`).
+- **Dampak:** **Rendah** (risiko salah ketik/perintah operator tidak terdeteksi).
+- **Pilihan perbaikan:** Tolak flag duplikat dengan pesan error yang jelas.
+- **Keputusan pemilik:** Dicatat saja, **jangan diperbaiki sekarang**.
+- **Status:** Terbuka (ditunda sesuai arahan pemilik).
+
+## BUG-0037: `store_id` milik tenant lain di `ata-buat-kode-daftar` hanya berbalas `"db error"`
+- **Gejala:** Ketika `ata-buat-kode-daftar` / `StorePg::buat_kode_daftar` dipanggil dengan `store_id` milik tenant lain, error yang dikembalikan hanya berupa pesan umum database (`"db error"` / error tidak berwenang yang kurang informatif bagi operator).
+- **Lokasi:** `crates/ata-server/src/store.rs` (`buat_kode_daftar`) dan `crates/ata-server/src/bin/ata-buat-kode-daftar.rs`.
+- **Dampak:** **Rendah** (keamanan RLS tetap aman, hanya pengalaman diagnostik operator yang kurang jelas).
+- **Pilihan perbaikan:** Kembalikan error domain khusus yang jelas ketika toko tidak ditemukan pada tenant tersebut (tanpa membocorkan keberadaan toko tenant lain).
+- **Keputusan pemilik:** Dicatat saja, **jangan diperbaiki sekarang**.
+- **Status:** Terbuka (ditunda sesuai arahan pemilik).
+
 ---
 
 ## Catatan keputusan lain (dibiarkan)

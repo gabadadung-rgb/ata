@@ -33,6 +33,11 @@ use crate::sinkron_naik::{
     RingkasanSinkron, StatusHasilSinkron, baca_status_sinkron_lokal, catat_error_sinkron_sementara,
     siapkan_tanya_status, terapkan_balasan_perintah, terapkan_status_server_dan_ambil_batch,
 };
+use crate::sinkron_turun::{
+    ErrorUnduh, HasilTerapUnduh, IdentitasPerangkatBaru, PemverifikasiTandaTangan,
+    PengunduhSinkron, catat_error_unduh, siapkan_unduh,
+    simpan_identitas_perangkat as simpan_identitas_db, terapkan_unduh_online,
+};
 use crate::uang::{
     BarisKeranjang, Diskon, ErrorUang, JumlahMilli, Rupiah, SKALA_MILLI, hitung_rincian_baris,
 };
@@ -428,6 +433,10 @@ pub struct SyncView {
     pub last_sync_at_ms: Option<i64>,
     pub held_status: Option<String>,
     pub last_error_code: Option<String>,
+    pub initial_sync_done: bool,
+    pub downlink_in_progress: bool,
+    pub downlink_last_at_ms: Option<i64>,
+    pub downlink_last_error_code: Option<String>,
 }
 
 /// Satu pekerjaan cetak struk dalam antrean.
@@ -494,6 +503,9 @@ struct KonteksDalam {
     last_search: SearchView,
     has_print_failure: bool,
     connected_sync: bool,
+    downlink_in_progress: bool,
+    /// Fallback kode error unduh jika penulisan ke database sendiri gagal (mencegah BUG-0028).
+    downlink_error_memori: Option<String>,
     /// Nomor urut state monotonik: naik setiap mutasi `dispatch` maupun langkah tulis sinkron.
     state_seq: u64,
 }
@@ -579,13 +591,37 @@ impl Drop for PenjagaKoord<'_> {
     }
 }
 
+struct KoordUnduh {
+    berjalan: bool,
+    perlu_jalan: bool,
+    berhenti: bool,
+}
+
+struct PenjagaKoordUnduh<'a> {
+    koord: &'a Mutex<KoordUnduh>,
+    cv: &'a Condvar,
+}
+
+impl Drop for PenjagaKoordUnduh<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut k) = self.koord.lock() {
+            k.berjalan = false;
+            self.cv.notify_all();
+        }
+    }
+}
+
 struct IntiMesin {
     dalam: Mutex<KonteksDalam>,
     pengamat: Mutex<DaftarPengamat>,
     notif: Mutex<KeadaanNotif>,
     pengirim_sinkron: Mutex<Option<Arc<dyn PengirimSinkron>>>,
+    pengunduh_sinkron: Mutex<Option<Arc<dyn PengunduhSinkron>>>,
+    pemverifikasi_unduh: Mutex<Option<Arc<dyn PemverifikasiTandaTangan + Send + Sync>>>,
     koord: Mutex<KoordSinkron>,
     cv: Condvar,
+    koord_unduh: Mutex<KoordUnduh>,
+    cv_unduh: Condvar,
     jam: Arc<dyn SumberJam>,
     id_gen: Arc<dyn PembuatId>,
 }
@@ -934,11 +970,213 @@ pub struct MesinKasir {
     inti: Arc<IntiMesin>,
 }
 
+fn jalankan_pekerja_unduh(inti: Arc<IntiMesin>) {
+    loop {
+        {
+            let Ok(mut k) = inti.koord_unduh.lock() else {
+                return;
+            };
+            while !k.berhenti && (!k.perlu_jalan || k.berjalan) {
+                match inti.cv_unduh.wait(k) {
+                    Ok(guard) => k = guard,
+                    Err(_) => return,
+                }
+            }
+            if k.berhenti {
+                return;
+            }
+            k.perlu_jalan = false;
+            k.berjalan = true;
+        }
+
+        let penjaga = PenjagaKoordUnduh {
+            koord: &inti.koord_unduh,
+            cv: &inti.cv_unduh,
+        };
+        let inti_siklus = Arc::clone(&inti);
+        let hasil = catch_unwind(AssertUnwindSafe(move || {
+            inti_siklus.jalankan_siklus_unduh_pendek()
+        }));
+
+        // Jangan menelan error Ok(Err(..)) maupun panic callback (syarat #4 & #6).
+        match hasil {
+            Ok(Ok(())) => {}
+            Ok(Err(kode)) => {
+                inti.catat_error_unduh_dan_notif(&kode);
+            }
+            Err(_) => {
+                inti.catat_error_unduh_dan_notif("DOWNLOADER_PANIC");
+            }
+        }
+        inti.setel_unduh_berjalan(false);
+        drop(penjaga);
+    }
+}
+
+impl IntiMesin {
+    fn sedang_berhenti_unduh(&self) -> bool {
+        self.koord_unduh.lock().is_ok_and(|k| k.berhenti)
+    }
+
+    fn setel_unduh_berjalan(&self, berjalan: bool) {
+        let snap = {
+            let Ok(mut dalam) = self.dalam.lock() else {
+                return;
+            };
+            if dalam.downlink_in_progress == berjalan {
+                return;
+            }
+            dalam.downlink_in_progress = berjalan;
+            dalam.state_seq = dalam.state_seq.saturating_add(1);
+            susun_view_state(&dalam, self.jam.sekarang_ms())
+                .ok()
+                .map(|s| (dalam.state_seq, s))
+        };
+        if let Some((seq, state)) = snap
+            && !self.sedang_berhenti_unduh()
+        {
+            self.kirim_ke_pengamat(seq, &state);
+        }
+    }
+
+    fn catat_error_unduh_dan_notif(&self, kode_error: &str) {
+        let snap = {
+            let Ok(mut dalam) = self.dalam.lock() else {
+                return;
+            };
+            dalam.downlink_in_progress = false;
+            dalam.downlink_error_memori = Some(kode_error.to_owned());
+            let _ = catat_error_unduh(dalam.db.conn(), kode_error, self.jam.sekarang_ms());
+            dalam.state_seq = dalam.state_seq.saturating_add(1);
+            susun_view_state(&dalam, self.jam.sekarang_ms())
+                .ok()
+                .map(|s| (dalam.state_seq, s))
+        };
+        if let Some((seq, state)) = snap
+            && !self.sedang_berhenti_unduh()
+        {
+            self.kirim_ke_pengamat(seq, &state);
+        }
+    }
+
+    fn jalankan_siklus_unduh_pendek(&self) -> Result<(), String> {
+        let pengunduh = self
+            .pengunduh_sinkron
+            .lock()
+            .map_err(|_| "INTERNAL_LOCK".to_owned())?
+            .clone();
+        let Some(pengunduh) = pengunduh else {
+            return Ok(());
+        };
+        let pemverifikasi = self
+            .pemverifikasi_unduh
+            .lock()
+            .map_err(|_| "INTERNAL_LOCK".to_owned())?
+            .clone();
+
+        self.setel_unduh_berjalan(true);
+        let mut iterasi: u32 = 0;
+
+        loop {
+            if self.sedang_berhenti_unduh() {
+                return Ok(());
+            }
+            // Kunci DB singkat: baca parameter unduh terkini.
+            let permintaan = {
+                let dalam = self.dalam.lock().map_err(|_| "INTERNAL_LOCK".to_owned())?;
+                siapkan_unduh(dalam.db.conn()).map_err(|_| "DB_ERROR".to_owned())?
+            };
+            let Some(req) = permintaan else {
+                return Ok(());
+            };
+            let sekarang_ms = self.jam.sekarang_ms();
+            if let Some(next_ms) = req.next_retry_at_ms
+                && sekarang_ms < next_ms
+            {
+                return Ok(());
+            }
+
+            // Seluruh kunci dilepas selama menunggu jaringan.
+            let bytes =
+                match pengunduh.unduh_halaman(req.tenant_id, req.store_id, req.cursor, req.limit) {
+                    Ok(b) => b,
+                    Err(_) => return Err("NETWORK_ERROR".to_owned()),
+                };
+
+            if self.sedang_berhenti_unduh() {
+                return Ok(());
+            }
+
+            // Kunci DB singkat: terapkan paket byte protobuf (SumberPaket::Online).
+            let (hasil, snap) = {
+                let mut dalam = self.dalam.lock().map_err(|_| "INTERNAL_LOCK".to_owned())?;
+                let hasil = terapkan_unduh_online(
+                    dalam.db.conn_mut(),
+                    &bytes,
+                    self.jam.sekarang_ms(),
+                    pemverifikasi
+                        .as_deref()
+                        .map(|v| v as &dyn PemverifikasiTandaTangan),
+                );
+                let res = match hasil {
+                    Ok(h) => {
+                        dalam.downlink_error_memori = None;
+                        Ok(h)
+                    }
+                    Err(ErrorUnduh::PaketTidakKonsisten(pesan))
+                        if pesan.contains("cursor tidak maju") =>
+                    {
+                        Err("CURSOR_STALLED".to_owned())
+                    }
+                    Err(ErrorUnduh::Database(_)) => Err("DB_ERROR".to_owned()),
+                    Err(_) => Err("INVALID_PACKET".to_owned()),
+                };
+                dalam.state_seq = dalam.state_seq.saturating_add(1);
+                let snap = susun_view_state(&dalam, self.jam.sekarang_ms())
+                    .ok()
+                    .map(|s| (dalam.state_seq, s));
+                (res, snap)
+            };
+
+            if let Some((seq, state)) = snap
+                && !self.sedang_berhenti_unduh()
+            {
+                self.kirim_ke_pengamat(seq, &state);
+            }
+
+            match hasil? {
+                HasilTerapUnduh::Diterapkan {
+                    sync_cursor,
+                    has_more: true,
+                    ..
+                } => {
+                    if sync_cursor <= req.cursor {
+                        return Err("CURSOR_STALLED".to_owned());
+                    }
+                    iterasi = iterasi.saturating_add(1);
+                    if iterasi >= 50 {
+                        return Ok(());
+                    }
+                }
+                HasilTerapUnduh::Diterapkan {
+                    has_more: false, ..
+                }
+                | HasilTerapUnduh::SudahDiterapkan { .. }
+                | HasilTerapUnduh::TidakAdaPerubahan { .. } => return Ok(()),
+            }
+        }
+    }
+}
+
 impl Drop for MesinKasir {
     fn drop(&mut self) {
         if let Ok(mut k) = self.inti.koord.lock() {
             k.berhenti = true;
             self.inti.cv.notify_all();
+        }
+        if let Ok(mut k) = self.inti.koord_unduh.lock() {
+            k.berhenti = true;
+            self.inti.cv_unduh.notify_all();
         }
     }
 }
@@ -999,6 +1237,8 @@ impl MesinKasir {
             },
             has_print_failure,
             connected_sync: false,
+            downlink_in_progress: false,
+            downlink_error_memori: None,
             state_seq: 0,
         };
         let inti = Arc::new(IntiMesin {
@@ -1013,6 +1253,8 @@ impl MesinKasir {
                 tertunda: None,
             }),
             pengirim_sinkron: Mutex::new(None),
+            pengunduh_sinkron: Mutex::new(None),
+            pemverifikasi_unduh: Mutex::new(None),
             koord: Mutex::new(KoordSinkron {
                 berjalan: false,
                 perlu_jalan: false,
@@ -1020,6 +1262,12 @@ impl MesinKasir {
                 berhenti: false,
             }),
             cv: Condvar::new(),
+            koord_unduh: Mutex::new(KoordUnduh {
+                berjalan: false,
+                perlu_jalan: false,
+                berhenti: false,
+            }),
+            cv_unduh: Condvar::new(),
             jam,
             id_gen,
         });
@@ -1033,10 +1281,125 @@ impl MesinKasir {
                     format!("gagal membuat thread pekerja sinkronisasi: {e}"),
                 )
             })?;
+        let inti_unduh = Arc::clone(&inti);
+        thread::Builder::new()
+            .name("ata-downlink-worker".to_owned())
+            .spawn(move || jalankan_pekerja_unduh(inti_unduh))
+            .map_err(|e| {
+                UiError::dengan_detail(
+                    UiErrorCode::DeviceNotReady,
+                    format!("gagal membuat thread pekerja unduhan: {e}"),
+                )
+            })?;
         Ok(Self { inti })
     }
 
     /// Memasang implementasi transport sinkronisasi (mis. klien HTTPS platform atau tiruan tes).
+    /// Memasang implementasi pengunduh arah turun (callback Android/HTTPS atau pengunduh tes).
+    pub fn pasang_pengunduh_sinkron(&self, pengunduh: Arc<dyn PengunduhSinkron>) {
+        if let Ok(mut slot) = self.inti.pengunduh_sinkron.lock() {
+            *slot = Some(pengunduh);
+        }
+    }
+
+    /// Memasang pemverifikasi tanda tangan Ed25519 untuk amplop unduhan online.
+    pub fn pasang_pemverifikasi_unduh(
+        &self,
+        pemverifikasi: Arc<dyn PemverifikasiTandaTangan + Send + Sync>,
+    ) {
+        if let Ok(mut slot) = self.inti.pemverifikasi_unduh.lock() {
+            *slot = Some(pemverifikasi);
+        }
+    }
+
+    /// Memicu pekerja unduh latar secara non-blocking (tidak pernah menahan kunci DB saat HTTP).
+    pub fn picu_unduh(&self) -> Result<(), UiError> {
+        let mut k = self
+            .inti
+            .koord_unduh
+            .lock()
+            .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
+        k.perlu_jalan = true;
+        self.inti.cv_unduh.notify_all();
+        Ok(())
+    }
+
+    /// Menunggu hingga pekerja unduh latar selesai (`!berjalan && !perlu_jalan`) atau batas waktu habis.
+    #[must_use]
+    pub fn tunggu_unduh_selesai(&self, batas: Duration) -> bool {
+        let tenggat = Instant::now() + batas;
+        let Ok(mut k) = self.inti.koord_unduh.lock() else {
+            return false;
+        };
+        while k.berjalan || k.perlu_jalan {
+            let sisa = tenggat.saturating_duration_since(Instant::now());
+            if sisa.is_zero() {
+                return false;
+            }
+            match self.inti.cv_unduh.wait_timeout(k, sisa) {
+                Ok((guard, _)) => k = guard,
+                Err(_) => return false,
+            }
+        }
+        true
+    }
+
+    /// Menyimpan identitas perangkat baru ke `device_state` dengan `initial_sync_done = 0`.
+    pub fn simpan_identitas_perangkat(
+        &self,
+        input: &IdentitasPerangkatBaru,
+    ) -> Result<ViewState, UiError> {
+        let (seq, state) = {
+            let mut dalam = self
+                .inti
+                .dalam
+                .lock()
+                .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
+            simpan_identitas_db(dalam.db.conn_mut(), input)
+                .map_err(|e| UiError::dengan_detail(UiErrorCode::DbError, e.to_string()))?;
+            dalam.state_seq = dalam.state_seq.saturating_add(1);
+            let s = susun_view_state(&dalam, self.inti.jam.sekarang_ms())?;
+            (dalam.state_seq, s)
+        };
+        self.inti.kirim_ke_pengamat(seq, &state);
+        Ok(state)
+    }
+
+    /// Menerapkan satu paket byte Protobuf unduhan online (`SumberPaket::Online`) secara atomik.
+    pub fn terapkan_paket_unduh_online(
+        &self,
+        bytes_amplop: &[u8],
+    ) -> Result<HasilTerapUnduh, UiError> {
+        let pemverifikasi = self
+            .inti
+            .pemverifikasi_unduh
+            .lock()
+            .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?
+            .clone();
+        let (hasil, seq, state) = {
+            let mut dalam = self
+                .inti
+                .dalam
+                .lock()
+                .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
+            let hasil = terapkan_unduh_online(
+                dalam.db.conn_mut(),
+                bytes_amplop,
+                self.inti.jam.sekarang_ms(),
+                pemverifikasi
+                    .as_deref()
+                    .map(|v| v as &dyn PemverifikasiTandaTangan),
+            )
+            .map_err(|e| UiError::dengan_detail(UiErrorCode::DbError, e.to_string()))?;
+            dalam.downlink_error_memori = None;
+            dalam.state_seq = dalam.state_seq.saturating_add(1);
+            let s = susun_view_state(&dalam, self.inti.jam.sekarang_ms())?;
+            (hasil, dalam.state_seq, s)
+        };
+        self.inti.kirim_ke_pengamat(seq, &state);
+        Ok(hasil)
+    }
+
     pub fn pasang_pengirim_sinkron(&self, pengirim: Arc<dyn PengirimSinkron>) {
         if let Ok(mut slot) = self.inti.pengirim_sinkron.lock() {
             *slot = Some(pengirim);
@@ -1413,12 +1776,40 @@ impl MesinKasir {
     }
 }
 
+fn pastikan_unduhan_awal_selesai(conn: &rusqlite::Connection) -> Result<(), UiError> {
+    let done: Option<i64> = conn
+        .query_row(
+            "SELECT initial_sync_done FROM device_state WHERE one = 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(peta_error_sqlite)?;
+    if matches!(done, Some(0)) {
+        return Err(UiError::dengan_detail(
+            UiErrorCode::DeviceNotReady,
+            "Menyiapkan data toko...".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 fn jalankan_aksi(
     dalam: &mut KonteksDalam,
     action: Action,
     jam: &dyn SumberJam,
     id_gen: &dyn PembuatId,
 ) -> Result<bool, UiError> {
+    if matches!(
+        action,
+        Action::Login { .. }
+            | Action::OpenSession { .. }
+            | Action::AddItem { .. }
+            | Action::PayCash { .. }
+    ) {
+        pastikan_unduhan_awal_selesai(dalam.db.conn())?;
+    }
+
     match action {
         Action::Approve { .. } | Action::SyncNow => {
             Err(UiError::kode(UiErrorCode::FeatureNotAvailable))
@@ -1929,19 +2320,46 @@ fn susun_view_state(dalam: &KonteksDalam, sekarang_ms: i64) -> Result<ViewState,
         open_cart_count,
         payment: dalam.last_payment.clone(),
         search: dalam.last_search.clone(),
-        sync: SyncView {
-            online,
-            connected: dalam.connected_sync,
-            sent_seq: status_sync.sent_seq,
-            durable_seq: status_sync.durable_seq,
-            unsent_count: status_sync.unsent_count,
-            undurable_count: status_sync.undurable_count,
-            last_sync_at_ms: status_sync.last_sync_at_ms,
-            held_status: status_sync.held_status.map(|s| s.ke_str().to_owned()),
-            last_error_code: status_sync.last_error_code,
+        sync: {
+            let (initial_sync_done, downlink_last_at_ms, downlink_last_error_db) =
+                baca_status_unduh_lokal(dalam.db.conn())?;
+            SyncView {
+                online,
+                connected: dalam.connected_sync,
+                sent_seq: status_sync.sent_seq,
+                durable_seq: status_sync.durable_seq,
+                unsent_count: status_sync.unsent_count,
+                undurable_count: status_sync.undurable_count,
+                last_sync_at_ms: status_sync.last_sync_at_ms,
+                held_status: status_sync.held_status.map(|s| s.ke_str().to_owned()),
+                last_error_code: status_sync.last_error_code,
+                initial_sync_done,
+                downlink_in_progress: dalam.downlink_in_progress,
+                downlink_last_at_ms,
+                downlink_last_error_code: downlink_last_error_db
+                    .or_else(|| dalam.downlink_error_memori.clone()),
+            }
         },
         alerts,
         print_queue,
+    })
+}
+
+fn baca_status_unduh_lokal(
+    conn: &rusqlite::Connection,
+) -> Result<(bool, Option<i64>, Option<String>), UiError> {
+    let baris: Option<(i64, Option<i64>, Option<String>)> = conn
+        .query_row(
+            "SELECT initial_sync_done, downlink_last_at_ms, downlink_last_error_code \
+             FROM device_state WHERE one = 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(peta_error_sqlite)?;
+    Ok(match baris {
+        Some((done, last_at, err_code)) => (done != 0, last_at, err_code),
+        None => (false, None, None),
     })
 }
 
