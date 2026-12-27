@@ -87,7 +87,7 @@ Pemindai yang ada **sudah bisa membaca QR 100% offline**:
 
 ## 7. Prasyarat `BUG-0039`, `BUG-0042`, dan `BUG-0045`
 
-- **`BUG-0039` (wajib sebelum `4.2b.5`):** pindahkan `hash_kode_daftar` (`"ata.enroll.code.v1"`) dan `pesan_bukti_kunci` (`b"ata.enroll.pop.v1"`) dari `crates/ata-server/src/enroll.rs` ke `ata-core` (satu sumber kebenaran). `ata-server` memanggil ulang dari `ata-core`. Di `ata-ffi`, ekspor `buat_bukti_daftar_ed25519(seed, tenant_id, enrollment_code)` yang mengembalikan `(public_key, proof_signature)` sehingga seed privat cukup melintasi batas FFI sekali saja.
+- **`BUG-0039` (wajib sebelum `4.2b.5`):** pindahkan `hash_kode_daftar` (`"ata.enroll.code.v1"`) dan `pesan_bukti_kunci` (`b"ata.enroll.pop.v1"`) dari `crates/ata-server/src/enroll.rs` ke `ata-core` (satu sumber kebenaran). Fungsi di `ata-core` **menerima `tenant_id` sebagai byte mentah 16 byte (`&[u8; 16]`), tanpa menambah dependensi `uuid` baru di `ata-core`**. `ata-server` memanggil ulang dari `ata-core` dengan meneruskan `tenant_id.as_bytes()`. Di `ata-ffi`, ekspor `buat_bukti_daftar_ed25519(seed, tenant_id, enrollment_code)` yang mengembalikan `(public_key, proof_signature)` sehingga seed privat cukup melintasi batas FFI sekali saja.
 - **`BUG-0042` (wajib sebelum `4.2b.5`):** di `crates/ata-core/src/ui.rs:1480`, pisahkan pemetaan error `simpan_identitas_perangkat`:
   - Kesalahan validasi `store_code`/`device_code` → `UiErrorCode::InvalidInput`.
   - Baris `device_state` sudah ada → `UiErrorCode::AlreadyRegistered` (`5B`).
@@ -116,10 +116,35 @@ Pemindai yang ada **sudah bisa membaca QR 100% offline**:
    - Bila **sudah ada** (aplikasi mati tepat di antara commit `ata_toko.db` dan update `status_daftar`), perlakukan sebagai **sudah terdaftar**, ubah `status_daftar = "terdaftar"`, lalu lanjut ke tahap 3.
 3. **Mati sesudah `device_state` tersimpan, sebelum unduhan awal selesai (`initial_sync_done == 0`):** jangan minta kode daftar baru. Langsung pasang `KlienSinkronHttps`, tampilkan layar **"Menyiapkan data toko..."**, dan lanjutkan unduhan dari `sync_cursor` terakhir sampai `has_more == false`.
 
+### Kegagalan `POST /v1/devices/enroll` saat aplikasi tetap hidup
+Sebelum mengirim HTTP, aplikasi sudah menulis `ata_device_seed.bin` dan `status_daftar = "mendaftar"`. Aturan konservatifnya: **bila tidak ada kepastian bahwa server belum memakai kode daftar, QR lama tidak boleh dipakai ulang.**
+
+| Kasus kegagalan | Nasib `status_daftar` | Nasib `seed` (`ata_device_seed.bin`) | Boleh coba lagi QR yang sama? | Rencana tes (unit test JVM) |
+|---|---|---|---|---|
+| **Timeout** (`SocketTimeoutException`) — *server mungkin sudah memakai kodenya* | Tetap **`"mendaftar"`** | Dipertahankan (tidak ditimpa diam-diam) | **Tidak.** Minta kode daftar baru dari admin. | Mock server tidur > `readTimeout` → cek status tetap `"mendaftar"`, seed tidak dihapus, UI meminta kode baru (tidak auto-retry). |
+| **`5xx`** (`500`/`502`/`503`/`504`) — *server bisa saja sudah commit sebelum gagal membalas* | Tetap **`"mendaftar"`** | Dipertahankan | **Tidak.** Minta kode daftar baru (aman terhadap konsumsi parsial). | Mock `503` → cek status tetap `"mendaftar"`, seed tidak dihapus, tidak auto-retry. |
+| **`400`** (`INVALID_ENROLLMENT_REQUEST`) | Kembali ke **`"belum"`** (server menolak sebelum konsumsi kode) | Dipertahankan / boleh dipakai ulang saat mencoba lagi | **Ya**, hanya setelah data/input QR diperbaiki. | Mock `400 {"error":"INVALID_ENROLLMENT_REQUEST"}` → cek status kembali `"belum"`, tidak mengunci pengguna. |
+| **`403`** (`INVALID_PROOF_SIGNATURE` / `FORBIDDEN`) | Kembali ke **`"belum"`** (server menolak sebelum konsumsi kode) | Dipertahankan (cek logika tanda tangan; jangan buang kode bila belum dipakai) | **Ya**, bila masalah bukti tanda tangan / konfigurasi sudah diperbaiki (atau buat kode baru bila admin mencurigai penyalahgunaan). | Mock `403 {"error":"INVALID_PROOF_SIGNATURE"}` dan `FORBIDDEN` → cek pemetaan error jelas & status `"belum"`. |
+| **`404`** (`ENROLLMENT_CODE_NOT_FOUND`) | Kembali ke **`"belum"`** | Dipertahankan (belum terdaftar di server) | **Tidak.** Kode tidak ditemukan/salah tenant; minta QR baru. | Mock `404 {"error":"ENROLLMENT_CODE_NOT_FOUND"}` → cek pesan kode tidak ditemukan & status `"belum"`. |
+| **`409`** (`ENROLLMENT_CODE_ALREADY_USED`) | Kembali ke **`"belum"`** | Dipertahankan (belum dipakai oleh HP ini bila bukan balasan ganda) | **Tidak.** Kode sudah dipakai; minta kode baru. | Mock `409 {"error":"ENROLLMENT_CODE_ALREADY_USED"}` → cek error bertipe khusus kode sudah dipakai. |
+| **`409`** (`DEVICE_CONFLICT`) | Kembali ke **`"belum"`** | Dipertahankan (tunggu pemeriksaan admin bila konflik `public_key`) | **Tidak.** Minta admin memeriksa `device_code`/`public_key` dan terbitkan kode baru. | Mock `409 {"error":"DEVICE_CONFLICT","detail":"..."}` → cek error bertipe khusus konflik perangkat (bukan kode sudah dipakai). |
+| **`410`** (`ENROLLMENT_CODE_EXPIRED` / `ENROLLMENT_CODE_REVOKED`) | Kembali ke **`"belum"`** | Dipertahankan | **Tidak.** Kode kedaluwarsa/dicabut; minta QR baru. | Mock `410` untuk kedua kode → cek pesan sesuai & status `"belum"`. |
+| **Balasan rusak** (JSON rusak, `error` tak dikenal, status HTTP asing, atau `201` field kurang) — *server mungkin sudah memakai kodenya* | Tetap **`"mendaftar"`** | Dipertahankan | **Tidak.** Minta kode daftar baru dari admin. | Mock `201 {rusak`, `201` tanpa `store_code`, dan `409 {rusak` → cek `BalasanRusak`, status tetap `"mendaftar"`, tidak crash. |
+
+*(Catatan: bila pengguna kemudian sengaja menekan **"Mulai daftar ulang dengan kode baru"**, barulah `ata_device_seed.bin` diganti dengan seed baru sebelum mengirim `POST /v1/devices/enroll` yang baru.)*
+
 ## 9. Layar "Menyiapkan data toko..." (progres sesuai `RFC-0014`)
 
 - Tampil selama perangkat sudah terdaftar (`device_registered == true`) tetapi `initial_sync_done == false`.
 - Mengikuti `RFC-0014` bagian 2: menampilkan **progres halaman/jumlah perubahan** yang sedang/sudah diterima dari unduhan otomatis serta **pemberitahuan bahwa aplikasi akan mencoba lagi otomatis** bila jaringan putus atau gagal.
+- **Field baru di `SyncView` dan `FfiSyncView` (dikerjakan di PR-1 / `4.2b.5a`):**
+  - `downlink_pages_done: u64` — jumlah halaman paket unduhan yang berhasil diterapkan pada sesi berjalan.
+  - `downlink_changes_done: u64` — jumlah perubahan data yang berhasil diterapkan pada sesi berjalan.
+  - Diperbarui setiap kali satu halaman unduhan berhasil diterapkan oleh pekerja unduh latar, lalu dikirim lewat `subscribe`.
+- **Apakah perlu disimpan di database?**
+  - **Tidak perlu untuk MVP (disimpan di memori `DalamMesin`, tanpa migrasi DB baru).**
+  - *Alasan:* angka halaman dan jumlah perubahan ini hanya dipakai untuk tampilan progres sementara di layar **"Menyiapkan data toko..."**. Posisi unduhan yang **sebenarnya** sudah tersimpan permanen di `device_state.sync_cursor` dan `initial_sync_done` (migrasi `0007`). Jika aplikasi mati di tengah unduhan awal lalu dibuka lagi, unduhan tetap dilanjutkan dari `sync_cursor` terakhir tanpa ada data yang hilang atau ganda, dan angka progres cukup mulai menghitung lagi untuk gelombang lanjutan tersebut.
+  - *Bila kelak ingin angka kumulatif tetap utuh melewati restart aplikasi:* wajib ditambahkan lewat **migrasi lokal baru** (misalnya `0008_...sql`), tidak boleh mengedit migrasi `0007`.
 - **Tanpa tombol "Unduh" atau "Coba lagi" manual.**
 - Selama layar ini aktif, `ata-core` tetap menolak `Login`, `OpenSession`, `AddItem`, dan `PayCash` dengan `UiErrorCode::DeviceNotReady`.
 - Begitu halaman terakhir diterima dengan `has_more == false` dan `initial_sync_done` menjadi `1`, layar otomatis berpindah ke **Masuk**.
@@ -137,9 +162,9 @@ Pada **setiap PR**, mengikuti `.agents/rules/kontrak-kerja.md`:
 - Sebelum tugas `4.2b.5` dinyatakan selesai secara keseluruhan, wajib dilakukan **tes dan penilaian adversarial** pada 6 area (keamanan, kondisi balap/paralel, masukan rusak/ekstrem, isolasi tenant, batas memori/beban, dan hal yang belum teruji), serta dicatat temuan yang ditunda di `docs/BUG.md`.
 
 Urutan 4 PR kecil:
-1. **PR-1 (`4.2b.5a` — Core & FFI prasyarat):** tutup `BUG-0039`, `BUG-0042` (`AlreadyRegistered`), dan `BUG-0045` sisi Rust (`zeroize = "=1.9.2"` dari `Cargo.lock`).
+1. **PR-1 (`4.2b.5a` — Core & FFI prasyarat):** tutup `BUG-0039` (`tenant_id: &[u8; 16]` tanpa crate `uuid` baru di `ata-core`), `BUG-0042` (`AlreadyRegistered`), `BUG-0045` sisi Rust (`zeroize = "=1.9.2"` dari `Cargo.lock`), serta tambahkan progres unduhan (`downlink_pages_done` dan `downlink_changes_done`) di `SyncView` dan `FfiSyncView` (di memori `DalamMesin`, tanpa migrasi DB baru) **beserta tesnya**.
 2. **PR-2 (`4.2b.5b` — Server CLI QR):** tambah `qrcode = "=0.15.0"` (`default-features = false`) di `crates/ata-server/Cargo.toml`, validasi `--server-url https://...` (opsional; tanpa flag tampilkan peringatan QR tidak dibuat), cetak QR Unicode terminal + 1 baris teks JSON cadangan.
-3. **PR-3 (`4.2b.5c` — Android logika & penyimpanan):** parser QR/teks `1A`, klien `POST /v1/devices/enroll` (termasuk pembedaan `409 ENROLLMENT_CODE_ALREADY_USED` vs `DEVICE_CONFLICT`), pemisahan `ata.db` vs `ata_toko.db`, `ata_device_seed.bin` (Android Keystore + `fill(0)`), pemulihan `"mendaftar"`, guard latar, serta unit test JVM lengkap.
+3. **PR-3 (`4.2b.5c` — Android logika & penyimpanan):** parser QR/teks `1A`, klien `POST /v1/devices/enroll` (termasuk pembedaan `409 ENROLLMENT_CODE_ALREADY_USED` vs `DEVICE_CONFLICT` dan seluruh baris tabel kegagalan bagian 8), pemisahan `ata.db` vs `ata_toko.db`, `ata_device_seed.bin` (Android Keystore + `fill(0)`), pemulihan `"mendaftar"`, guard latar, serta unit test JVM lengkap.
 4. **PR-4 (`4.2b.5d` — Android layar UI & pemindai QR):** pilihan awal debug, layar pendaftaran (**Pindai QR** + **Tempel teks**), layar/dialog konfirmasi nama server sebelum `enroll`, layar pemulihan `"mendaftar"`, dan layar **"Menyiapkan data toko..."** (dengan progres sesuai `RFC-0014`, tanpa tombol unduh manual).
 
 ## 12. Belum diuji & Risiko
