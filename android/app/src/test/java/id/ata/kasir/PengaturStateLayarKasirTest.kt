@@ -343,4 +343,33 @@ class PengaturStateLayarKasirTest {
             assertFalse("Pesan tidak boleh memuat '$kataTeknis'", pesan.contains(kataTeknis))
         }
     }
+
+    @Test
+    fun bug_0056_teks_layar_lain_juga_tanpa_istilah_teknis() {
+        val semuaTeks = listOf(
+            PengaturStateLayarKasir.LABEL_STATUS_KIRIM_DATA,
+            PengaturStateLayarKasir.PESAN_PENGIRIMAN_BERHENTI,
+            PengaturStateLayarKasir.PESAN_DATA_BELUM_DIBUKA_AMAN,
+        )
+        val terlarang = listOf(
+            "Ata Core",
+            "ata-core",
+            "database",
+            "server",
+            "sinkron",
+            "tersinkron",
+            "perintah",
+            "QR",
+            "Versi inti",
+            "Keystore",
+        )
+        for (teks in semuaTeks) {
+            for (kata in terlarang) {
+                assertFalse(
+                    "Teks '$teks' tidak boleh mengandung '$kata'",
+                    teks.contains(kata, ignoreCase = true),
+                )
+            }
+        }
+    }
 }
