@@ -346,8 +346,8 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Lokasi:** `crates/ata-server/src/enroll.rs` (`pesan_bukti_kunci`), `crates/ata-ffi/src/lib.rs`.
 - **Dampak:** **Sedang** (Android tidak boleh menyalin logika kriptografi di Kotlin agar tidak terjadi ketidakcocokan tanda tangan).
 - **Pilihan perbaikan:** Pindahkan atau duplikasi teruji `pesan_bukti_kunci` ke `ata-core` dan ekspor lewat `ata-ffi`.
-- **Keputusan pemilik:** Dicatat saja, **jangan diperbaiki sekarang**.
-- **Status:** Terbuka (wajib ditutup sebelum `4.2b.5`).
+- **Keputusan pemilik:** Disetujui di `ADR-0029` (`hash_kode_daftar` dan `pesan_bukti_kunci` dipindah ke `ata-core` dengan `tenant_id: &[u8; 16]` tanpa crate `uuid` baru; `ata-server` tetap membungkus tanda tangan lama; `ata-ffi` mengekspor `buat_bukti_daftar_ed25519`).
+- **Status:** Ditutup pada PR-1 (`4.2b.5a`).
 
 ## BUG-0040: `CURSOR_STALLED` dikenali dari teks pesan error
 - **Gejala:** Di `jalankan_siklus_unduh_pendek`, error `CURSOR_STALLED` dikenali lewat `pesan.contains("cursor tidak maju")` alih-alih varian `ErrorUnduh` khusus.
@@ -370,8 +370,8 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Lokasi:** `crates/ata-core/src/ui.rs` (`simpan_identitas_perangkat`).
 - **Dampak:** **Sedang** (UI sulit membedakan input salah dari kerusakan database).
 - **Pilihan perbaikan:** Petakan error validasi ke `UiErrorCode::InvalidInput` dan error sudah ada ke kode konflik yang jelas; jangan meneruskan pesan SQL mentah.
-- **Keputusan pemilik:** Dicatat saja, **jangan diperbaiki sekarang**.
-- **Status:** Terbuka (wajib ditutup sebelum `4.2b.5`).
+- **Keputusan pemilik:** Disetujui di `ADR-0029` (pilihan `5B`: `InvalidInput` untuk validasi, varian baru `AlreadyRegistered` untuk `device_state` sudah ada, dan `DbError` tanpa teks SQL/path mentah).
+- **Status:** Ditutup pada PR-1 (`4.2b.5a`).
 
 ## BUG-0043: Status unduh diperbarui di luar transaksi paket
 - **Gejala:** Pada `terapkan_unduh_online`, pembaruan `downlink_last_at_ms`, reset error, dan reset retry dilakukan dengan `conn.execute(...)` setelah `terapkan_paket_unduh_bytes` sudah commit transaksi paket.
@@ -394,8 +394,8 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Lokasi:** `crates/ata-ffi/src/lib.rs` (`hapus_sementara_vec`, `hapus_sementara_array`, `ed25519_public_key`, `ed25519_sign`).
 - **Dampak:** **Sedang** (pertahanan mendalam terhadap pembacaan memori proses pada perangkat yang di-root).
 - **Pilihan perbaikan:** Gunakan `Zeroizing` di sisi Rust dan panggil `fill(0)` pada `ByteArray` seed di Kotlin segera setelah pemanggilan FFI selesai (`4.2b.5`).
-- **Keputusan pemilik:** Dicatat saja, **jangan diperbaiki sekarang**.
-- **Status:** Terbuka (wajib ditutup sebelum produksi / tugas `5.5`).
+- **Keputusan pemilik:** Disetujui di `ADR-0029` (pakai langsung `zeroize = "=1.9.2"` dari `Cargo.lock` di `ata-ffi` dan panggil `seed.fill(0)` di `finally` sisi Kotlin pada PR-3).
+- **Status:** Sebagian ditutup pada PR-1 (`4.2b.5a`, sisi Rust `ata-ffi` sudah memakai `Zeroizing`/`Zeroize`); sisa `fill(0)` Kotlin di PR-3 (`4.2b.5c`).
 
 ## BUG-0046: Tes memakai `unwrap_or_default()` yang bisa menyembunyikan kegagalan
 - **Gejala:** Helper `buat_amplop_bytes` di `unduh_otomatis_42b2.rs` memakai `.unwrap_or_default()` yang dapat mengembalikan `Vec::new()` diam-diam bila `bungkus_paket_online` gagal.

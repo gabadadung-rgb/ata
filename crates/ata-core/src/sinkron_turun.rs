@@ -101,6 +101,7 @@ pub enum ErrorUnduh {
     TokoTidakCocok,
     CursorMelompat { lokal: i64, diterima: i64 },
     PaketTidakKonsisten(String),
+    PerangkatSudahTerdaftar,
     Database(String),
 }
 
@@ -133,6 +134,12 @@ impl fmt::Display for ErrorUnduh {
             ),
             Self::PaketTidakKonsisten(pesan) => {
                 write!(f, "isi paket unduh tidak konsisten: {pesan}")
+            }
+            Self::PerangkatSudahTerdaftar => {
+                write!(
+                    f,
+                    "device_state sudah ada; identitas perangkat tidak boleh ditimpa"
+                )
             }
             Self::Database(pesan) => write!(f, "kesalahan database lokal: {pesan}"),
         }
@@ -859,9 +866,7 @@ pub fn simpan_identitas_perangkat(
         })
         .map_err(|e| ErrorUnduh::Database(format!("gagal memeriksa device_state: {e}")))?;
     if sudah_ada > 0 {
-        return Err(ErrorUnduh::PaketTidakKonsisten(
-            "device_state sudah ada; identitas perangkat tidak boleh ditimpa".to_owned(),
-        ));
+        return Err(ErrorUnduh::PerangkatSudahTerdaftar);
     }
 
     let head = crate::perintah::hash_awal(&input.tenant_id, &input.device_id);

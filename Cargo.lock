@@ -183,6 +183,7 @@ dependencies = [
  "ed25519-dalek",
  "tempfile",
  "uniffi",
+ "zeroize",
 ]
 
 [[package]]
