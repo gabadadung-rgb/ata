@@ -2,7 +2,7 @@
 
 use crate::downlink::{DownlinkQuery, DownlinkRequestValid, ErrorDownlink};
 use crate::enroll::{DaftarPerangkatMasuk, DaftarPerangkatRequest};
-use crate::proto_api::{KirimPerintahRequest, PerintahMasuk, StatusBalasan};
+use crate::proto_api::{KirimPerintahRequest, PerintahMasuk, StatusBalasan, StatusPerangkatQuery};
 use crate::store::{ErrorDaftar, ErrorStore, StorePg};
 use axum::extract::{Query, State};
 use axum::http::{StatusCode, header};
@@ -12,19 +12,68 @@ use axum::{Json, Router};
 use prost::Message;
 use serde_json::json;
 use std::sync::Arc;
+use uuid::Uuid;
 
-/// Membuat router Axum untuk API penerima perintah, pendaftaran perangkat, dan unduh arah turun.
+/// Membuat router Axum untuk API penerima perintah, pendaftaran perangkat, status perangkat, dan unduh arah turun.
 pub fn buat_router(store: Arc<StorePg>) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
         .route("/v1/commands", post(terima_perintah))
         .route("/v1/devices/enroll", post(daftar_perangkat))
+        .route("/v1/devices/status", get(status_perangkat))
         .route("/v1/sync/downlink", get(unduh_data_kasir))
         .with_state(store)
 }
 
 async fn healthz() -> impl IntoResponse {
     (StatusCode::OK, Json(json!({ "status": "ok" })))
+}
+
+async fn status_perangkat(
+    State(store): State<Arc<StorePg>>,
+    Query(query): Query<StatusPerangkatQuery>,
+) -> Response {
+    let Ok(tenant_id) = Uuid::parse_str(query.tenant_id.trim()) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "INVALID_STATUS_REQUEST", "detail": "tenant_id tidak valid" })),
+        )
+            .into_response();
+    };
+    let Ok(device_id) = Uuid::parse_str(query.device_id.trim()) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "INVALID_STATUS_REQUEST", "detail": "device_id tidak valid" })),
+        )
+            .into_response();
+    };
+
+    match store.status_perangkat(tenant_id, device_id).await {
+        Ok(Some(balasan)) => (StatusCode::OK, Json(balasan)).into_response(),
+        Ok(None) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "DEVICE_NOT_FOUND" })),
+        )
+            .into_response(),
+        Err(ErrorStore::MasukanTidakValid(pesan)) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "INVALID_STATUS_REQUEST", "detail": pesan })),
+        )
+            .into_response(),
+        Err(ErrorStore::Sementara(pesan)) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "error": "TEMPORARY_UNAVAILABLE", "detail": pesan })),
+        )
+            .into_response(),
+        Err(ErrorStore::Database(pesan)) => {
+            eprintln!("kesalahan database pada /v1/devices/status: {pesan}");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "DATABASE_ERROR" })),
+            )
+                .into_response()
+        }
+    }
 }
 
 async fn unduh_data_kasir(

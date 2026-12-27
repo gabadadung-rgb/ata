@@ -119,6 +119,61 @@ impl StorePg {
         Self { pool }
     }
 
+    /// Membaca status perangkat (`status`, `last_seq`, `durable_seq`) secara baca-saja
+    /// di bawah peran `ata_app` dan `set_config('app.tenant_id', $1, true)` (*fail-closed*).
+    pub async fn status_perangkat(
+        &self,
+        tenant_id: Uuid,
+        device_id: Uuid,
+    ) -> Result<Option<crate::proto_api::BalasanStatusPerangkat>, ErrorStore> {
+        let mut client = self
+            .pool
+            .get()
+            .await
+            .map_err(|e| ErrorStore::Database(format!("gagal mengambil koneksi pool: {e}")))?;
+        let tx = client
+            .transaction()
+            .await
+            .map_err(|e| ErrorStore::Database(format!("gagal memulai transaksi: {e}")))?;
+
+        let tenant_str = tenant_id.to_string();
+        tx.execute(
+            "SELECT set_config('app.tenant_id', $1, true)",
+            &[&tenant_str],
+        )
+        .await
+        .map_err(|e| ErrorStore::Database(format!("gagal mengatur app.tenant_id: {e}")))?;
+
+        let row = tx
+            .query_opt(
+                "SELECT status, last_seq
+                 FROM device
+                 WHERE tenant_id = $1 AND device_id = $2",
+                &[&tenant_id, &device_id],
+            )
+            .await
+            .map_err(|e| ErrorStore::Database(format!("gagal membaca status perangkat: {e}")))?;
+
+        tx.commit().await.map_err(|e| {
+            ErrorStore::Database(format!("gagal commit transaksi baca status: {e}"))
+        })?;
+
+        let Some(r) = row else {
+            return Ok(None);
+        };
+        let status: String = r.get(0);
+        let last_seq_i64: i64 = r.get(1);
+        let last_seq = u64::try_from(last_seq_i64)
+            .map_err(|_| ErrorStore::Database("last_seq perangkat negatif".to_owned()))?;
+
+        Ok(Some(crate::proto_api::BalasanStatusPerangkat {
+            device_id: device_id.to_string(),
+            status,
+            last_seq,
+            durable_seq: crate::proto_api::DURABLE_SEQ_AWAL,
+        }))
+    }
+
     /// Memproses satu perintah sesuai alur `revisi 10.2`, `teknis 2.4`, dan `BUG-0013`.
     pub async fn terima_perintah(
         &self,

@@ -60,5 +60,9 @@ required-features = ["pg-tests"]
 name = "validasi_uang_sale_pg"
 required-features = ["pg-tests"]
 
+[[test]]
+name = "status_perangkat_pg"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true

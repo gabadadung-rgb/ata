@@ -10,6 +10,7 @@ pub mod db;
 pub mod penjualan;
 pub mod perintah;
 pub mod sesi;
+pub mod sinkron_naik;
 pub mod sinkron_turun;
 pub mod uang;
 pub mod ui;

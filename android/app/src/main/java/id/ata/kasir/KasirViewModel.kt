@@ -371,6 +371,13 @@ class KasirViewModel(
         )
     }
 
+    suspend fun bukaStatusSinkron() {
+        kirimAksi(
+            FfiAction.Navigate(screen = FfiScreen.STATUS_SINKRON),
+            "Gagal membuka layar Status sinkron.",
+        )
+    }
+
     suspend fun tutupKasir(teksUangDihitung: String, teksUangDisetor: String) {
         val saatIni = _state.value as? UiKasirState.Siap ?: return
         val bersihHitung = teksUangDihitung.trim()

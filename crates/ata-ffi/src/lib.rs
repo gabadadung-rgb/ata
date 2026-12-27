@@ -101,6 +101,7 @@ pub enum FfiAlertLevel {
 pub enum FfiAlertCode {
     OfflineMode,
     UnsentCommands,
+    SyncHeld,
     PrintFailed,
 }
 
@@ -351,8 +352,14 @@ pub struct FfiLastCloseView {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiSyncView {
     pub online: bool,
+    pub connected: bool,
+    pub sent_seq: u64,
+    pub durable_seq: u64,
     pub unsent_count: u64,
+    pub undurable_count: u64,
     pub last_sync_at_ms: Option<i64>,
+    pub held_status: Option<String>,
+    pub last_error_code: Option<String>,
 }
 
 /// Satu baris barang pada struk penjualan yang sudah disimpan.
@@ -798,11 +805,17 @@ fn peta_last_close(c: LastCloseView) -> FfiLastCloseView {
     }
 }
 
-const fn peta_sync(s: SyncView) -> FfiSyncView {
+fn peta_sync(s: SyncView) -> FfiSyncView {
     FfiSyncView {
         online: s.online,
+        connected: s.connected,
+        sent_seq: s.sent_seq,
+        durable_seq: s.durable_seq,
         unsent_count: s.unsent_count,
+        undurable_count: s.undurable_count,
         last_sync_at_ms: s.last_sync_at_ms,
+        held_status: s.held_status,
+        last_error_code: s.last_error_code,
     }
 }
 
@@ -815,6 +828,7 @@ const fn peta_alert(a: AlertItem) -> FfiAlertItem {
     let code = match a.code {
         AlertCode::OfflineMode => FfiAlertCode::OfflineMode,
         AlertCode::UnsentCommands => FfiAlertCode::UnsentCommands,
+        AlertCode::SyncHeld => FfiAlertCode::SyncHeld,
         AlertCode::PrintFailed => FfiAlertCode::PrintFailed,
     };
     FfiAlertItem { level, code }
