@@ -198,8 +198,12 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Lokasi:** `crates/ata-core/src/penjualan.rs` (`ubah_jumlah_baris`, baris 451–469; `atur_diskon_baris`, baris 538–549; `atur_diskon_keranjang`, baris 572–582; `selaraskan_diskon_keranjang`, baris 1015–1030).
 - **Dampak:** **Sedang**; total bayar bisa salah (rugi karena diskon terlalu besar saat qty turun, atau merugikan pembeli karena diskon terlalu kecil saat qty naik) apabila kasir mengubah jumlah barang setelah memberi diskon persen.
 - **Pilihan perbaikan:** (A) Tambah kolom jenis/nilai diskon (mis. `discount_kind` + `discount_bps`) lewat migrasi SQLite baru di `cart_line` dan `cart` agar diskon persen selalu dihitung ulang tiap kali qty, baris, atau diskon baris berubah. (B) Hapus/reset diskon persen otomatis setiap kali qty atau isi keranjang berubah dan minta kasir memasukkan ulang.
-- **Keputusan pemilik:** Menunggu keputusan pemilik (belum diperbaiki).
-- **Status:** Terbuka (terbukti dengan tes; belum diputuskan di `ADR-0005`).
+- **Keputusan pemilik:** Disetujui dengan **Pilihan A** (migrasi SQLite `0005_jenis_diskon_keranjang.sql` + hitung ulang diskon persen saat qty berubah, baris dihapus, diskon baris berubah, maupun tambah barang baris baru dan gabung).
+- **Status:** Ditutup (diperbaiki pada branch `fix/bug-0022-hitung-ulang-diskon-persen`, diajukan ke `main` lewat PR #23; menunggu izin merge).
+- **Belum diuji:**
+  - Penggabungan baris dengan diskon persen `0%` (`discount = 0`, `discount_kind = 'percent_bps'`) belum punya tes terpisah (kodenya sudah membatasi penggabungan hanya ke `discount_kind = 'nominal'`).
+  - Migrasi naik langsung dari file DB SQLite versi `4` asli yang sudah berisi keranjang `open`/`held` (baru diuji dari skema kosong ke versi `5`).
+  - Pengujian langsung di HP Android (uji manual setelah APK dari CI diunduh).
 
 ## BUG-0023: `catat_kas` tidak memeriksa tanda `amount` terhadap kategori
 - **Gejala:** `catat_kas` hanya menolak `amount == 0`, tetapi tidak memeriksa tanda positif/negatif terhadap `CashMoveCategory`. Seluruh 6 kategori kas keluar (`ListrikAir`, `Gaji`, `Sewa`, `Perlengkapan`, `AmbilPribadi`, `SetorBank`) menerima nilai positif (`+25.000`), yang justru **menambah** `expected_cash` saat tutup kasir. *(Terbukti lewat tes `verifikasi_temuan_fase1::temuan_4_catat_kas_tidak_memeriksa_tanda_amount_terhadap_kategori`.)*
