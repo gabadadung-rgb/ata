@@ -121,11 +121,7 @@ fn validasi_host_ketat(host: &str) -> Result<(), String> {
         return Err("server_url wajib memiliki host".to_owned());
     }
     if let Some(dalam) = host.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-        if dalam.is_empty()
-            || !dalam
-                .bytes()
-                .all(|b| b.is_ascii_hexdigit() || b == b':' || b == b'.')
-        {
+        if dalam.parse::<std::net::Ipv6Addr>().is_err() {
             return Err("format host IPv6 pada server_url tidak valid".to_owned());
         }
         return Ok(());
@@ -134,7 +130,8 @@ fn validasi_host_ketat(host: &str) -> Result<(), String> {
     if host.len() > 253 {
         return Err("panjang host pada server_url melebihi batas 253 karakter".to_owned());
     }
-    for label in host.split('.') {
+    let labels: Vec<&str> = host.split('.').collect();
+    for label in &labels {
         if label.is_empty() || label.len() > 63 {
             return Err("label host pada server_url tidak valid".to_owned());
         }
@@ -151,6 +148,16 @@ fn validasi_host_ketat(host: &str) -> Result<(), String> {
             return Err("label host hanya boleh huruf, angka, dan '-'".to_owned());
         }
     }
+
+    let mirip_ipv4 = host.bytes().all(|b| b.is_ascii_digit() || b == b'.');
+    let label_akhir_angka = labels
+        .last()
+        .and_then(|l| l.bytes().next())
+        .is_some_and(|b| b.is_ascii_digit());
+    if (mirip_ipv4 || label_akhir_angka) && host.parse::<std::net::Ipv4Addr>().is_err() {
+        return Err("alamat IPv4 pada server_url tidak valid".to_owned());
+    }
+
     Ok(())
 }
 

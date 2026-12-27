@@ -527,7 +527,7 @@ class KlienSinkronHttps internal constructor(
             require(host.all { it.code in 0x20..0x7E }) { "host wajib karakter ASCII saja" }
             if (host.startsWith("[") && host.endsWith("]")) {
                 val dalam = host.substring(1, host.length - 1)
-                require(dalam.isNotEmpty() && dalam.all { it.isLetterOrDigit() || it == ':' || it == '.' }) {
+                require(adalahIpv6Sah(dalam)) {
                     "format host IPv6 pada baseUrl tidak valid"
                 }
             } else {
@@ -543,6 +543,11 @@ class KlienSinkronHttps internal constructor(
                     require(label.all { it.isLetterOrDigit() || it == '-' }) {
                         "label host hanya boleh huruf, angka, dan '-'"
                     }
+                }
+                val miripIpv4 = host.all { it in '0'..'9' || it == '.' }
+                val labelAkhirAngka = labels.lastOrNull()?.firstOrNull()?.let { it in '0'..'9' } == true
+                if (miripIpv4 || labelAkhirAngka) {
+                    require(adalahIpv4Sah(host)) { "alamat IPv4 pada baseUrl tidak valid" }
                 }
             }
             require(uri.rawUserInfo == null) { "baseUrl tidak boleh memuat kredensial" }
@@ -567,6 +572,61 @@ class KlienSinkronHttps internal constructor(
                 }
             }
             return nilai.trimEnd('/')
+        }
+
+        private fun adalahIpv4Sah(host: String): Boolean {
+            val bagian = host.split('.')
+            if (bagian.size != 4) return false
+            for (oktet in bagian) {
+                if (oktet.isEmpty() || oktet.length > 3) return false
+                if (!oktet.all { it in '0'..'9' }) return false
+                if (oktet.length > 1 && oktet[0] == '0') return false
+                val angka = oktet.toIntOrNull() ?: return false
+                if (angka !in 0..255) return false
+            }
+            return true
+        }
+
+        private fun adalahIpv6Sah(alamat: String): Boolean {
+            if (alamat.isEmpty() || alamat.contains('%')) return false
+            val indeksGanda = alamat.indexOf("::")
+            val punyaKompresi = indeksGanda >= 0
+            if (punyaKompresi && alamat.indexOf("::", indeksGanda + 2) >= 0) {
+                return false
+            }
+            val bagianKiri = if (punyaKompresi) alamat.substring(0, indeksGanda) else alamat
+            val bagianKanan = if (punyaKompresi) alamat.substring(indeksGanda + 2) else ""
+
+            val grupKiri = if (bagianKiri.isEmpty()) emptyList() else bagianKiri.split(':')
+            val grupKanan = if (bagianKanan.isEmpty()) emptyList() else bagianKanan.split(':')
+
+            if (punyaKompresi && (grupKiri.any { it.isEmpty() } || grupKanan.any { it.isEmpty() })) {
+                return false
+            }
+            if (!punyaKompresi && grupKiri.any { it.isEmpty() }) {
+                return false
+            }
+
+            fun hitungDanValidasiGrup(grup: List<String>, bolehIpv4Akhir: Boolean): Int? {
+                var jumlah = 0
+                for (i in grup.indices) {
+                    val g = grup[i]
+                    if (g.contains('.')) {
+                        if (!bolehIpv4Akhir || i != grup.lastIndex || !adalahIpv4Sah(g)) return null
+                        jumlah += 2
+                    } else {
+                        if (g.isEmpty() || g.length > 4) return null
+                        if (!g.all { it.digitToIntOrNull(16) != null }) return null
+                        jumlah += 1
+                    }
+                }
+                return jumlah
+            }
+
+            val jumlahKiri = hitungDanValidasiGrup(grupKiri, bolehIpv4Akhir = !punyaKompresi) ?: return false
+            val jumlahKanan = hitungDanValidasiGrup(grupKanan, bolehIpv4Akhir = true) ?: return false
+            val total = jumlahKiri + jumlahKanan
+            return if (punyaKompresi) total < 8 else total == 8
         }
 
         internal fun bacaDenganBatas(stream: InputStream, batasByte: Int): ByteArray {

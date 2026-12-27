@@ -36,6 +36,13 @@ fn validasi_server_url_ketat_dengan_contoh_bersama_android() {
         "https://toko.contoh.id/kafé",
         "https://toko..contoh.id",
         "https://.toko.contoh.id",
+        "https://192.168.1.300",
+        "https://999.999.999.999",
+        "https://1.2.3",
+        "https://toko.123",
+        "https://[abc]",
+        "https://[:::]",
+        "https://[1.2.3.4]",
         "https://example.com/a b",
         "https://example.com\n",
         "https://example.com/path\t",
@@ -67,6 +74,14 @@ fn validasi_server_url_ketat_dengan_contoh_bersama_android() {
     assert_eq!(
         validasi_server_url_https("https://toko.contoh.id/ata%20toko").ok(),
         Some("https://toko.contoh.id/ata%20toko".to_owned())
+    );
+    assert_eq!(
+        validasi_server_url_https("https://192.168.1.10").ok(),
+        Some("https://192.168.1.10".to_owned())
+    );
+    assert_eq!(
+        validasi_server_url_https("https://[::1]").ok(),
+        Some("https://[::1]".to_owned())
     );
     assert_eq!(
         validasi_server_url_https("https://[::1]:8443/ata").ok(),
