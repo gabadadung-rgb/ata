@@ -454,6 +454,22 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Keputusan pemilik:** Disetujui untuk diperbaiki langsung pada PR #38 (`feat/4.2b.5d-android-ui-daftar`).
 - **Status:** Ditutup sebagian di PR #38 (salinan lama sudah diperbaiki lewat `_state.update` + `terapkanHasilAksi`; jaminan urutan `viewState` tanpa nomor urut tetap dicatat sebagai keterbatasan yang diketahui).
 
+## BUG-0053: `kembaliKePilihanAwal()`, `pilihModeContoh()`, dan `pilihModeToko()` belum menolak saat `konfirmasiDaftar()` masih berjalan di tingkat ViewModel
+- **Gejala:** Pada UI, tombol kembali ke Pilihan Awal sudah dinonaktifkan selama `sedangMendaftar == true`. Namun di tingkat `KasirViewModel.kt`, fungsi `kembaliKePilihanAwal()`, `pilihModeContoh()`, dan `pilihModeToko()` belum memeriksa status `sedangMendaftar` sebelum memanggil `lepasMesinAktif()`. Jika terpanggil lewat celah transisi atau pengujian terprogram saat `POST /v1/devices/enroll` sedang berlangsung, `mesin` aktif dapat dilepas di tengah proses.
+- **Lokasi:** `android/app/src/main/java/id/ata/kasir/KasirViewModel.kt` (`pilihModeContoh`, `pilihModeToko`, `kembaliKePilihanAwal`, `konfirmasiDaftar`).
+- **Dampak:** **Sedang** (hanya berlaku pada APK debug untuk mode contoh / pilihan awal; tidak membuka celah lintas tenant atau merusak data transaksi yang sudah tersimpan di server, tetapi dapat mengganggu pemulihan pendaftaran lokal bila terpanggil saat `enroll` aktif).
+- **Pilihan perbaikan:** (A) Tambahkan penjaga `Boolean` / `AtomicBoolean` `sedangProsesDaftar` di `KasirViewModel` yang menolak `kembaliKePilihanAwal`, `pilihModeContoh`, dan `pilihModeToko` selama pendaftaran berjalan.
+- **Keputusan pemilik:** Ditunda dari PR #38 (penilaian adversarial akhir PR #38; kode tidak diubah pada langkah ini).
+- **Status:** Terbuka (tingkat risiko **Sedang**; wajib ditutup sebelum pilot / tugas `5.5`).
+
+## BUG-0054: Kolom `teksManual` dan `inputUrl` belum membatasi panjang teks saat mengetik atau menempel
+- **Gejala:** Validasi batas 1.024 byte di `ParserQrDaftar.parse()` dan validasi URL di `KlienSinkronHttps.validasiBaseUrlHttps()` baru berjalan saat tombol ditekan. Sebelum tombol ditekan, string sangat panjang yang ditempel pengguna tetap tersimpan di state memori UI (`teksManual` / `inputUrl`).
+- **Lokasi:** `android/app/src/main/java/id/ata/kasir/KasirViewModel.kt` (`perbaruiTeksManualQr`, `perbaruiInputUrlPulih`) dan `android/app/src/main/java/id/ata/kasir/LayarPendaftaran.kt`.
+- **Dampak:** **Rendah** (masukan tetap ditolak saat diperiksa; hanya berpotensi memakai memori UI lebih besar sesaat bila pengguna menempel teks raksasa).
+- **Pilihan perbaikan:** (A) Potong atau tolak teks melebihi batas wajar (mis. 1.024–2.048 karakter) di `perbaruiTeksManualQr` dan `perbaruiInputUrlPulih`.
+- **Keputusan pemilik:** Ditunda dari PR #38 (penilaian adversarial akhir PR #38; kode tidak diubah pada langkah ini).
+- **Status:** Terbuka (tingkat risiko **Rendah**; dapat ditutup saat pemolesan sebelum pilot / tugas `5.5`).
+
 ---
 
 ## Catatan keputusan lain (dibiarkan)
