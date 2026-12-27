@@ -1,0 +1,341 @@
+package id.ata.kasir
+
+import com.sun.net.httpserver.HttpExchange
+import com.sun.net.httpserver.HttpServer
+import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.URL
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+import uniffi.ata_ffi.FfiErrorUnduhJaringan
+
+class KlienSinkronHttpsTest {
+    private lateinit var server: HttpServer
+    private lateinit var baseUrlHttps: String
+    private val tenantId = ByteArray(16) { (it + 1).toByte() }
+    private val storeId = ByteArray(16) { (it + 0x21).toByte() }
+    private val deviceId = ByteArray(16) { (it + 0x41).toByte() }
+    private val prevHash = ByteArray(32) { 0x11.toByte() }
+    private val hash = ByteArray(32) { 0x22.toByte() }
+
+    private val handlerDownlink = AtomicReference<(HttpExchange) -> Unit> { ex ->
+        kirimBytes(ex, 200, "application/x-protobuf", byteArrayOf(1, 2, 3))
+    }
+    private val handlerStatus = AtomicReference<(HttpExchange) -> Unit> { ex ->
+        kirimJson(
+            ex,
+            200,
+            """{"device_id":"41424344-4546-4748-494a-4b4c4d4e4f50","status":"active","last_seq":7,"durable_seq":0}""",
+        )
+    }
+    private val handlerCommands = AtomicReference<(HttpExchange) -> Unit> { ex ->
+        kirimJson(ex, 200, """{"status":"ACCEPTED","last_seq":1,"durable_seq":0}""")
+    }
+
+    @Before
+    fun siapkanServer() {
+        server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = Executors.newCachedThreadPool()
+        server.createContext("/v1/sync/downlink") { handlerDownlink.get()(it) }
+        server.createContext("/v1/devices/status") { handlerStatus.get()(it) }
+        server.createContext("/v1/commands") { handlerCommands.get()(it) }
+        server.start()
+        baseUrlHttps = "https://127.0.0.1:${server.address.port}"
+    }
+
+    @After
+    fun matikanServer() {
+        server.stop(0)
+    }
+
+    private fun buatKlien(
+        timeoutSambungMs: Int = 2_000,
+        timeoutBacaMs: Int = 2_000,
+    ): KlienSinkronHttps = KlienSinkronHttps(
+        baseUrl = baseUrlHttps,
+        timeoutSambungMs = timeoutSambungMs,
+        timeoutBacaMs = timeoutBacaMs,
+        pembuatKoneksi = { url ->
+            // Alihkan ke HTTP loopback hanya di tes agar tidak perlu sertifikat self-signed.
+            val urlLokal = URL("http", "127.0.0.1", server.address.port, url.file)
+            urlLokal.openConnection() as HttpURLConnection
+        },
+    )
+
+    private fun permintaanContoh(): PermintaanKirimPerintah = PermintaanKirimPerintah(
+        header = byteArrayOf(0x0A, 0x0B),
+        body = byteArrayOf(0x0C, 0x0D),
+        prevHash = prevHash,
+        hash = hash,
+    )
+
+    @Test
+    fun menolak_url_bukan_https_dan_format_berbahaya() {
+        val tidakValid = listOf(
+            "",
+            "   ",
+            "http://example.com",
+            "ftp://example.com",
+            "https://",
+            "https://user:pass@example.com",
+            "https://example.com?foo=bar",
+            "https://example.com#frag",
+        )
+        for (url in tidakValid) {
+            try {
+                KlienSinkronHttps(url)
+                fail("URL harus ditolak: '$url'")
+            } catch (_: IllegalArgumentException) {
+                // Diharapkan.
+            }
+        }
+    }
+
+    @Test
+    fun downlink_sukses_mengembalikan_byte_dan_mengirim_query_uuid() {
+        val queryDiterima = AtomicReference<String>("")
+        val isi = byteArrayOf(0x08, 0x01, 0x12, 0x02, 0x7F, 0x00)
+        handlerDownlink.set { ex ->
+            queryDiterima.set(ex.requestURI.rawQuery ?: "")
+            kirimBytes(ex, 200, "application/x-protobuf", isi)
+        }
+
+        val hasil = buatKlien().unduhHalaman(tenantId, storeId, 12L, 200u)
+        assertArrayEquals(isi, hasil)
+        val query = queryDiterima.get()
+        assertTrue(query.contains("tenant_id=01020304-0506-0708-090a-0b0c0d0e0f10"))
+        assertTrue(query.contains("store_id=21222324-2526-2728-292a-2b2c2d2e2f30"))
+        assertTrue(query.contains("cursor=12"))
+        assertTrue(query.contains("limit=200"))
+    }
+
+    @Test
+    fun downlink_tepat_di_batas_berhasil_dan_batas_plus_satu_gagal() {
+        val batas = 1_048_576 + 1_024
+        val tepatBatas = ByteArray(batas) { (it % 251).toByte() }
+        handlerDownlink.set { ex ->
+            kirimBytes(ex, 200, "application/x-protobuf", tepatBatas)
+        }
+        val hasilTepat = buatKlien().unduhHalaman(tenantId, storeId, 0L, 200u)
+        assertEquals(batas, hasilTepat.size)
+        assertArrayEquals(tepatBatas, hasilTepat)
+
+        val lebihSatu = ByteArray(batas + 1) { 1 }
+        handlerDownlink.set { ex ->
+            kirimBytes(ex, 200, "application/x-protobuf", lebihSatu)
+        }
+        try {
+            buatKlien().unduhHalaman(tenantId, storeId, 0L, 200u)
+            fail("Balasan downlink batas + 1 byte wajib ditolak")
+        } catch (_: FfiErrorUnduhJaringan.Sementara) {
+            // Diharapkan.
+        }
+    }
+
+    @Test
+    fun timeout_baca_ditangani_di_semua_endpoint() {
+        val tunda: (HttpExchange) -> Unit = { ex ->
+            Thread.sleep(600)
+            kirimJson(ex, 200, """{"status":"ok"}""")
+        }
+        handlerDownlink.set(tunda)
+        handlerStatus.set(tunda)
+        handlerCommands.set(tunda)
+
+        val klien = buatKlien(timeoutSambungMs = 1_000, timeoutBacaMs = 150)
+
+        try {
+            klien.unduhHalaman(tenantId, storeId, 0L, 200u)
+            fail("downlink seharusnya timeout")
+        } catch (_: FfiErrorUnduhJaringan.Sementara) {
+            // Diharapkan.
+        }
+
+        try {
+            klien.tanyaStatus(tenantId, deviceId)
+            fail("tanyaStatus seharusnya timeout")
+        } catch (_: ErrorKirimJaringan.Timeout) {
+            // Diharapkan.
+        }
+
+        try {
+            klien.kirimPerintah(permintaanContoh())
+            fail("kirimPerintah seharusnya timeout")
+        } catch (_: ErrorKirimJaringan.Timeout) {
+            // Diharapkan.
+        }
+    }
+
+    @Test
+    fun http_503_dianggap_error_sementara_di_semua_endpoint() {
+        val kirim503: (HttpExchange) -> Unit = { ex ->
+            kirimJson(ex, 503, """{"error":"TEMPORARY_UNAVAILABLE"}""")
+        }
+        handlerDownlink.set(kirim503)
+        handlerStatus.set(kirim503)
+        handlerCommands.set(kirim503)
+
+        val klien = buatKlien()
+
+        try {
+            klien.unduhHalaman(tenantId, storeId, 0L, 200u)
+            fail("downlink 503 seharusnya gagal")
+        } catch (_: FfiErrorUnduhJaringan.Sementara) {
+            // Diharapkan.
+        }
+
+        try {
+            klien.tanyaStatus(tenantId, deviceId)
+            fail("tanyaStatus 503 seharusnya ServerSementara")
+        } catch (e: ErrorKirimJaringan.ServerSementara) {
+            assertEquals(503, e.httpCode)
+        }
+
+        try {
+            klien.kirimPerintah(permintaanContoh())
+            fail("kirimPerintah 503 seharusnya ServerSementara")
+        } catch (e: ErrorKirimJaringan.ServerSementara) {
+            assertEquals(503, e.httpCode)
+        }
+    }
+
+    @Test
+    fun redirect_302_ditolak_dan_tidak_diikuti() {
+        handlerDownlink.set { ex ->
+            ex.responseHeaders.add("Location", "http://127.0.0.1:${server.address.port}/lain")
+            ex.sendResponseHeaders(302, -1)
+            ex.close()
+        }
+        try {
+            buatKlien().unduhHalaman(tenantId, storeId, 0L, 200u)
+            fail("Redirect 302 wajib ditolak")
+        } catch (_: FfiErrorUnduhJaringan.Sementara) {
+            // Diharapkan.
+        }
+    }
+
+    @Test
+    fun tanya_status_sukses_dan_json_rusak() {
+        val status = buatKlien().tanyaStatus(tenantId, deviceId)
+        assertEquals("41424344-4546-4748-494a-4b4c4d4e4f50", status.deviceId)
+        assertEquals(StatusPerangkat.ACTIVE, status.status)
+        assertEquals(7uL, status.lastSeq)
+        assertEquals(0uL, status.durableSeq)
+
+        val jsonRusakList = listOf(
+            "{rusak",
+            """{"device_id":"x","status":"active","last_seq":1}""",
+            """{"device_id":"x","status":"unknown","last_seq":1,"durable_seq":0}""",
+            """{"device_id":"x","status":"active","last_seq":-1,"durable_seq":0}""",
+            """{"device_id":"x","status":"active","last_seq":"bukan_angka","durable_seq":0}""",
+        )
+        for (jsonRusak in jsonRusakList) {
+            handlerStatus.set { ex -> kirimJson(ex, 200, jsonRusak) }
+            try {
+                buatKlien().tanyaStatus(tenantId, deviceId)
+                fail("JSON status rusak harus ditolak: $jsonRusak")
+            } catch (_: ErrorKirimJaringan.BalasanRusak) {
+                // Diharapkan.
+            }
+        }
+    }
+
+    @Test
+    fun kirim_perintah_mengirim_json_hex_dan_memetakan_kode_http_sesuai_server() {
+        val metodeDiterima = AtomicReference<String>("")
+        val contentTypeDiterima = AtomicReference<String>("")
+        val bodyDiterima = AtomicReference<String>("")
+
+        val kasus = listOf(
+            Triple(200, """{"status":"ACCEPTED","last_seq":1,"durable_seq":0}""", StatusBalasanPerintah.ACCEPTED),
+            Triple(200, """{"status":"DUPLICATE","last_seq":1,"durable_seq":0}""", StatusBalasanPerintah.DUPLICATE),
+            Triple(409, """{"status":"GAP","last_seq":3,"durable_seq":0,"detail":"lompat"}""", StatusBalasanPerintah.GAP),
+            Triple(422, """{"status":"HASH_MISMATCH","last_seq":3,"durable_seq":0,"detail":"hash"}""", StatusBalasanPerintah.HASH_MISMATCH),
+            Triple(422, """{"status":"QUARANTINED","last_seq":3,"durable_seq":0,"detail":"rusak"}""", StatusBalasanPerintah.QUARANTINED),
+            Triple(403, """{"status":"DEVICE_REJECTED","last_seq":3,"durable_seq":0,"detail":"revoked"}""", StatusBalasanPerintah.DEVICE_REJECTED),
+            Triple(400, """{"status":"UNSUPPORTED_VERSION","last_seq":3,"durable_seq":0,"detail":"v99"}""", StatusBalasanPerintah.UNSUPPORTED_VERSION),
+        )
+
+        for ((httpCode, jsonBalasan, statusHarapan) in kasus) {
+            handlerCommands.set { ex ->
+                metodeDiterima.set(ex.requestMethod)
+                contentTypeDiterima.set(ex.requestHeaders.getFirst("Content-Type") ?: "")
+                bodyDiterima.set(ex.requestBody.readBytes().toString(StandardCharsets.UTF_8))
+                kirimJson(ex, httpCode, jsonBalasan)
+            }
+            val balasan = buatKlien().kirimPerintah(permintaanContoh())
+            assertEquals("POST", metodeDiterima.get())
+            assertTrue(contentTypeDiterima.get().startsWith("application/json"))
+            assertTrue(bodyDiterima.get().contains(""""header":"0a0b""""))
+            assertTrue(bodyDiterima.get().contains(""""body":"0c0d""""))
+            assertEquals(statusHarapan, balasan.status)
+        }
+    }
+
+    @Test
+    fun kirim_perintah_400_berisi_error_bukan_balasan_perintah() {
+        handlerCommands.set { ex ->
+            kirimJson(ex, 400, """{"error":"INVALID_REQUEST","detail":"hex tidak valid"}""")
+        }
+        try {
+            buatKlien().kirimPerintah(permintaanContoh())
+            fail("HTTP 400 dengan field error bukan balasan perintah")
+        } catch (e: ErrorKirimJaringan.PermintaanDitolak) {
+            assertEquals("INVALID_REQUEST", e.kodeError)
+        }
+    }
+
+    @Test
+    fun kirim_perintah_status_http_dan_isi_tidak_cocok_dianggap_balasan_rusak() {
+        val tidakCocok = listOf(
+            200 to """{"status":"GAP","last_seq":1,"durable_seq":0}""",
+            409 to """{"status":"ACCEPTED","last_seq":1,"durable_seq":0}""",
+            422 to """{"status":"DEVICE_REJECTED","last_seq":1,"durable_seq":0}""",
+            403 to """{"status":"QUARANTINED","last_seq":1,"durable_seq":0}""",
+            400 to """{"status":"ACCEPTED","last_seq":1,"durable_seq":0}""",
+            200 to """{"status":"ACCEPTED","last_seq":1}""",
+            200 to """{json-rusak""",
+            409 to """{"status":"GAP","last_seq":-1,"durable_seq":0}""",
+        )
+        for ((httpCode, body) in tidakCocok) {
+            handlerCommands.set { ex -> kirimJson(ex, httpCode, body) }
+            try {
+                buatKlien().kirimPerintah(permintaanContoh())
+                fail("Ketidakcocokan HTTP $httpCode dengan body $body wajib BalasanRusak")
+            } catch (_: ErrorKirimJaringan.BalasanRusak) {
+                // Diharapkan.
+            }
+        }
+    }
+
+    @Test
+    fun kirim_perintah_detail_null_atau_kosong_dibaca_sebagai_null() {
+        handlerCommands.set { ex ->
+            kirimJson(ex, 200, """{"status":"ACCEPTED","last_seq":5,"durable_seq":2}""")
+        }
+        val b = buatKlien().kirimPerintah(permintaanContoh())
+        assertEquals(5uL, b.lastSeq)
+        assertEquals(2uL, b.durableSeq)
+        assertNull(b.detail)
+    }
+
+    private fun kirimJson(ex: HttpExchange, code: Int, body: String) {
+        kirimBytes(ex, code, "application/json", body.toByteArray(StandardCharsets.UTF_8))
+    }
+
+    private fun kirimBytes(ex: HttpExchange, code: Int, contentType: String, bytes: ByteArray) {
+        ex.responseHeaders.add("Content-Type", contentType)
+        ex.sendResponseHeaders(code, bytes.size.toLong())
+        ex.responseBody.use { it.write(bytes) }
+        ex.close()
+    }
+}

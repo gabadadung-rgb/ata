@@ -55,4 +55,6 @@ dependencies {
     implementation("${libs.jna.get()}@aar")
 
     testImplementation(libs.junit)
+    // Hanya untuk unit test JVM agar org.json.JSONObject bukan stub android.jar; tidak masuk APK.
+    testImplementation(libs.org.json)
 }

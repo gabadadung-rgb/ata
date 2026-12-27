@@ -405,6 +405,22 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Keputusan pemilik:** Dicatat saja, **jangan diperbaiki sekarang**.
 - **Status:** Terbuka (opsional pada perapian tes berikutnya).
 
+## BUG-0047: Coba ulang unduh tidak dijadwalkan bila pencatatan error ke database gagal
+- **Gejala:** Pada `jalankan_pekerja_unduh`, `jadwal_berikut` hanya diisi dari nilai kembalian `inti.catat_error_unduh_dan_notif(...)` yang membaca hasil penulisan ke SQLite (`downlink_next_retry_at_ms`). Bila pencatatan error ke database lokal gagal (misalnya lock/error SQLite sementara), `jadwal_berikut` bernilai `None` sehingga pekerja unduh tidak menjadwalkan percobaan ulang otomatis.
+- **Lokasi:** `crates/ata-core/src/ui.rs` (`jalankan_pekerja_unduh`, baris 1047–1060).
+- **Dampak:** **Sedang** (unduhan otomatis bisa berhenti diam-diam sampai dipicu ulang oleh `onStart` atau pemicu berkala; tidak merusak transaksi lokal atau antrean kirim).
+- **Pilihan perbaikan:** (A) Jika pencatatan error ke DB gagal, tetap hitung jadwal backoff darurat di memori pekerja agar coba ulang tetap berjalan. (B) Tangani bersamaan dengan perbaikan pelaporan error DB pada `BUG-0028`.
+- **Keputusan pemilik:** Dicatat saja, **jangan diperbaiki sekarang**.
+- **Status:** Terbuka (tingkat risiko **Sedang**; wajib ditutup sebelum pilot / tugas `5.5`).
+
+## BUG-0048: Belum ada cara menjeda pekerja unduh saat aplikasi di latar
+- **Gejala:** Pekerja unduh latar (`jalankan_pekerja_unduh`) terus menunggu `jadwal_bangun_ms` lewat `Condvar::wait_timeout` dan tetap menjalankan percobaan ulang otomatis selama objek `MesinKasir` hidup, belum ada API untuk menjeda/mengaktifkan kembali saat aplikasi Android berada di latar belakang (`onStop`/`onStart`).
+- **Lokasi:** `crates/ata-core/src/ui.rs` (`jalankan_pekerja_unduh`, `KoordUnduh`, `picu_unduh_dengan_pemicu`).
+- **Dampak:** **Rendah** (berpotensi boros baterai dan kuota internet di latar belakang; tidak merusak uang, stok, atau data).
+- **Pilihan perbaikan:** (A) Tambahkan kontrol jeda/lanjut (`jeda_unduh` / `lanjutkan_unduh`) yang dipanggil dari `MainActivity.onStop()`/`onStart()`. (B) Biarkan hidup bila pengujian Android di `4.2b.4` menunjukkan dampaknya kecil.
+- **Keputusan pemilik:** Dicatat saja, **jangan diperbaiki sekarang**.
+- **Status:** Terbuka (tingkat risiko **Rendah**; diputuskan di tugas `4.2b.4`).
+
 ---
 
 ## Catatan keputusan lain (dibiarkan)

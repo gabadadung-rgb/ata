@@ -1,0 +1,479 @@
+package id.ata.kasir
+
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.math.BigInteger
+import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
+import java.net.URI
+import java.net.URL
+import java.nio.charset.StandardCharsets
+import javax.net.ssl.HttpsURLConnection
+import org.json.JSONException
+import org.json.JSONObject
+import uniffi.ata_ffi.FfiErrorUnduhJaringan
+import uniffi.ata_ffi.FfiPengunduhSinkron
+
+/** Status balasan `POST /v1/commands` sesuai teknis bagian 2.4 dan `ata-server/src/handler.rs`. */
+enum class StatusBalasanPerintah {
+    ACCEPTED,
+    DUPLICATE,
+    GAP,
+    HASH_MISMATCH,
+    QUARANTINED,
+    DEVICE_REJECTED,
+    UNSUPPORTED_VERSION,
+}
+
+/** Status perangkat dari `GET /v1/devices/status`. */
+enum class StatusPerangkat {
+    ACTIVE,
+    DRAINING,
+    REVOKED,
+    LOST,
+}
+
+/** Muatan biner mentah untuk `POST /v1/commands` (akan diserialisasi sebagai hex JSON). */
+class PermintaanKirimPerintah(
+    val header: ByteArray,
+    val body: ByteArray,
+    val prevHash: ByteArray,
+    val hash: ByteArray,
+)
+
+/** Balasan terverifikasi dari `POST /v1/commands`. */
+data class BalasanKirimPerintah(
+    val status: StatusBalasanPerintah,
+    val lastSeq: ULong,
+    val durableSeq: ULong,
+    val detail: String?,
+)
+
+/** Balasan baca-saja dari `GET /v1/devices/status`. */
+data class BalasanStatusPerangkat(
+    val deviceId: String,
+    val status: StatusPerangkat,
+    val lastSeq: ULong,
+    val durableSeq: ULong,
+)
+
+/** Kesalahan jaringan/protokol untuk pemanggilan arah naik. */
+sealed class ErrorKirimJaringan(
+    message: String,
+    cause: Throwable? = null,
+) : RuntimeException(message, cause) {
+    class Timeout(message: String, cause: Throwable? = null) : ErrorKirimJaringan(message, cause)
+    class ServerSementara(message: String, val httpCode: Int) : ErrorKirimJaringan(message)
+    class Jaringan(message: String, cause: Throwable? = null) : ErrorKirimJaringan(message, cause)
+    class PermintaanDitolak(message: String, val kodeError: String) : ErrorKirimJaringan(message)
+    class BalasanRusak(message: String, cause: Throwable? = null) : ErrorKirimJaringan(message, cause)
+}
+
+/**
+ * Klien HTTP(S) dasar Android memakai `HttpsURLConnection` bawaan platform (tanpa library jaringan baru).
+ *
+ * - Mematuhi timeout wajib `ADR-0023` (`5_000 ms` sambung, `10_000 ms` baca).
+ * - Mengimplementasikan `FfiPengunduhSinkron` (`GET /v1/sync/downlink`).
+ * - Menyediakan `tanyaStatus` dan `kirimPerintah` siap pakai untuk disambungkan di `4.2b.4`
+ *   begitu `FfiPengirimSinkron` diekspor oleh `ata-ffi`.
+ */
+class KlienSinkronHttps internal constructor(
+    baseUrl: String,
+    private val timeoutSambungMs: Int,
+    private val timeoutBacaMs: Int,
+    private val pembuatKoneksi: (URL) -> HttpURLConnection,
+) : FfiPengunduhSinkron {
+
+    constructor(
+        baseUrl: String,
+        timeoutSambungMs: Int = TIMEOUT_SAMBUNG_MS,
+        timeoutBacaMs: Int = TIMEOUT_BACA_MS,
+    ) : this(
+        baseUrl = baseUrl,
+        timeoutSambungMs = timeoutSambungMs,
+        timeoutBacaMs = timeoutBacaMs,
+        pembuatKoneksi = ::bukaKoneksiHttps,
+    )
+
+    private val baseUrlBersih: String
+
+    init {
+        require(timeoutSambungMs > 0) { "timeoutSambungMs wajib > 0" }
+        require(timeoutBacaMs > 0) { "timeoutBacaMs wajib > 0" }
+        baseUrlBersih = validasiBaseUrlHttps(baseUrl)
+    }
+
+    override fun unduhHalaman(
+        tenantId: ByteArray,
+        storeId: ByteArray,
+        cursor: Long,
+        limit: UInt,
+    ): ByteArray {
+        val tenantUuid = formatUuidDariBytes(tenantId)
+            ?: throw FfiErrorUnduhJaringan.Sementara("tenant_id wajib 16 byte")
+        val storeUuid = formatUuidDariBytes(storeId)
+            ?: throw FfiErrorUnduhJaringan.Sementara("store_id wajib 16 byte")
+        if (cursor < 0L) {
+            throw FfiErrorUnduhJaringan.Sementara("cursor tidak boleh negatif")
+        }
+        if (limit == 0u || limit > BATAS_MAKS_LIMIT_DOWNLINK) {
+            throw FfiErrorUnduhJaringan.Sementara("limit wajib 1..=1000")
+        }
+
+        val url = URL(
+            "$baseUrlBersih/v1/sync/downlink?tenant_id=$tenantUuid&store_id=$storeUuid&cursor=$cursor&limit=$limit",
+        )
+        val conn = siapkanKoneksi(url, "GET")
+        try {
+            val statusCode = conn.responseCode
+            if (statusCode != HttpURLConnection.HTTP_OK) {
+                throw FfiErrorUnduhJaringan.Sementara("server unduh membalas HTTP $statusCode")
+            }
+            val contentLength = conn.contentLengthLong
+            if (contentLength > BATAS_MAKS_BYTE_DOWNLINK.toLong()) {
+                throw FfiErrorUnduhJaringan.Sementara("ukuran paket unduh melebihi batas")
+            }
+            val stream = conn.inputStream
+                ?: throw FfiErrorUnduhJaringan.Sementara("balasan unduh kosong")
+            return stream.use { bacaDenganBatas(it, BATAS_MAKS_BYTE_DOWNLINK) }
+        } catch (e: FfiErrorUnduhJaringan.Sementara) {
+            throw e
+        } catch (e: SocketTimeoutException) {
+            throw FfiErrorUnduhJaringan.Sementara("timeout unduh: ${e.message ?: "habis waktu"}")
+        } catch (e: BatasUkuranTerlampaui) {
+            throw FfiErrorUnduhJaringan.Sementara("ukuran paket unduh melebihi batas")
+        } catch (e: IOException) {
+            throw FfiErrorUnduhJaringan.Sementara("gangguan jaringan unduh")
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** Memanggil `GET /v1/devices/status` untuk membaca `status`, `last_seq`, dan `durable_seq`. */
+    fun tanyaStatus(
+        tenantId: ByteArray,
+        deviceId: ByteArray,
+    ): BalasanStatusPerangkat {
+        val tenantUuid = formatUuidDariBytes(tenantId)
+            ?: throw ErrorKirimJaringan.PermintaanDitolak("tenant_id wajib 16 byte", "INVALID_TENANT_ID")
+        val deviceUuid = formatUuidDariBytes(deviceId)
+            ?: throw ErrorKirimJaringan.PermintaanDitolak("device_id wajib 16 byte", "INVALID_DEVICE_ID")
+
+        val url = URL("$baseUrlBersih/v1/devices/status?tenant_id=$tenantUuid&device_id=$deviceUuid")
+        val conn = siapkanKoneksi(url, "GET")
+        try {
+            val code = conn.responseCode
+            if (code in 300..399) {
+                throw ErrorKirimJaringan.Jaringan("redirect HTTP $code ditolak")
+            }
+            if (code == 429 || code in 500..599) {
+                throw ErrorKirimJaringan.ServerSementara("server status membalas HTTP $code", code)
+            }
+            if (code == HttpURLConnection.HTTP_BAD_REQUEST || code == HttpURLConnection.HTTP_NOT_FOUND) {
+                val objError = bacaJsonAman(conn.errorStream)
+                val kodeError = objError?.optString("error", "")?.takeIf { it.isNotBlank() }
+                    ?: "HTTP_$code"
+                throw ErrorKirimJaringan.PermintaanDitolak("permintaan status ditolak (HTTP $code)", kodeError)
+            }
+            if (code != HttpURLConnection.HTTP_OK) {
+                throw ErrorKirimJaringan.BalasanRusak("kode HTTP status tidak dikenali: $code")
+            }
+
+            val obj = parseObjekJson(bacaTeksTerbatas(conn.inputStream, BATAS_MAKS_BYTE_JSON))
+            val devId = bacaStringWajib(obj, "device_id")
+            val statusStr = bacaStringWajib(obj, "status")
+            val status = when (statusStr) {
+                "active" -> StatusPerangkat.ACTIVE
+                "draining" -> StatusPerangkat.DRAINING
+                "revoked" -> StatusPerangkat.REVOKED
+                "lost" -> StatusPerangkat.LOST
+                else -> throw ErrorKirimJaringan.BalasanRusak("status perangkat tidak dikenali")
+            }
+            val lastSeq = bacaULongWajib(obj, "last_seq")
+            val durableSeq = bacaULongWajib(obj, "durable_seq")
+            return BalasanStatusPerangkat(
+                deviceId = devId,
+                status = status,
+                lastSeq = lastSeq,
+                durableSeq = durableSeq,
+            )
+        } catch (e: ErrorKirimJaringan) {
+            throw e
+        } catch (e: SocketTimeoutException) {
+            throw ErrorKirimJaringan.Timeout("timeout tanya status", e)
+        } catch (e: BatasUkuranTerlampaui) {
+            throw ErrorKirimJaringan.BalasanRusak("balasan status melebihi batas ukuran", e)
+        } catch (e: IOException) {
+            throw ErrorKirimJaringan.Jaringan("gangguan jaringan tanya status", e)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** Memanggil `POST /v1/commands` dengan isi hex JSON dan memvalidasi kecocokan kode HTTP vs status. */
+    fun kirimPerintah(request: PermintaanKirimPerintah): BalasanKirimPerintah {
+        val payloadJson = JSONObject()
+            .put("header", keHexKecil(request.header))
+            .put("body", keHexKecil(request.body))
+            .put("prev_hash", keHexKecil(request.prevHash))
+            .put("hash", keHexKecil(request.hash))
+            .toString()
+            .toByteArray(StandardCharsets.UTF_8)
+
+        val url = URL("$baseUrlBersih/v1/commands")
+        val conn = siapkanKoneksi(url, "POST")
+        conn.doOutput = true
+        conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        conn.setFixedLengthStreamingMode(payloadJson.size)
+
+        try {
+            conn.outputStream.use { it.write(payloadJson) }
+
+            val code = conn.responseCode
+            if (code in 300..399) {
+                throw ErrorKirimJaringan.Jaringan("redirect HTTP $code ditolak")
+            }
+            if (code == 429 || code in 500..599) {
+                throw ErrorKirimJaringan.ServerSementara("server perintah membalas HTTP $code", code)
+            }
+
+            val stream = when (code) {
+                HttpURLConnection.HTTP_OK -> conn.inputStream
+                HttpURLConnection.HTTP_CONFLICT,
+                HTTP_UNPROCESSABLE_ENTITY,
+                HttpURLConnection.HTTP_FORBIDDEN,
+                HttpURLConnection.HTTP_BAD_REQUEST,
+                -> conn.errorStream
+                else -> throw ErrorKirimJaringan.BalasanRusak("kode HTTP perintah tidak dikenali: $code")
+            }
+
+            val obj = parseObjekJson(bacaTeksTerbatas(stream, BATAS_MAKS_BYTE_JSON))
+
+            // Pada HTTP 400, respons dengan field "error" (tanpa "status") bukan balasan perintah.
+            if (code == HttpURLConnection.HTTP_BAD_REQUEST && obj.has("error") && !obj.has("status")) {
+                val kodeError = obj.optString("error", "").takeIf { it.isNotBlank() }
+                    ?: "INVALID_REQUEST"
+                val detail = obj.optString("detail", "")
+                val pesan = if (detail.isNotBlank()) "$kodeError: $detail" else kodeError
+                throw ErrorKirimJaringan.PermintaanDitolak(pesan, kodeError)
+            }
+
+            val status = parseStatusBalasan(bacaStringWajib(obj, "status"))
+            pastikanStatusCocokDenganHttp(code, status)
+            val lastSeq = bacaULongWajib(obj, "last_seq")
+            val durableSeq = bacaULongWajib(obj, "durable_seq")
+            val detail = bacaStringOpsional(obj, "detail")
+
+            return BalasanKirimPerintah(
+                status = status,
+                lastSeq = lastSeq,
+                durableSeq = durableSeq,
+                detail = detail,
+            )
+        } catch (e: ErrorKirimJaringan) {
+            throw e
+        } catch (e: SocketTimeoutException) {
+            throw ErrorKirimJaringan.Timeout("timeout kirim perintah", e)
+        } catch (e: BatasUkuranTerlampaui) {
+            throw ErrorKirimJaringan.BalasanRusak("balasan perintah melebihi batas ukuran", e)
+        } catch (e: IOException) {
+            throw ErrorKirimJaringan.Jaringan("gangguan jaringan kirim perintah", e)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun siapkanKoneksi(url: URL, method: String): HttpURLConnection {
+        val conn = pembuatKoneksi(url)
+        conn.requestMethod = method
+        conn.connectTimeout = timeoutSambungMs
+        conn.readTimeout = timeoutBacaMs
+        conn.instanceFollowRedirects = false
+        conn.useCaches = false
+        return conn
+    }
+
+    private fun pastikanStatusCocokDenganHttp(code: Int, status: StatusBalasanPerintah) {
+        val cocok = when (code) {
+            HttpURLConnection.HTTP_OK ->
+                status == StatusBalasanPerintah.ACCEPTED || status == StatusBalasanPerintah.DUPLICATE
+            HttpURLConnection.HTTP_CONFLICT ->
+                status == StatusBalasanPerintah.GAP
+            HTTP_UNPROCESSABLE_ENTITY ->
+                status == StatusBalasanPerintah.HASH_MISMATCH || status == StatusBalasanPerintah.QUARANTINED
+            HttpURLConnection.HTTP_FORBIDDEN ->
+                status == StatusBalasanPerintah.DEVICE_REJECTED
+            HttpURLConnection.HTTP_BAD_REQUEST ->
+                status == StatusBalasanPerintah.UNSUPPORTED_VERSION
+            else -> false
+        }
+        if (!cocok) {
+            throw ErrorKirimJaringan.BalasanRusak(
+                "status balasan ${status.name} tidak cocok dengan HTTP $code",
+            )
+        }
+    }
+
+    private fun parseStatusBalasan(nilai: String): StatusBalasanPerintah = when (nilai) {
+        "ACCEPTED" -> StatusBalasanPerintah.ACCEPTED
+        "DUPLICATE" -> StatusBalasanPerintah.DUPLICATE
+        "GAP" -> StatusBalasanPerintah.GAP
+        "HASH_MISMATCH" -> StatusBalasanPerintah.HASH_MISMATCH
+        "QUARANTINED" -> StatusBalasanPerintah.QUARANTINED
+        "DEVICE_REJECTED" -> StatusBalasanPerintah.DEVICE_REJECTED
+        "UNSUPPORTED_VERSION" -> StatusBalasanPerintah.UNSUPPORTED_VERSION
+        else -> throw ErrorKirimJaringan.BalasanRusak("status balasan tidak dikenali")
+    }
+
+    private fun bacaJsonAman(stream: InputStream?): JSONObject? {
+        if (stream == null) return null
+        return try {
+            parseObjekJson(bacaTeksTerbatas(stream, BATAS_MAKS_BYTE_JSON))
+        } catch (_: RuntimeException) {
+            null
+        } catch (_: IOException) {
+            null
+        }
+    }
+
+    private fun bacaTeksTerbatas(stream: InputStream?, batasByte: Int): String {
+        if (stream == null) {
+            throw ErrorKirimJaringan.BalasanRusak("isi balasan kosong")
+        }
+        val bytes = stream.use { bacaDenganBatas(it, batasByte) }
+        return String(bytes, StandardCharsets.UTF_8)
+    }
+
+    private fun parseObjekJson(teks: String): JSONObject {
+        val bersih = teks.trim()
+        if (!bersih.startsWith("{") || !bersih.endsWith("}")) {
+            throw ErrorKirimJaringan.BalasanRusak("balasan bukan objek JSON valid")
+        }
+        return try {
+            JSONObject(bersih)
+        } catch (e: JSONException) {
+            throw ErrorKirimJaringan.BalasanRusak("format JSON balasan rusak", e)
+        }
+    }
+
+    private fun bacaStringWajib(obj: JSONObject, nama: String): String {
+        if (!obj.has(nama) || obj.isNull(nama)) {
+            throw ErrorKirimJaringan.BalasanRusak("field '$nama' hilang atau null")
+        }
+        val nilai = obj.opt(nama)
+        if (nilai !is String || nilai.isBlank()) {
+            throw ErrorKirimJaringan.BalasanRusak("field '$nama' wajib string tidak kosong")
+        }
+        return nilai
+    }
+
+    private fun bacaStringOpsional(obj: JSONObject, nama: String): String? {
+        if (!obj.has(nama) || obj.isNull(nama)) return null
+        val nilai = obj.opt(nama)
+        if (nilai !is String) {
+            throw ErrorKirimJaringan.BalasanRusak("field '$nama' wajib string atau null")
+        }
+        return nilai.takeIf { it.isNotEmpty() }
+    }
+
+    private fun bacaULongWajib(obj: JSONObject, nama: String): ULong {
+        if (!obj.has(nama) || obj.isNull(nama)) {
+            throw ErrorKirimJaringan.BalasanRusak("field '$nama' hilang atau null")
+        }
+        val mentah = obj.opt(nama)
+        val bigInt = when (mentah) {
+            is Int -> BigInteger.valueOf(mentah.toLong())
+            is Long -> BigInteger.valueOf(mentah)
+            is BigInteger -> mentah
+            else -> throw ErrorKirimJaringan.BalasanRusak("field '$nama' wajib bilangan bulat")
+        }
+        if (bigInt.signum() < 0 || bigInt > BATAS_MAKS_ULONG) {
+            throw ErrorKirimJaringan.BalasanRusak("field '$nama' di luar rentang uint64")
+        }
+        return bigInt.toLong().toULong()
+    }
+
+    private class BatasUkuranTerlampaui : IOException("balasan melebihi batas ukuran")
+
+    companion object {
+        const val TIMEOUT_SAMBUNG_MS: Int = 5_000
+        const val TIMEOUT_BACA_MS: Int = 10_000
+        const val BATAS_MAKS_BYTE_DOWNLINK: Int = 1_048_576 + 1_024
+        const val BATAS_MAKS_BYTE_JSON: Int = 65_536
+        val BATAS_MAKS_LIMIT_DOWNLINK: UInt = 1_000u
+
+        private const val HTTP_UNPROCESSABLE_ENTITY: Int = 422
+        private const val UKURAN_BUFFER_BACA: Int = 8_192
+        private val BATAS_MAKS_ULONG: BigInteger = BigInteger("18446744073709551615")
+        private val KARAKTER_HEX = "0123456789abcdef".toCharArray()
+
+        private fun bukaKoneksiHttps(url: URL): HttpURLConnection {
+            val koneksi = url.openConnection()
+            if (koneksi !is HttpsURLConnection) {
+                throw IOException("koneksi wajib menggunakan HTTPS")
+            }
+            return koneksi
+        }
+
+        internal fun validasiBaseUrlHttps(raw: String): String {
+            val nilai = raw.trim()
+            require(nilai.isNotEmpty()) { "baseUrl tidak boleh kosong" }
+            require(nilai.none { it.isISOControl() || it.isWhitespace() }) {
+                "baseUrl mengandung karakter tidak valid"
+            }
+            val uri = try {
+                URI(nilai)
+            } catch (e: Exception) {
+                throw IllegalArgumentException("format baseUrl tidak valid", e)
+            }
+            require(uri.scheme != null && uri.scheme.equals("https", ignoreCase = true)) {
+                "baseUrl wajib menggunakan https://"
+            }
+            require(!uri.host.isNullOrBlank()) { "baseUrl wajib memiliki host" }
+            require(uri.rawUserInfo == null) { "baseUrl tidak boleh memuat kredensial" }
+            require(uri.rawQuery == null) { "baseUrl tidak boleh memuat query" }
+            require(uri.rawFragment == null) { "baseUrl tidak boleh memuat fragment" }
+            return nilai.trimEnd('/')
+        }
+
+        internal fun bacaDenganBatas(stream: InputStream, batasByte: Int): ByteArray {
+            val out = ByteArrayOutputStream(minOf(batasByte, UKURAN_BUFFER_BACA))
+            val buf = ByteArray(UKURAN_BUFFER_BACA)
+            var total = 0
+            while (true) {
+                val sisa = (batasByte + 1) - total
+                val jumlah = stream.read(buf, 0, minOf(buf.size, sisa))
+                if (jumlah < 0) break
+                total += jumlah
+                if (total > batasByte) {
+                    throw BatasUkuranTerlampaui()
+                }
+                out.write(buf, 0, jumlah)
+            }
+            return out.toByteArray()
+        }
+
+        internal fun formatUuidDariBytes(bytes: ByteArray): String? {
+            if (bytes.size != 16) return null
+            val sb = StringBuilder(36)
+            for (i in 0 until 16) {
+                if (i == 4 || i == 6 || i == 8 || i == 10) sb.append('-')
+                val v = bytes[i].toInt() and 0xFF
+                sb.append(KARAKTER_HEX[v ushr 4])
+                sb.append(KARAKTER_HEX[v and 0x0F])
+            }
+            return sb.toString()
+        }
+
+        internal fun keHexKecil(bytes: ByteArray): String {
+            val hasil = CharArray(bytes.size * 2)
+            for (i in bytes.indices) {
+                val v = bytes[i].toInt() and 0xFF
+                hasil[i * 2] = KARAKTER_HEX[v ushr 4]
+                hasil[i * 2 + 1] = KARAKTER_HEX[v and 0x0F]
+            }
+            return String(hasil)
+        }
+    }
+}
