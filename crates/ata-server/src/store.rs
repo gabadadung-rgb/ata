@@ -119,6 +119,10 @@ impl StorePg {
         Self { pool }
     }
 
+    pub(crate) fn pool(&self) -> &Pool {
+        &self.pool
+    }
+
     /// Membaca status perangkat (`status`, `last_seq`, `durable_seq`) secara baca-saja
     /// di bawah peran `ata_app` dan `set_config('app.tenant_id', $1, true)` (*fail-closed*).
     pub async fn status_perangkat(
