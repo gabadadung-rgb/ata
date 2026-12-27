@@ -61,6 +61,11 @@ sealed interface UiKasirState {
  */
 internal object PengaturStateLayarKasir {
     const val PESAN_KODE_TIDAK_DIKENALI: String = "Kode tidak dikenali. Minta kode baru."
+    const val LABEL_STATUS_KIRIM_DATA: String = "Status kirim data"
+    const val PESAN_PENGIRIMAN_BERHENTI: String =
+        "Pengiriman data berhenti. Anda tetap bisa berjualan; catatan belum terkirim tetap aman."
+    const val PESAN_DATA_BELUM_DIBUKA_AMAN: String =
+        "Data di HP belum dapat dibuka dengan aman. Data lama tidak diubah atau dihapus."
 
     fun bolehKembaliKePilihanAwal(
         isDebugBuild: Boolean,

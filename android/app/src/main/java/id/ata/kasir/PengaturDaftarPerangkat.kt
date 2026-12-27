@@ -165,19 +165,19 @@ class PengaturDaftarPerangkat(
         }
         if (!deviceRegistered) {
             return HasilPulihkanUrlServer.Gagal(
-                "Perangkat belum terdaftar. Gunakan pendaftaran QR atau teks dari admin.",
+                "HP belum terdaftar. Gunakan kode dari tim Ata.",
             )
         }
         if (initialSyncDone) {
             return HasilPulihkanUrlServer.Gagal(
-                "Isi ulang alamat server hanya diizinkan sebelum unduhan awal selesai.",
+                "Isi ulang alamat pusat Ata hanya diizinkan sebelum unduhan awal selesai.",
             )
         }
         val urlValid = try {
             KlienSinkronHttps.validasiBaseUrlHttps(urlMentah)
         } catch (_: IllegalArgumentException) {
             return HasilPulihkanUrlServer.Gagal(
-                "Alamat toko belum benar. Pastikan diawali https://.",
+                "Alamat pusat Ata belum benar. Pastikan diawali https://.",
             )
         }
         return try {
@@ -190,7 +190,7 @@ class PengaturDaftarPerangkat(
             HasilPulihkanUrlServer.Berhasil(urlValid)
         } catch (_: Throwable) {
             HasilPulihkanUrlServer.Gagal(
-                "Gagal menyimpan alamat server atau menyiapkan koneksi. Data toko tetap aman; periksa penyimpanan lalu coba lagi.",
+                "Gagal menyimpan alamat pusat Ata atau menyiapkan koneksi. Data toko tetap aman; periksa penyimpanan lalu coba lagi.",
             )
         }
     }
@@ -237,7 +237,7 @@ class PengaturDaftarPerangkat(
             penyimpanDb.statusPerangkat().first
         } catch (_: Throwable) {
             return HasilDaftarPerangkat.GagalBolehUlangQr(
-                "Gagal membaca status perangkat lokal. Anda dapat mencoba ulang QR yang sama.",
+                "Gagal membaca status HP ini. Anda bisa mencoba lagi dengan kode yang sama.",
             )
         }
         if (sudahTerdaftar) {
@@ -272,7 +272,7 @@ class PengaturDaftarPerangkat(
                 )
             } else {
                 HasilDaftarPerangkat.GagalMintaKodeBaru(
-                    "Gagal menyiapkan pendaftaran. Periksa ruang penyimpanan HP, lalu minta kode baru dari admin toko.",
+                    "Gagal menyiapkan pendaftaran. Periksa ruang penyimpanan HP, lalu minta kode baru dari tim Ata.",
                 )
             }
         } finally {
@@ -291,7 +291,7 @@ class PengaturDaftarPerangkat(
         } catch (e: ErrorDaftar.PastiBelumTerkirim) {
             return hasilGagalKembaliBelum(
                 url = qr.serverUrl,
-                pesanJikaBelum = "Tidak dapat terhubung ke toko. Kode yang sama masih boleh dicoba lagi.",
+                pesanJikaBelum = "Tidak dapat terhubung ke pusat Ata. Kode yang sama masih boleh dicoba lagi.",
                 bolehUlangQr = true,
             )
         } catch (e: ErrorDaftar.PermintaanTidakValid) {
@@ -309,57 +309,57 @@ class PengaturDaftarPerangkat(
         } catch (_: ErrorDaftar.KodeTidakDitemukan) {
             return hasilGagalKembaliBelum(
                 url = qr.serverUrl,
-                pesanJikaBelum = "Kode tidak ditemukan. Minta kode baru dari admin toko.",
+                pesanJikaBelum = "Kode tidak ditemukan. Minta kode baru dari tim Ata.",
                 bolehUlangQr = false,
             )
         } catch (_: ErrorDaftar.KodeSudahDipakai) {
             return hasilGagalKembaliBelum(
                 url = qr.serverUrl,
-                pesanJikaBelum = "Kode sudah pernah dipakai. Minta kode baru dari admin toko.",
+                pesanJikaBelum = "Kode sudah pernah dipakai. Minta kode baru dari tim Ata.",
                 bolehUlangQr = false,
             )
         } catch (_: ErrorDaftar.KonflikPerangkat) {
             return hasilGagalKembaliBelum(
                 url = qr.serverUrl,
-                pesanJikaBelum = "Data HP ini bentrok dengan perangkat lain. Minta kode baru dari admin toko.",
+                pesanJikaBelum = "Data HP ini bentrok dengan perangkat lain. Minta kode baru dari tim Ata.",
                 bolehUlangQr = false,
             )
         } catch (_: ErrorDaftar.KodeKedaluwarsa) {
             return hasilGagalKembaliBelum(
                 url = qr.serverUrl,
-                pesanJikaBelum = "Kode sudah habis masa berlakunya. Minta kode baru dari admin toko.",
+                pesanJikaBelum = "Kode sudah habis masa berlakunya. Minta kode baru dari tim Ata.",
                 bolehUlangQr = false,
             )
         } catch (_: ErrorDaftar.KodeDicabut) {
             return hasilGagalKembaliBelum(
                 url = qr.serverUrl,
-                pesanJikaBelum = "Kode sudah dibatalkan. Minta kode baru dari admin toko.",
+                pesanJikaBelum = "Kode sudah dibatalkan. Minta kode baru dari tim Ata.",
                 bolehUlangQr = false,
             )
         } catch (_: ErrorDaftar.TidakPasti) {
             // Tidak pasti apakah server sudah mengonsumsi kode -> status tetap MENDAFTAR.
             return HasilDaftarPerangkat.GagalMintaKodeBaru(
-                "Koneksi terputus atau habis waktu. Demi keamanan, minta kode daftar baru dari admin.",
+                "Koneksi terputus atau habis waktu. Demi keamanan, minta kode baru dari tim Ata.",
             )
         } catch (_: ErrorDaftar.ServerSementara) {
             // 5xx: server bisa saja sudah commit sebelum gagal membalas -> status tetap MENDAFTAR.
             return HasilDaftarPerangkat.GagalMintaKodeBaru(
-                "Server sedang bermasalah. Demi keamanan, minta kode daftar baru dari admin.",
+                "Pusat Ata sedang bermasalah. Demi keamanan, minta kode baru dari tim Ata.",
             )
         } catch (_: ErrorDaftar.BalasanRusak) {
             // Balasan rusak: status tetap MENDAFTAR.
             return HasilDaftarPerangkat.GagalMintaKodeBaru(
-                "Balasan server tidak dapat dibaca. Demi keamanan, minta kode daftar baru dari admin.",
+                "Balasan dari pusat Ata tidak dapat dibaca. Demi keamanan, minta kode baru dari tim Ata.",
             )
         }
 
         val storeBytes = KlienSinkronHttps.parseUuidKeBytes(balasan.storeId)
             ?: return HasilDaftarPerangkat.GagalMintaKodeBaru(
-                "Data toko dari server tidak valid. Demi keamanan, minta kode daftar baru dari admin.",
+                "Data toko dari pusat Ata tidak valid. Demi keamanan, minta kode baru dari tim Ata.",
             )
         val deviceBytes = KlienSinkronHttps.parseUuidKeBytes(balasan.deviceId)
             ?: return HasilDaftarPerangkat.GagalMintaKodeBaru(
-                "Data perangkat dari server tidak valid. Demi keamanan, minta kode daftar baru dari admin.",
+                "Data HP dari pusat Ata tidak valid. Demi keamanan, minta kode baru dari tim Ata.",
             )
 
         try {
@@ -375,7 +375,7 @@ class PengaturDaftarPerangkat(
         } catch (_: Throwable) {
             // 201 sudah diterima tetapi simpan DB gagal -> status tetap MENDAFTAR.
             return HasilDaftarPerangkat.GagalMintaKodeBaru(
-                "Gagal menyimpan identitas perangkat. Demi keamanan, minta kode daftar baru dari admin.",
+                "Gagal menyimpan pendaftaran di HP. Demi keamanan, minta kode baru dari tim Ata.",
             )
         }
 
@@ -404,11 +404,11 @@ class PengaturDaftarPerangkat(
         } else {
             val pesan = when {
                 !statusTersimpan && !klienTerpasang ->
-                    "Perangkat sudah terdaftar, tetapi status lokal dan koneksi sinkron gagal disiapkan. Jangan minta kode baru; buka ulang aplikasi."
+                    "HP sudah terdaftar, tetapi status dan koneksi kirim data gagal disiapkan. Jangan minta kode baru; buka ulang aplikasi."
                 !statusTersimpan ->
-                    "Perangkat sudah terdaftar, tetapi gagal menyimpan file status lokal. Jangan minta kode baru; periksa penyimpanan lalu buka ulang aplikasi."
+                    "HP sudah terdaftar, tetapi gagal menyimpan status di HP. Jangan minta kode baru; periksa ruang penyimpanan lalu buka ulang aplikasi."
                 else ->
-                    "Perangkat sudah terdaftar, tetapi koneksi sinkron gagal dipasang. Jangan minta kode baru; buka ulang aplikasi."
+                    "HP sudah terdaftar, tetapi koneksi kirim data gagal dipasang. Jangan minta kode baru; buka ulang aplikasi."
             }
             HasilDaftarPerangkat.BerhasilDenganPeringatan(
                 balasan = balasan,

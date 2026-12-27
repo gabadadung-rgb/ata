@@ -386,7 +386,7 @@ class KasirViewModel(
                 }
                 KeputusanAwalPendaftaran.ERROR_STATUS_ATAU_URL_HILANG -> {
                     val pesan = if (viewState.sync.deviceRegistered) {
-                        "Alamat toko tidak ditemukan. Data toko tetap aman dan tidak dihapus."
+                        "Alamat pusat Ata tidak ditemukan. Data toko tetap aman dan tidak dihapus."
                     } else {
                         "Pengaturan pendaftaran perlu diperbarui. Data di HP tidak dihapus."
                     }
@@ -562,7 +562,7 @@ class KasirViewModel(
         val hasilValid = try {
             Result.success(KlienSinkronHttps.validasiBaseUrlHttps(saatIni.inputUrl))
         } catch (_: IllegalArgumentException) {
-            Result.failure(IllegalArgumentException("Alamat toko belum benar. Pastikan diawali https://."))
+            Result.failure(IllegalArgumentException("Alamat pusat Ata belum benar. Pastikan diawali https://."))
         }
         hasilValid.onSuccess { urlValid ->
             _state.value = saatIni.copy(calonUrlPulih = urlValid, pesanError = null)
@@ -661,9 +661,9 @@ class KasirViewModel(
     }
 
     private fun terjemahkanErrorInisialisasi(err: Throwable): String = when (err) {
-        is KunciDbError -> err.message ?: "Kunci database tidak dapat dibuka."
+        is KunciDbError -> PengaturStateLayarKasir.PESAN_DATA_BELUM_DIBUKA_AMAN
         is FfiUiException -> terjemahkanError(err)
-        else -> "Aplikasi belum dapat membuka penyimpanan lokal dengan aman."
+        else -> "Aplikasi belum dapat membuka data di HP dengan aman."
     }
 
     /**
@@ -1011,7 +1011,7 @@ class KasirViewModel(
     suspend fun bukaStatusSinkron() {
         kirimAksi(
             FfiAction.Navigate(screen = FfiScreen.STATUS_SINKRON),
-            "Gagal membuka layar Status sinkron.",
+            "Gagal membuka layar Status kirim data.",
         )
     }
 

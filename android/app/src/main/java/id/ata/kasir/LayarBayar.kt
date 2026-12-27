@@ -145,7 +145,7 @@ private fun TampilanInputBayar(
             letterSpacing = (-0.5).sp,
         )
         Text(
-            text = "Masukkan uang diterima. Kembalian dihitung oleh ata-core.",
+            text = "Masukkan uang diterima. Kembalian dihitung otomatis.",
             color = AtaColors.Muted,
             fontSize = 13.sp,
         )

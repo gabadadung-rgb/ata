@@ -677,7 +677,7 @@ internal fun TombolSekunder(
 @Composable
 internal fun FooterKeamanan(versiCore: String) {
     Text(
-        text = "Penyimpanan lokal terenkripsi  ·  ata-core $versiCore",
+        text = "Data tersimpan aman di HP  ·  Versi aplikasi $versiCore",
         color = AtaColors.SubtleText,
         fontSize = 12.sp,
         letterSpacing = 0.1.sp,
@@ -728,7 +728,7 @@ private fun LayarErrorAman(
     ) {
         KartuUtama {
             Text(
-                text = "Tidak dapat membuka database",
+                text = "Tidak dapat membuka data di HP",
                 color = AtaColors.ErrorText,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -741,7 +741,7 @@ private fun LayarErrorAman(
             )
             HorizontalDivider(color = AtaColors.Border)
             Text(
-                text = "Demi keamanan, aplikasi tidak membuat database baru agar data lama tidak tertimpa.",
+                text = "Demi keamanan, aplikasi tidak membuat data baru agar data lama tidak tertimpa.",
                 color = AtaColors.Muted,
                 fontSize = 12.sp,
                 lineHeight = 18.sp,
@@ -1164,7 +1164,7 @@ private fun LayarSesiTerbuka(
                     tebal = true,
                 )
                 HorizontalDivider(color = AtaColors.Border)
-                BarisRingkasan("Belum terkirim", "${state.sync.unsentCount} perintah")
+                BarisRingkasan("Belum terkirim", "${state.sync.unsentCount} catatan")
 
                 if (pesanError != null) {
                     BannerError(pesanError)
