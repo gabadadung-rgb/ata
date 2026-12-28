@@ -262,3 +262,43 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 14
 
+  cek-tla:
+    name: Cek model TLA+ (TLC)
+    runs-on: ubuntu-latest
+    env:
+      TLA_VERSION: "v1.8.0"
+      TLA_SHA256: "660e7b331afbf57249801377f8352d12d953c838bf94e1dedd6b4c42bc6766c8"
+    steps:
+      - name: Ambil kode sumber
+        uses: actions/checkout@v7
+
+      - name: Pasang JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Unduh tla2tools.jar versi terkunci
+        run: |
+          set -euo pipefail
+          curl -sSfL "https://github.com/tlaplus/tlaplus/releases/download/${TLA_VERSION}/tla2tools.jar" -o /tmp/tla2tools.jar
+          echo "${TLA_SHA256}  /tmp/tla2tools.jar" | sha256sum -c -
+
+      - name: Jalankan TLC pada UnduhRestore.tla (CheckToken = TRUE, wajib lolos)
+        run: |
+          set -euo pipefail
+          java -XX:+UseParallelGC -cp /tmp/tla2tools.jar tlc2.TLC -deadlock -workers auto -config tla/UnduhRestore.cfg tla/UnduhRestore.tla
+
+      - name: Jalankan TLC uji negatif (CheckToken = FALSE, wajib menemukan pelanggaran NoSilentMiss)
+        run: |
+          set -euo pipefail
+          set +e
+          OUTPUT="$(java -XX:+UseParallelGC -cp /tmp/tla2tools.jar tlc2.TLC -deadlock -workers auto -config tla/UnduhRestoreTanpaToken.cfg tla/UnduhRestore.tla 2>&1)"
+          STATUS=$?
+          set -e
+          echo "$OUTPUT"
+          if [[ "$STATUS" -ne 12 ]] || ! grep -q "Invariant NoSilentMiss is violated" <<< "$OUTPUT"; then
+            echo "GAGAL: uji negatif diharapkan gagal dengan exit 12 dan pelanggaran NoSilentMiss (dapat exit ${STATUS})." >&2
+            exit 1
+          fi
+          echo "OK: uji negatif menemukan pelanggaran NoSilentMiss seperti yang diharapkan."
