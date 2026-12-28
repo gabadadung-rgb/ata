@@ -152,6 +152,8 @@ impl PengunduhSinkron for PengunduhAntrean {
         _store_id: [u8; 16],
         _cursor: i64,
         _limit: u32,
+        _epoch: Option<[u8; 16]>,
+        _cursor_token: Option<[u8; 16]>,
     ) -> Result<Vec<u8>, ErrorUnduhJaringan> {
         let i = self.idx.fetch_add(1, Ordering::SeqCst);
         let guard = self

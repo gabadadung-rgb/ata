@@ -155,7 +155,7 @@ class KlienSinkronHttpsTest {
             kirimBytes(ex, 200, "application/x-protobuf", isi)
         }
 
-        val hasil = buatKlien().unduhHalaman(tenantId, storeId, 12L, 200u)
+        val hasil = buatKlien().unduhHalaman(tenantId, storeId, 12L, 200u, null, null)
         assertArrayEquals(isi, hasil)
         val query = queryDiterima.get()
         assertTrue(query.contains("tenant_id=01020304-0506-0708-090a-0b0c0d0e0f10"))
@@ -171,7 +171,7 @@ class KlienSinkronHttpsTest {
         handlerDownlink.set { ex ->
             kirimBytes(ex, 200, "application/x-protobuf", tepatBatas)
         }
-        val hasilTepat = buatKlien().unduhHalaman(tenantId, storeId, 0L, 200u)
+        val hasilTepat = buatKlien().unduhHalaman(tenantId, storeId, 0L, 200u, null, null)
         assertEquals(batas, hasilTepat.size)
         assertArrayEquals(tepatBatas, hasilTepat)
 
@@ -180,7 +180,7 @@ class KlienSinkronHttpsTest {
             kirimBytes(ex, 200, "application/x-protobuf", lebihSatu)
         }
         try {
-            buatKlien().unduhHalaman(tenantId, storeId, 0L, 200u)
+            buatKlien().unduhHalaman(tenantId, storeId, 0L, 200u, null, null)
             fail("Balasan downlink batas + 1 byte wajib ditolak")
         } catch (_: FfiErrorUnduhJaringan.Sementara) {
             // Diharapkan.
@@ -200,7 +200,7 @@ class KlienSinkronHttpsTest {
         val klien = buatKlien(timeoutSambungMs = 1_000, timeoutBacaMs = 150)
 
         try {
-            klien.unduhHalaman(tenantId, storeId, 0L, 200u)
+            klien.unduhHalaman(tenantId, storeId, 0L, 200u, null, null)
             fail("downlink seharusnya timeout")
         } catch (_: FfiErrorUnduhJaringan.Sementara) {
             // Diharapkan.
@@ -233,7 +233,7 @@ class KlienSinkronHttpsTest {
         val klien = buatKlien()
 
         try {
-            klien.unduhHalaman(tenantId, storeId, 0L, 200u)
+            klien.unduhHalaman(tenantId, storeId, 0L, 200u, null, null)
             fail("downlink 503 seharusnya gagal")
         } catch (_: FfiErrorUnduhJaringan.Sementara) {
             // Diharapkan.
@@ -262,7 +262,7 @@ class KlienSinkronHttpsTest {
             ex.close()
         }
         try {
-            buatKlien().unduhHalaman(tenantId, storeId, 0L, 200u)
+            buatKlien().unduhHalaman(tenantId, storeId, 0L, 200u, null, null)
             fail("Redirect 302 wajib ditolak")
         } catch (_: FfiErrorUnduhJaringan.Sementara) {
             // Diharapkan.
@@ -384,7 +384,7 @@ class KlienSinkronHttpsTest {
         )
 
         try {
-            klienGagalBuka.unduhHalaman(tenantId, storeId, 0L, 200u)
+            klienGagalBuka.unduhHalaman(tenantId, storeId, 0L, 200u, null, null)
             fail("downlink seharusnya melempar FfiErrorUnduhJaringan.Sementara")
         } catch (_: FfiErrorUnduhJaringan.Sementara) {
             // Diharapkan.
@@ -690,6 +690,72 @@ class KlienSinkronHttpsTest {
             fail("IOException sesudah connect() wajib TidakPasti")
         } catch (_: ErrorDaftar.TidakPasti) {
             // Diharapkan.
+        }
+    }
+
+    @Test
+    fun downlink_mengirim_epoch_dan_cursor_token_bila_tersedia() {
+        val epoch = ByteArray(16) { 0x11 }
+        val token = ByteArray(16) { 0x22 }
+        val queryDiterima = AtomicReference("")
+        handlerDownlink.set { ex ->
+            queryDiterima.set(ex.requestURI.rawQuery.orEmpty())
+            kirimBytes(ex, 200, "application/x-protobuf", byteArrayOf(1, 2, 3))
+        }
+
+        val hasil = buatKlien().unduhHalaman(tenantId, storeId, 5L, 200u, epoch, token)
+        assertArrayEquals(byteArrayOf(1, 2, 3), hasil)
+        val q = queryDiterima.get()
+        assertTrue(q.contains("epoch=11111111-1111-1111-1111-111111111111"))
+        assertTrue(q.contains("cursor_token=22222222-2222-2222-2222-222222222222"))
+    }
+
+    @Test
+    fun downlink_409_resync_required_dan_update_required_dipetakan() {
+        handlerDownlink.set { ex ->
+            kirimJson(
+                ex,
+                409,
+                """{"code":"RESYNC_REQUIRED","server_epoch":"33333333-3333-4333-8333-333333333333","detail":"EPOCH_MISMATCH"}""",
+            )
+        }
+        try {
+            buatKlien().unduhHalaman(tenantId, storeId, 5L, 200u, ByteArray(16) { 0x11 }, ByteArray(16) { 0x22 })
+            fail("409 RESYNC_REQUIRED seharusnya dilempar")
+        } catch (e: FfiErrorUnduhJaringan.ResyncRequired) {
+            assertEquals("33333333-3333-4333-8333-333333333333", KlienSinkronHttps.formatUuidDariBytes(e.serverEpoch))
+            assertEquals("EPOCH_MISMATCH", e.pesan)
+        }
+
+        handlerDownlink.set { ex ->
+            kirimJson(ex, 409, """{"code":"UPDATE_REQUIRED","detail":"aplikasi lama"}""")
+        }
+        try {
+            buatKlien().unduhHalaman(tenantId, storeId, 5L, 200u, null, null)
+            fail("409 UPDATE_REQUIRED seharusnya dilempar")
+        } catch (e: FfiErrorUnduhJaringan.UpdateRequired) {
+            assertEquals("aplikasi lama", e.pesan)
+        }
+    }
+
+    @Test
+    fun downlink_409_json_rusak_atau_server_epoch_invalid_jatuh_ke_sementara() {
+        for (body in listOf(
+            "",
+            "<html>error</html>",
+            """{"code":"RESYNC_REQUIRED","server_epoch":"bukan-uuid"}""",
+            """{"code":"RESYNC_REQUIRED","server_epoch":"00000000-0000-0000-0000-000000000000"}""",
+            """{"code":"LAINNYA"}""",
+        )) {
+            handlerDownlink.set { ex ->
+                kirimJson(ex, 409, body)
+            }
+            try {
+                buatKlien().unduhHalaman(tenantId, storeId, 0L, 200u, null, null)
+                fail("409 rusak seharusnya jatuh ke Sementara untuk body=$body")
+            } catch (_: FfiErrorUnduhJaringan.Sementara) {
+                // Diharapkan.
+            }
         }
     }
 

@@ -60,6 +60,12 @@ internal fun LayarStatusSinkron(
     val teksUrutanCadangan = if (sync.durableSeq == 0uL) "Belum ada" else "Urutan #${sync.durableSeq}"
     val teksStatusUnduh = when {
         !sync.deviceRegistered -> "Menunggu pendaftaran perangkat"
+        sync.downlinkUpdateRequired ->
+            "Aplikasi perlu diperbarui agar bisa mengambil data terbaru dari pusat Ata"
+        sync.downlinkLastErrorCode == "EMPTY_RESYNC_DATA" ->
+            "Data barang dari pusat Ata kosong. Sementara pakai data lama, silakan hubungi tim Ata."
+        sync.downlinkResyncing && sync.initialSyncDone ->
+            "Sedang menyegarkan data barang dari pusat Ata. Beberapa harga mungkin berubah."
         sync.downlinkInProgress -> "Sedang memperbarui data toko..."
         sync.downlinkLastErrorCode != null -> "Gagal memperbarui (dicoba lagi otomatis)"
         !sync.initialSyncDone -> "Menyiapkan data toko..."

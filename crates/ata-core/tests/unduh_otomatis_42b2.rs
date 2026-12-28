@@ -437,6 +437,8 @@ impl PengunduhSinkron for PengunduhStalled {
         _store_id: [u8; 16],
         _cursor: i64,
         _limit: u32,
+        _epoch: Option<[u8; 16]>,
+        _cursor_token: Option<[u8; 16]>,
     ) -> Result<Vec<u8>, ErrorUnduhJaringan> {
         self.panggilan.fetch_add(1, Ordering::SeqCst);
         Ok(buat_amplop_bytes(0, 0, true, Vec::new()))
@@ -505,6 +507,8 @@ impl PengunduhSinkron for PengunduhLambat {
         _store_id: [u8; 16],
         _cursor: i64,
         _limit: u32,
+        _epoch: Option<[u8; 16]>,
+        _cursor_token: Option<[u8; 16]>,
     ) -> Result<Vec<u8>, ErrorUnduhJaringan> {
         if let Ok(mut guard) = self.masuk_tx.lock()
             && let Some(tx) = guard.take()
@@ -619,6 +623,8 @@ impl PengunduhSinkron for PengunduhErrorLaluSukses {
         _store_id: [u8; 16],
         _cursor: i64,
         _limit: u32,
+        _epoch: Option<[u8; 16]>,
+        _cursor_token: Option<[u8; 16]>,
     ) -> Result<Vec<u8>, ErrorUnduhJaringan> {
         if !self.gagal_sekali.swap(true, Ordering::SeqCst) {
             return Err(ErrorUnduhJaringan::Sementara(
@@ -715,6 +721,8 @@ impl PengunduhSinkron for PengunduhGagalSekaliLaluSukses {
         _store_id: [u8; 16],
         _cursor: i64,
         _limit: u32,
+        _epoch: Option<[u8; 16]>,
+        _cursor_token: Option<[u8; 16]>,
     ) -> Result<Vec<u8>, ErrorUnduhJaringan> {
         let ke = self.panggilan.fetch_add(1, Ordering::SeqCst);
         if ke == 0 {
@@ -870,6 +878,8 @@ impl PengunduhSinkron for PengunduhBanyakHalaman {
         _store_id: [u8; 16],
         cursor: i64,
         _limit: u32,
+        _epoch: Option<[u8; 16]>,
+        _cursor_token: Option<[u8; 16]>,
     ) -> Result<Vec<u8>, ErrorUnduhJaringan> {
         self.panggilan.fetch_add(1, Ordering::SeqCst);
         let next = cursor + 1;
@@ -949,6 +959,8 @@ impl PengunduhSinkron for PengunduhPaketUsang {
         _store_id: [u8; 16],
         _cursor: i64,
         _limit: u32,
+        _epoch: Option<[u8; 16]>,
+        _cursor_token: Option<[u8; 16]>,
     ) -> Result<Vec<u8>, ErrorUnduhJaringan> {
         Ok(self.bytes.clone())
     }
@@ -1082,6 +1094,8 @@ impl PengunduhSinkron for PengunduhPanicSekali {
         _store_id: [u8; 16],
         _cursor: i64,
         _limit: u32,
+        _epoch: Option<[u8; 16]>,
+        _cursor_token: Option<[u8; 16]>,
     ) -> Result<Vec<u8>, ErrorUnduhJaringan> {
         if !self.sudah_panic.swap(true, Ordering::SeqCst) {
             std::panic::resume_unwind(Box::new("simulasi panic callback pengunduh"));

@@ -51,6 +51,8 @@ impl FfiPengunduhSinkron for PengunduhFfiAntrean {
         _store_id: Vec<u8>,
         _cursor: i64,
         _limit: u32,
+        _epoch: Option<Vec<u8>>,
+        _cursor_token: Option<Vec<u8>>,
     ) -> Result<Vec<u8>, FfiErrorUnduhJaringan> {
         let i = self.idx.fetch_add(1, Ordering::SeqCst);
         let guard = self
