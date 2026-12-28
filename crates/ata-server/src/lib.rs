@@ -11,4 +11,5 @@ pub mod handler;
 pub mod partisi;
 pub mod proto_api;
 pub mod qr_daftar;
+pub mod restore_epoch;
 pub mod store;

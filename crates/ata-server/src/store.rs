@@ -3087,6 +3087,8 @@ impl StorePg {
             has_more,
             generated_at_ms,
             changes,
+            restore_epoch: Vec::new(),
+            last_change_token: Vec::new(),
         };
 
         bungkus_paket_online(&paket)

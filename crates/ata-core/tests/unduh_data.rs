@@ -73,6 +73,8 @@ fn buat_paket_awal() -> DownlinkPacket {
         next_cursor: 5,
         has_more: false,
         generated_at_ms: 1_766_700_000_000,
+        restore_epoch: Vec::new(),
+        last_change_token: Vec::new(),
         changes: vec![
             DownlinkChange {
                 change_seq: 1,
@@ -340,6 +342,8 @@ fn update_pengguna_tidak_mereset_failed_tries_dan_pencabutan_peran_akurat() {
         next_cursor: 7,
         has_more: false,
         generated_at_ms: 1_766_700_000_010,
+        restore_epoch: Vec::new(),
+        last_change_token: Vec::new(),
         changes: vec![
             DownlinkChange {
                 change_seq: 6,
@@ -391,6 +395,8 @@ fn update_pengguna_tidak_mereset_failed_tries_dan_pencabutan_peran_akurat() {
         next_cursor: 8,
         has_more: false,
         generated_at_ms: 1_766_700_000_020,
+        restore_epoch: Vec::new(),
+        last_change_token: Vec::new(),
         changes: vec![DownlinkChange {
             change_seq: 8,
             operation: ChangeOperation::ChangeOpDelete as i32,
@@ -458,6 +464,8 @@ fn tolak_masukan_rusak_ekstrem_dan_batas_jumlah_perubahan() {
         next_cursor: (BATAS_MAKS_PERUBAHAN_PAKET + 1) as i64,
         has_more: false,
         generated_at_ms: 1_766_700_000_000,
+        restore_epoch: Vec::new(),
+        last_change_token: Vec::new(),
         changes,
     };
     let err = terapkan_paket_unduh(
@@ -488,6 +496,8 @@ fn tombstone_produk_dan_harga_i64_max() {
         next_cursor: 7,
         has_more: false,
         generated_at_ms: 1_766_700_000_100,
+        restore_epoch: Vec::new(),
+        last_change_token: Vec::new(),
         changes: vec![
             DownlinkChange {
                 change_seq: 6,
