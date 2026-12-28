@@ -52,6 +52,8 @@ class PengaturStateLayarKasirTest {
             downlinkLastErrorCode = null,
             downlinkPagesDone = 0uL,
             downlinkChangesDone = 0uL,
+            downlinkResyncing = false,
+            downlinkUpdateRequired = false,
         ),
         alerts = emptyList(),
         printQueue = emptyList(),

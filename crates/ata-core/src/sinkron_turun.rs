@@ -1004,6 +1004,11 @@ pub fn simpan_identitas_perangkat(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ErrorUnduhJaringan {
     Sementara(String),
+    ResyncRequired {
+        server_epoch: [u8; 16],
+        pesan: String,
+    },
+    UpdateRequired(String),
 }
 
 /// Antarmuka pengunduh halaman arah turun (diimplementasikan di Kotlin/Android atau tes).
@@ -1017,6 +1022,8 @@ pub trait PengunduhSinkron: Send + Sync {
         store_id: [u8; 16],
         cursor: i64,
         limit: u32,
+        epoch: Option<[u8; 16]>,
+        cursor_token: Option<[u8; 16]>,
     ) -> Result<Vec<u8>, ErrorUnduhJaringan>;
 }
 

@@ -89,6 +89,8 @@ pub struct PenggunaAktif {
     pub name: String,
     /// Peran baku pengguna.
     pub role: Peran,
+    /// `true` hanya untuk pengguna nonaktif pemilik shift terbuka (`ADR-0036`).
+    pub hanya_tutup_shift: bool,
 }
 
 /// Masukan untuk membuka sesi kasir (`SESSION_OPEN`).
@@ -301,7 +303,7 @@ pub fn login_pin(
         .conn_mut()
         .transaction_with_behavior(TransactionBehavior::Immediate)?;
 
-    let pengguna = verifikasi_login_tx(&tx, user_id, pin, sekarang_ms);
+    let pengguna = verifikasi_login_tx(&tx, user_id, pin, sekarang_ms, true);
     tx.commit()?;
     pengguna
 }
@@ -311,6 +313,7 @@ fn verifikasi_login_tx(
     user_id: &[u8; PANJANG_ID],
     pin: &str,
     sekarang_ms: i64,
+    izinkan_nonaktif_pemilik_shift: bool,
 ) -> Result<PenggunaAktif, ErrorSesi> {
     let baris: Option<(String, String, String, i64, Option<i64>, i64)> = tx
         .query_row(
@@ -334,11 +337,22 @@ fn verifikasi_login_tx(
         return Err(ErrorSesi::PenggunaTidakDitemukan);
     };
 
-    if active == 0 {
-        return Err(ErrorSesi::AkunNonaktif);
-    }
+    let hanya_tutup_shift = if active == 0 {
+        if !izinkan_nonaktif_pemilik_shift || !adalah_pemilik_shift_terbuka_tx(tx, user_id)? {
+            return Err(ErrorSesi::AkunNonaktif);
+        }
+        true
+    } else {
+        false
+    };
 
-    let role = Peran::dari_str_baku(&role_str).ok_or(ErrorSesi::PeranTidakDikenal(role_str))?;
+    let role = if hanya_tutup_shift {
+        // ADR-0036 syarat b: bila peran ikut berubah/terhapus pasca-atomic swap,
+        // tetap izinkan sesi terbatas tutup shift sebagai Peran::Kasir.
+        Peran::dari_str_baku(&role_str).unwrap_or(Peran::Cashier)
+    } else {
+        Peran::dari_str_baku(&role_str).ok_or(ErrorSesi::PeranTidakDikenal(role_str))?
+    };
 
     if let Some(batas) = locked_until
         && sekarang_ms < batas
@@ -358,6 +372,7 @@ fn verifikasi_login_tx(
             user_id: *user_id,
             name,
             role,
+            hanya_tutup_shift,
         });
     }
 
@@ -382,6 +397,20 @@ fn verifikasi_login_tx(
     }
 }
 
+fn adalah_pemilik_shift_terbuka_tx(
+    tx: &Transaction<'_>,
+    user_id: &[u8; PANJANG_ID],
+) -> Result<bool, ErrorSesi> {
+    let ada: Option<i64> = tx
+        .query_row(
+            "SELECT 1 FROM cash_session WHERE closed_at IS NULL AND cashier_id = ?1 LIMIT 1",
+            [&user_id[..]],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(ada.is_some())
+}
+
 /// Membuka kunci akun pengguna lain secara offline oleh supervisor/manajer/pemilik (aturan B1).
 ///
 /// # Errors
@@ -402,8 +431,8 @@ pub fn buka_kunci_pengguna(
         .conn_mut()
         .transaction_with_behavior(TransactionBehavior::Immediate)?;
 
-    // Simpan perubahan percobaan gagal atasan meskipun gagal memverifikasi PIN.
-    let hasil_actor = verifikasi_login_tx(&tx, actor_user_id, actor_pin, sekarang_ms);
+    // ADR-0036 syarat a: buka_kunci_pengguna wajib tetap menolak semua pengguna active == 0.
+    let hasil_actor = verifikasi_login_tx(&tx, actor_user_id, actor_pin, sekarang_ms, false);
     let actor = match hasil_actor {
         Ok(pengguna) => pengguna,
         Err(err) => {

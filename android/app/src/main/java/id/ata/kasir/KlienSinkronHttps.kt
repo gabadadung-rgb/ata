@@ -150,6 +150,8 @@ class KlienSinkronHttps internal constructor(
         storeId: ByteArray,
         cursor: Long,
         limit: UInt,
+        epoch: ByteArray?,
+        cursorToken: ByteArray?,
     ): ByteArray {
         val tenantUuid = formatUuidDariBytes(tenantId)
             ?: throw FfiErrorUnduhJaringan.Sementara("tenant_id wajib 16 byte")
@@ -161,15 +163,60 @@ class KlienSinkronHttps internal constructor(
         if (limit == 0u || limit > BATAS_MAKS_LIMIT_DOWNLINK) {
             throw FfiErrorUnduhJaringan.Sementara("limit wajib 1..=1000")
         }
+        val epochUuid = if (epoch != null) {
+            if (epoch.all { it == 0.toByte() }) {
+                throw FfiErrorUnduhJaringan.Sementara("epoch tidak boleh UUID nol")
+            }
+            formatUuidDariBytes(epoch)
+                ?: throw FfiErrorUnduhJaringan.Sementara("epoch wajib 16 byte")
+        } else {
+            null
+        }
+        val tokenUuid = if (cursorToken != null) {
+            if (cursorToken.all { it == 0.toByte() }) {
+                throw FfiErrorUnduhJaringan.Sementara("cursor_token tidak boleh UUID nol")
+            }
+            formatUuidDariBytes(cursorToken)
+                ?: throw FfiErrorUnduhJaringan.Sementara("cursor_token wajib 16 byte")
+        } else {
+            null
+        }
 
-        val url = URL(
-            "$baseUrlBersih/v1/sync/downlink?tenant_id=$tenantUuid&store_id=$storeUuid&cursor=$cursor&limit=$limit",
-        )
+        val sb = StringBuilder("$baseUrlBersih/v1/sync/downlink?tenant_id=$tenantUuid&store_id=$storeUuid&cursor=$cursor&limit=$limit")
+        if (epochUuid != null) {
+            sb.append("&epoch=").append(epochUuid)
+        }
+        if (tokenUuid != null) {
+            sb.append("&cursor_token=").append(tokenUuid)
+        }
+        val url = URL(sb.toString())
         var conn: HttpURLConnection? = null
         try {
             val koneksi = siapkanKoneksi(url, "GET")
             conn = koneksi
             val statusCode = koneksi.responseCode
+            if (statusCode == HttpURLConnection.HTTP_CONFLICT) {
+                val obj = bacaJsonAman(koneksi.errorStream)
+                val code = obj?.optString("code", "")?.trim().orEmpty()
+                val detail = obj?.optString("detail", "")?.trim()
+                    ?.takeIf { it.isNotEmpty() } ?: code
+                when (code) {
+                    "RESYNC_REQUIRED" -> {
+                        val serverEpochStr = obj?.optString("server_epoch", "")?.trim().orEmpty()
+                        val serverEpochBytes = parseUuidKeBytes(serverEpochStr)
+                        if (serverEpochBytes == null || serverEpochBytes.all { it == 0.toByte() }) {
+                            throw FfiErrorUnduhJaringan.Sementara("server_epoch pada 409 RESYNC_REQUIRED tidak valid")
+                        }
+                        throw FfiErrorUnduhJaringan.ResyncRequired(serverEpochBytes, detail)
+                    }
+                    "UPDATE_REQUIRED" -> {
+                        throw FfiErrorUnduhJaringan.UpdateRequired(detail)
+                    }
+                    else -> {
+                        throw FfiErrorUnduhJaringan.Sementara("server unduh membalas HTTP 409")
+                    }
+                }
+            }
             if (statusCode != HttpURLConnection.HTTP_OK) {
                 throw FfiErrorUnduhJaringan.Sementara("server unduh membalas HTTP $statusCode")
             }
@@ -180,7 +227,7 @@ class KlienSinkronHttps internal constructor(
             val stream = koneksi.inputStream
                 ?: throw FfiErrorUnduhJaringan.Sementara("balasan unduh kosong")
             return stream.use { bacaDenganBatas(it, BATAS_MAKS_BYTE_DOWNLINK) }
-        } catch (e: FfiErrorUnduhJaringan.Sementara) {
+        } catch (e: FfiErrorUnduhJaringan) {
             throw e
         } catch (e: SocketTimeoutException) {
             throw FfiErrorUnduhJaringan.Sementara("timeout unduh: ${e.message ?: "habis waktu"}")

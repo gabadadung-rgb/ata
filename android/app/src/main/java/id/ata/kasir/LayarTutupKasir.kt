@@ -55,11 +55,13 @@ internal fun LayarTutupKasir(
     versiCore: String,
     onTutupKasir: (String, String) -> Unit,
     onKembaliKeJual: () -> Unit,
+    onLogout: () -> Unit,
     onBukaPilihTema: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val kasir = state.cashier
     val sesi = state.session
+    val hanyaTutupShift = kasir?.hanyaTutupShift == true
 
     var teksDihitung by remember { mutableStateOf("") }
     var teksDisetor by remember { mutableStateOf("") }
@@ -361,11 +363,19 @@ internal fun LayarTutupKasir(
                         enabled = sesi != null && teksDihitung.isNotEmpty() && teksDisetor.isNotEmpty(),
                         onClick = { tampilKonfirmasi = true },
                     )
-                    TombolSekunder(
-                        teks = "Kembali ke Jual",
-                        enabled = !sibuk,
-                        onClick = onKembaliKeJual,
-                    )
+                    if (hanyaTutupShift) {
+                        TombolSekunder(
+                            teks = "Keluar (Logout)",
+                            enabled = !sibuk,
+                            onClick = onLogout,
+                        )
+                    } else {
+                        TombolSekunder(
+                            teks = "Kembali ke Jual",
+                            enabled = !sibuk,
+                            onClick = onKembaliKeJual,
+                        )
+                    }
                 }
             }
         }

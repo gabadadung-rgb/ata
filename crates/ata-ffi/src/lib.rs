@@ -329,6 +329,7 @@ pub struct FfiCashierView {
     pub user_id: Vec<u8>,
     pub name: String,
     pub role: FfiPeran,
+    pub hanya_tutup_shift: bool,
 }
 
 /// Informasi sesi kasir yang sedang terbuka.
@@ -369,6 +370,8 @@ pub struct FfiSyncView {
     pub downlink_last_error_code: Option<String>,
     pub downlink_pages_done: u64,
     pub downlink_changes_done: u64,
+    pub downlink_resyncing: bool,
+    pub downlink_update_required: bool,
 }
 
 /// Satu baris barang pada struk penjualan yang sudah disimpan.
@@ -784,6 +787,7 @@ fn peta_cashier(c: CashierView) -> FfiCashierView {
         user_id: c.user_id.to_vec(),
         name: c.name,
         role: peta_peran(c.role),
+        hanya_tutup_shift: c.hanya_tutup_shift,
     }
 }
 
@@ -824,6 +828,8 @@ fn peta_sync(s: SyncView) -> FfiSyncView {
         downlink_last_error_code: s.downlink_last_error_code,
         downlink_pages_done: s.downlink_pages_done,
         downlink_changes_done: s.downlink_changes_done,
+        downlink_resyncing: s.downlink_resyncing,
+        downlink_update_required: s.downlink_update_required,
     }
 }
 
@@ -1018,13 +1024,24 @@ pub enum FfiHasilTerapUnduh {
 /// Error yang boleh dilempar callback pengunduh Kotlin/Android.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
 pub enum FfiErrorUnduhJaringan {
-    Sementara { pesan: String },
+    Sementara {
+        pesan: String,
+    },
+    ResyncRequired {
+        server_epoch: Vec<u8>,
+        pesan: String,
+    },
+    UpdateRequired {
+        pesan: String,
+    },
 }
 
 impl core::fmt::Display for FfiErrorUnduhJaringan {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::Sementara { pesan } => write!(f, "{pesan}"),
+            Self::ResyncRequired { pesan, .. } => write!(f, "{pesan}"),
+            Self::UpdateRequired { pesan } => write!(f, "{pesan}"),
         }
     }
 }
@@ -1041,6 +1058,8 @@ pub trait FfiPengunduhSinkron: Send + Sync {
         store_id: Vec<u8>,
         cursor: i64,
         limit: u32,
+        epoch: Option<Vec<u8>>,
+        cursor_token: Option<Vec<u8>>,
     ) -> Result<Vec<u8>, FfiErrorUnduhJaringan>;
 }
 
@@ -1055,10 +1074,40 @@ impl ata_core::sinkron_turun::PengunduhSinkron for AdaptorPengunduh {
         store_id: [u8; 16],
         cursor: i64,
         limit: u32,
+        epoch: Option<[u8; 16]>,
+        cursor_token: Option<[u8; 16]>,
     ) -> Result<Vec<u8>, ata_core::sinkron_turun::ErrorUnduhJaringan> {
         self.inner
-            .unduh_halaman(tenant_id.to_vec(), store_id.to_vec(), cursor, limit)
-            .map_err(|e| ata_core::sinkron_turun::ErrorUnduhJaringan::Sementara(e.to_string()))
+            .unduh_halaman(
+                tenant_id.to_vec(),
+                store_id.to_vec(),
+                cursor,
+                limit,
+                epoch.map(|e| e.to_vec()),
+                cursor_token.map(|t| t.to_vec()),
+            )
+            .map_err(|e| match e {
+                FfiErrorUnduhJaringan::Sementara { pesan } => {
+                    ata_core::sinkron_turun::ErrorUnduhJaringan::Sementara(pesan)
+                }
+                FfiErrorUnduhJaringan::ResyncRequired {
+                    server_epoch,
+                    pesan,
+                } => match <[u8; 16]>::try_from(server_epoch.as_slice()) {
+                    Ok(ep) if ep != [0_u8; 16] => {
+                        ata_core::sinkron_turun::ErrorUnduhJaringan::ResyncRequired {
+                            server_epoch: ep,
+                            pesan,
+                        }
+                    }
+                    _ => ata_core::sinkron_turun::ErrorUnduhJaringan::Sementara(
+                        "server_epoch pada balasan 409 tidak valid".to_owned(),
+                    ),
+                },
+                FfiErrorUnduhJaringan::UpdateRequired { pesan } => {
+                    ata_core::sinkron_turun::ErrorUnduhJaringan::UpdateRequired(pesan)
+                }
+            })
     }
 }
 

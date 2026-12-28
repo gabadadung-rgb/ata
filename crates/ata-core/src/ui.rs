@@ -34,9 +34,11 @@ use crate::sinkron_naik::{
     siapkan_tanya_status, terapkan_balasan_perintah, terapkan_status_server_dan_ambil_batch,
 };
 use crate::sinkron_turun::{
-    ErrorUnduh, HasilTerapUnduh, IdentitasPerangkatBaru, JEDA_MAKS_UNDUH_DENGAN_JITTER_MS,
-    PemverifikasiTandaTangan, PengunduhSinkron, catat_error_unduh, siapkan_unduh,
-    simpan_identitas_perangkat as simpan_identitas_db, terapkan_unduh_online,
+    ErrorUnduh, ErrorUnduhJaringan, HasilTerapStaging, HasilTerapUnduh, IdentitasPerangkatBaru,
+    JEDA_MAKS_UNDUH_DENGAN_JITTER_MS, KODE_ERROR_RESYNC_KOSONG, PemverifikasiTandaTangan,
+    PengunduhSinkron, SumberPaket, catat_error_unduh, mulai_atau_ulang_unduh_ulang,
+    siapkan_unduh_lanjutan, simpan_identitas_perangkat as simpan_identitas_db,
+    terapkan_paket_staging_bytes, terapkan_unduh_online,
 };
 use crate::uang::{
     BarisKeranjang, Diskon, ErrorUang, JumlahMilli, Rupiah, SKALA_MILLI, hitung_rincian_baris,
@@ -315,6 +317,7 @@ pub struct CashierView {
     pub user_id: [u8; PANJANG_ID],
     pub name: String,
     pub role: Peran,
+    pub hanya_tutup_shift: bool,
 }
 
 /// Informasi sesi kasir yang sedang terbuka.
@@ -442,6 +445,8 @@ pub struct SyncView {
     pub downlink_last_error_code: Option<String>,
     pub downlink_pages_done: u64,
     pub downlink_changes_done: u64,
+    pub downlink_resyncing: bool,
+    pub downlink_update_required: bool,
 }
 
 /// Satu pekerjaan cetak struk dalam antrean.
@@ -1154,8 +1159,10 @@ impl IntiMesin {
             .map_err(|_| "INTERNAL_LOCK".to_owned())?
             .clone();
 
+        const MAKS_RESTART_RESYNC_PER_GELOMBANG: u32 = 2;
         self.setel_unduh_berjalan(true);
         let mut iterasi: u32 = 0;
+        let mut restart_resync: u32 = 0;
 
         loop {
             if self.sedang_berhenti_unduh() {
@@ -1164,10 +1171,10 @@ impl IntiMesin {
             if self.sedang_dijeda_unduh() {
                 return Ok(HasilSiklusUnduh::LanjutGelombang);
             }
-            // Kunci DB singkat: baca parameter unduh terkini.
+            // Kunci DB singkat: baca parameter unduh terkini termasuk epoch/token/staging.
             let permintaan = {
                 let dalam = self.dalam.lock().map_err(|_| "INTERNAL_LOCK".to_owned())?;
-                siapkan_unduh(dalam.db.conn()).map_err(|_| "DB_ERROR".to_owned())?
+                siapkan_unduh_lanjutan(dalam.db.conn()).map_err(|_| "DB_ERROR".to_owned())?
             };
             let Some(req) = permintaan else {
                 return Ok(HasilSiklusUnduh::Selesai);
@@ -1182,54 +1189,183 @@ impl IntiMesin {
             }
 
             // Seluruh kunci dilepas selama menunggu jaringan.
-            let bytes =
-                match pengunduh.unduh_halaman(req.tenant_id, req.store_id, req.cursor, req.limit) {
-                    Ok(b) => b,
-                    Err(_) => return Err("NETWORK_ERROR".to_owned()),
-                };
+            let bytes = match pengunduh.unduh_halaman(
+                req.tenant_id,
+                req.store_id,
+                req.cursor,
+                req.limit,
+                req.epoch,
+                req.cursor_token,
+            ) {
+                Ok(b) => b,
+                Err(ErrorUnduhJaringan::ResyncRequired { server_epoch, .. }) => {
+                    restart_resync = restart_resync.saturating_add(1);
+                    let mut dalam = self.dalam.lock().map_err(|_| "INTERNAL_LOCK".to_owned())?;
+                    let _ = mulai_atau_ulang_unduh_ulang(dalam.db.conn_mut(), server_epoch);
+                    dalam.state_seq = dalam.state_seq.saturating_add(1);
+                    let snap = susun_view_state(&dalam, self.jam.sekarang_ms())
+                        .ok()
+                        .map(|s| (dalam.state_seq, s));
+                    drop(dalam);
+                    if let Some((seq, state)) = snap
+                        && !self.sedang_berhenti_unduh()
+                    {
+                        self.kirim_ke_pengamat(seq, &state);
+                    }
+                    if restart_resync > MAKS_RESTART_RESYNC_PER_GELOMBANG {
+                        return Err("RESYNC_LOOP_LIMIT".to_owned());
+                    }
+                    continue;
+                }
+                Err(ErrorUnduhJaringan::UpdateRequired(_)) => {
+                    return Err("UPDATE_REQUIRED".to_owned());
+                }
+                Err(ErrorUnduhJaringan::Sementara(_)) => {
+                    return Err("NETWORK_ERROR".to_owned());
+                }
+            };
 
             if self.sedang_berhenti_unduh() {
                 return Ok(HasilSiklusUnduh::Selesai);
             }
 
-            // Kunci DB singkat: terapkan paket byte protobuf (SumberPaket::Online).
-            let (hasil, snap) = {
+            enum HasilLangkah {
+                Lanjut { cursor_baru: i64 },
+                UlangResync { err_kode: &'static str },
+                Selesai,
+                Gagal(&'static str),
+            }
+
+            // Kunci DB singkat: terapkan paket byte protobuf (jalur staging atau normal).
+            let (langkah, snap) = {
                 let mut dalam = self.dalam.lock().map_err(|_| "INTERNAL_LOCK".to_owned())?;
-                let hasil = terapkan_unduh_online(
-                    dalam.db.conn_mut(),
-                    &bytes,
-                    self.jam.sekarang_ms(),
-                    pemverifikasi
-                        .as_deref()
-                        .map(|v| v as &dyn PemverifikasiTandaTangan),
-                );
-                let res = match hasil {
-                    Ok(h) => {
-                        dalam.downlink_error_memori = None;
-                        if let HasilTerapUnduh::Diterapkan {
-                            jumlah_perubahan, ..
-                        } = &h
-                        {
+                let verifier_opt = pemverifikasi
+                    .as_deref()
+                    .map(|v| v as &dyn PemverifikasiTandaTangan);
+                let langkah = if req.sedang_unduh_ulang {
+                    match terapkan_paket_staging_bytes(
+                        dalam.db.conn_mut(),
+                        &bytes,
+                        SumberPaket::Online,
+                        verifier_opt,
+                        self.jam.sekarang_ms(),
+                    ) {
+                        Ok(HasilTerapStaging::HalamanDisimpan {
+                            jumlah_perubahan,
+                            resync_cursor,
+                        }) => {
+                            dalam.downlink_error_memori = None;
                             dalam.downlink_pages_done = dalam.downlink_pages_done.saturating_add(1);
                             dalam.downlink_changes_done = dalam
                                 .downlink_changes_done
-                                .saturating_add(*jumlah_perubahan as u64);
+                                .saturating_add(jumlah_perubahan as u64);
+                            HasilLangkah::Lanjut {
+                                cursor_baru: resync_cursor,
+                            }
                         }
-                        Ok(h)
+                        Ok(HasilTerapStaging::SelesaiDitukar {
+                            jumlah_perubahan, ..
+                        }) => {
+                            dalam.downlink_error_memori = None;
+                            dalam.downlink_pages_done = dalam.downlink_pages_done.saturating_add(1);
+                            dalam.downlink_changes_done = dalam
+                                .downlink_changes_done
+                                .saturating_add(jumlah_perubahan as u64);
+                            let _ = segarkan_status_kasir_aktif(&mut dalam);
+                            HasilLangkah::Selesai
+                        }
+                        Ok(HasilTerapStaging::DitolakKosong { .. }) => {
+                            dalam.downlink_error_memori = Some(KODE_ERROR_RESYNC_KOSONG.to_owned());
+                            dalam.downlink_in_progress = false;
+                            // Berhenti pada siklus ini; backoff sudah disimpan oleh terapkan_paket_staging.
+                            HasilLangkah::Selesai
+                        }
+                        Ok(HasilTerapStaging::SudahDiterapkan { .. }) => {
+                            if !req.initial_sync_done {
+                                HasilLangkah::Gagal("STALE_PACKET")
+                            } else {
+                                HasilLangkah::Selesai
+                            }
+                        }
+                        Err(ErrorUnduh::EpochTidakCocok { diterima, .. }) => {
+                            let _ = mulai_atau_ulang_unduh_ulang(dalam.db.conn_mut(), diterima);
+                            HasilLangkah::UlangResync {
+                                err_kode: "RESYNC_LOOP_LIMIT",
+                            }
+                        }
+                        Err(ErrorUnduh::PaketTidakKonsisten(pesan))
+                            if pesan.contains("cursor tidak maju")
+                                || pesan.contains("cursor staging tidak maju") =>
+                        {
+                            HasilLangkah::Gagal("CURSOR_STALLED")
+                        }
+                        Err(ErrorUnduh::Database(_)) => HasilLangkah::Gagal("DB_ERROR"),
+                        Err(_) => HasilLangkah::Gagal("INVALID_PACKET"),
                     }
-                    Err(ErrorUnduh::PaketTidakKonsisten(pesan))
-                        if pesan.contains("cursor tidak maju") =>
-                    {
-                        Err("CURSOR_STALLED".to_owned())
+                } else {
+                    match terapkan_unduh_online(
+                        dalam.db.conn_mut(),
+                        &bytes,
+                        self.jam.sekarang_ms(),
+                        verifier_opt,
+                    ) {
+                        Ok(HasilTerapUnduh::Diterapkan {
+                            jumlah_perubahan,
+                            sync_cursor,
+                            has_more,
+                        }) => {
+                            dalam.downlink_error_memori = None;
+                            dalam.downlink_pages_done = dalam.downlink_pages_done.saturating_add(1);
+                            dalam.downlink_changes_done = dalam
+                                .downlink_changes_done
+                                .saturating_add(jumlah_perubahan as u64);
+                            let _ = segarkan_status_kasir_aktif(&mut dalam);
+                            if has_more {
+                                HasilLangkah::Lanjut {
+                                    cursor_baru: sync_cursor,
+                                }
+                            } else {
+                                HasilLangkah::Selesai
+                            }
+                        }
+                        Ok(HasilTerapUnduh::SudahDiterapkan { .. }) => {
+                            dalam.downlink_error_memori = None;
+                            if !req.initial_sync_done {
+                                HasilLangkah::Gagal("STALE_PACKET")
+                            } else {
+                                HasilLangkah::Selesai
+                            }
+                        }
+                        Ok(HasilTerapUnduh::TidakAdaPerubahan { .. }) => {
+                            dalam.downlink_error_memori = None;
+                            HasilLangkah::Selesai
+                        }
+                        Err(ErrorUnduh::EpochLokalKosong) => HasilLangkah::UlangResync {
+                            err_kode: "EPOCH_LOCAL_MISSING",
+                        },
+                        Err(ErrorUnduh::EpochTidakCocok { diterima, .. }) => {
+                            let _ = mulai_atau_ulang_unduh_ulang(dalam.db.conn_mut(), diterima);
+                            HasilLangkah::UlangResync {
+                                err_kode: "RESYNC_LOOP_LIMIT",
+                            }
+                        }
+                        Err(ErrorUnduh::SedangUnduhUlang) => HasilLangkah::UlangResync {
+                            err_kode: "RESYNC_LOOP_LIMIT",
+                        },
+                        Err(ErrorUnduh::PaketTidakKonsisten(pesan))
+                            if pesan.contains("cursor tidak maju") =>
+                        {
+                            HasilLangkah::Gagal("CURSOR_STALLED")
+                        }
+                        Err(ErrorUnduh::Database(_)) => HasilLangkah::Gagal("DB_ERROR"),
+                        Err(_) => HasilLangkah::Gagal("INVALID_PACKET"),
                     }
-                    Err(ErrorUnduh::Database(_)) => Err("DB_ERROR".to_owned()),
-                    Err(_) => Err("INVALID_PACKET".to_owned()),
                 };
                 dalam.state_seq = dalam.state_seq.saturating_add(1);
                 let snap = susun_view_state(&dalam, self.jam.sekarang_ms())
                     .ok()
                     .map(|s| (dalam.state_seq, s));
-                (res, snap)
+                (langkah, snap)
             };
 
             if let Some((seq, state)) = snap
@@ -1238,13 +1374,9 @@ impl IntiMesin {
                 self.kirim_ke_pengamat(seq, &state);
             }
 
-            match hasil? {
-                HasilTerapUnduh::Diterapkan {
-                    sync_cursor,
-                    has_more: true,
-                    ..
-                } => {
-                    if sync_cursor <= req.cursor {
+            match langkah {
+                HasilLangkah::Lanjut { cursor_baru } => {
+                    if cursor_baru <= req.cursor {
                         return Err("CURSOR_STALLED".to_owned());
                     }
                     iterasi = iterasi.saturating_add(1);
@@ -1252,16 +1384,17 @@ impl IntiMesin {
                         return Ok(HasilSiklusUnduh::LanjutGelombang);
                     }
                 }
-                HasilTerapUnduh::SudahDiterapkan { .. } if !req.initial_sync_done => {
-                    // Syarat #2 pemilik: jangan berhenti diam-diam saat unduhan awal belum selesai.
-                    return Err("STALE_PACKET".to_owned());
+                HasilLangkah::UlangResync { err_kode } => {
+                    restart_resync = restart_resync.saturating_add(1);
+                    if restart_resync > MAKS_RESTART_RESYNC_PER_GELOMBANG {
+                        return Err(err_kode.to_owned());
+                    }
                 }
-                HasilTerapUnduh::Diterapkan {
-                    has_more: false, ..
-                }
-                | HasilTerapUnduh::SudahDiterapkan { .. }
-                | HasilTerapUnduh::TidakAdaPerubahan { .. } => {
+                HasilLangkah::Selesai => {
                     return Ok(HasilSiklusUnduh::Selesai);
+                }
+                HasilLangkah::Gagal(kode) => {
+                    return Err(kode.to_owned());
                 }
             }
         }
@@ -1958,6 +2091,23 @@ fn jalankan_aksi(
         pastikan_unduhan_awal_selesai(dalam.db.conn())?;
     }
 
+    // ADR-0036 syarat 2: segarkan status active kasir sedang login dari DB sebelum aksi.
+    if !matches!(action, Action::Login { .. } | Action::Logout) {
+        segarkan_status_kasir_aktif(dalam)?;
+    }
+
+    if let Some(kasir) = dalam.cashier.as_ref()
+        && kasir.hanya_tutup_shift
+    {
+        let boleh = matches!(
+            action,
+            Action::CloseSession { .. } | Action::Logout | Action::Navigate(Screen::TutupKasir)
+        );
+        if !boleh {
+            return Err(UiError::kode(UiErrorCode::Unauthorized));
+        }
+    }
+
     match action {
         Action::Approve { .. } | Action::SyncNow => {
             Err(UiError::kode(UiErrorCode::FeatureNotAvailable))
@@ -1965,10 +2115,14 @@ fn jalankan_aksi(
         Action::Login { user_id, pin } => {
             let pengguna = login_pin(&mut dalam.db, &user_id, &pin, jam.sekarang_ms())
                 .map_err(peta_error_sesi)?;
+            let terbatas = pengguna.hanya_tutup_shift;
             dalam.cashier = Some(pengguna);
             dalam.last_price_changes.clear();
             dalam.last_payment = None;
-            if ada_sesi_terbuka_conn(dalam.db.conn())? {
+            if terbatas {
+                dalam.active_cart_id = None;
+                dalam.screen = Screen::TutupKasir;
+            } else if ada_sesi_terbuka_conn(dalam.db.conn())? {
                 dalam.active_cart_id = cari_keranjang_terbuka_terbaru(dalam.db.conn())?;
                 dalam.screen = Screen::Jual;
             } else {
@@ -2238,6 +2392,7 @@ fn jalankan_aksi(
             deposited_cash,
         } => {
             let actor_user_id = wajib_login(dalam)?;
+            let terbatas = dalam.cashier.as_ref().is_some_and(|c| c.hanya_tutup_shift);
             let hasil = tutup_kasir(
                 &mut dalam.db,
                 &InputTutupKasir {
@@ -2260,7 +2415,12 @@ fn jalankan_aksi(
                 difference: hasil.difference,
                 deposited_cash: hasil.deposited_cash,
             });
-            dalam.screen = Screen::BukaKasir;
+            if terbatas {
+                dalam.cashier = None;
+                dalam.screen = Screen::Masuk;
+            } else {
+                dalam.screen = Screen::BukaKasir;
+            }
             Ok(true)
         }
         Action::Reprint { sale_id } => {
@@ -2411,6 +2571,7 @@ fn susun_view_state(dalam: &KonteksDalam, sekarang_ms: i64) -> Result<ViewState,
         user_id: p.user_id,
         name: p.name.clone(),
         role: p.role,
+        hanya_tutup_shift: p.hanya_tutup_shift,
     });
     let session = baca_sesi_view(conn)?;
     let cart = match dalam.active_cart_id {
@@ -2469,8 +2630,11 @@ fn susun_view_state(dalam: &KonteksDalam, sekarang_ms: i64) -> Result<ViewState,
         payment: dalam.last_payment.clone(),
         search: dalam.last_search.clone(),
         sync: {
-            let (device_registered, initial_sync_done, downlink_last_at_ms, downlink_last_error_db) =
-                baca_status_unduh_lokal(dalam.db.conn())?;
+            let st_unduh = baca_status_unduh_lokal(dalam.db.conn())?;
+            let err_unduh = st_unduh
+                .downlink_last_error_db
+                .or_else(|| dalam.downlink_error_memori.clone());
+            let downlink_update_required = err_unduh.as_deref() == Some("UPDATE_REQUIRED");
             SyncView {
                 online,
                 connected: dalam.connected_sync,
@@ -2481,14 +2645,15 @@ fn susun_view_state(dalam: &KonteksDalam, sekarang_ms: i64) -> Result<ViewState,
                 last_sync_at_ms: status_sync.last_sync_at_ms,
                 held_status: status_sync.held_status.map(|s| s.ke_str().to_owned()),
                 last_error_code: status_sync.last_error_code,
-                device_registered,
-                initial_sync_done,
+                device_registered: st_unduh.device_registered,
+                initial_sync_done: st_unduh.initial_sync_done,
                 downlink_in_progress: dalam.downlink_in_progress,
-                downlink_last_at_ms,
-                downlink_last_error_code: downlink_last_error_db
-                    .or_else(|| dalam.downlink_error_memori.clone()),
+                downlink_last_at_ms: st_unduh.downlink_last_at_ms,
+                downlink_last_error_code: err_unduh,
                 downlink_pages_done: dalam.downlink_pages_done,
                 downlink_changes_done: dalam.downlink_changes_done,
+                downlink_resyncing: st_unduh.downlink_resyncing,
+                downlink_update_required,
             }
         },
         alerts,
@@ -2496,22 +2661,113 @@ fn susun_view_state(dalam: &KonteksDalam, sekarang_ms: i64) -> Result<ViewState,
     })
 }
 
-fn baca_status_unduh_lokal(
-    conn: &rusqlite::Connection,
-) -> Result<(bool, bool, Option<i64>, Option<String>), UiError> {
-    let baris: Option<(i64, Option<i64>, Option<String>)> = conn
+struct StatusUnduhLokal {
+    device_registered: bool,
+    initial_sync_done: bool,
+    downlink_last_at_ms: Option<i64>,
+    downlink_last_error_db: Option<String>,
+    downlink_resyncing: bool,
+}
+
+fn baca_status_unduh_lokal(conn: &rusqlite::Connection) -> Result<StatusUnduhLokal, UiError> {
+    struct BarisRaw {
+        done: i64,
+        last_at: Option<i64>,
+        err_code: Option<String>,
+        sync_cursor: i64,
+        epoch_lokal: Option<Vec<u8>>,
+        resync_target: Option<Vec<u8>>,
+    }
+    let baris: Option<BarisRaw> = conn
         .query_row(
-            "SELECT initial_sync_done, downlink_last_at_ms, downlink_last_error_code \
+            "SELECT initial_sync_done, downlink_last_at_ms, downlink_last_error_code, \
+                    sync_cursor, server_restore_epoch, resync_target_epoch \
              FROM device_state WHERE one = 1",
             [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| {
+                Ok(BarisRaw {
+                    done: r.get(0)?,
+                    last_at: r.get(1)?,
+                    err_code: r.get(2)?,
+                    sync_cursor: r.get(3)?,
+                    epoch_lokal: r.get(4)?,
+                    resync_target: r.get(5)?,
+                })
+            },
         )
         .optional()
         .map_err(peta_error_sqlite)?;
     Ok(match baris {
-        Some((done, last_at, err_code)) => (true, done != 0, last_at, err_code),
-        None => (false, false, None, None),
+        Some(b) => StatusUnduhLokal {
+            device_registered: true,
+            initial_sync_done: b.done != 0,
+            downlink_last_at_ms: b.last_at,
+            downlink_last_error_db: b.err_code,
+            downlink_resyncing: b.resync_target.is_some()
+                || (b.sync_cursor > 0 && b.epoch_lokal.is_none()),
+        },
+        None => StatusUnduhLokal {
+            device_registered: false,
+            initial_sync_done: false,
+            downlink_last_at_ms: None,
+            downlink_last_error_db: None,
+            downlink_resyncing: false,
+        },
     })
+}
+
+/// Menyegarkan status `active` kasir yang sedang login dari DB (`ADR-0036` syarat 2).
+///
+/// - Jika `active == 0` dan ia pemilik shift terbuka: paksa masuk mode `hanya_tutup_shift = true`
+///   di `Screen::TutupKasir`.
+/// - Jika `active == 0` (atau pengguna tidak ditemukan) dan ia bukan pemilik shift terbuka:
+///   langsung logout ke `Screen::Masuk`.
+fn segarkan_status_kasir_aktif(dalam: &mut KonteksDalam) -> Result<(), UiError> {
+    let Some(user_id) = dalam.cashier.as_ref().map(|c| c.user_id) else {
+        return Ok(());
+    };
+    let active: Option<i64> = dalam
+        .db
+        .conn()
+        .query_row(
+            "SELECT active FROM app_user WHERE user_id = ?1",
+            [&user_id[..]],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(peta_error_sqlite)?;
+
+    if active == Some(1) {
+        if let Some(kasir) = dalam.cashier.as_mut() {
+            kasir.hanya_tutup_shift = false;
+        }
+        return Ok(());
+    }
+
+    let pemilik_shift: Option<i64> = dalam
+        .db
+        .conn()
+        .query_row(
+            "SELECT 1 FROM cash_session WHERE closed_at IS NULL AND cashier_id = ?1 LIMIT 1",
+            [&user_id[..]],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(peta_error_sqlite)?;
+
+    if pemilik_shift.is_some() {
+        if let Some(kasir) = dalam.cashier.as_mut() {
+            kasir.hanya_tutup_shift = true;
+        }
+        dalam.active_cart_id = None;
+        dalam.screen = Screen::TutupKasir;
+    } else {
+        dalam.cashier = None;
+        dalam.active_cart_id = None;
+        dalam.last_price_changes.clear();
+        dalam.screen = Screen::Masuk;
+    }
+    Ok(())
 }
 
 fn hitung_keranjang_terbuka(conn: &rusqlite::Connection) -> Result<u64, UiError> {
@@ -2539,12 +2795,17 @@ fn baca_daftar_pengguna_aktif(
     conn: &rusqlite::Connection,
     sekarang_ms: i64,
 ) -> Result<Vec<UserSummary>, UiError> {
+    // ADR-0036 syarat 1: sertakan pengguna active = 0 khusus bila ia pemilik shift terbuka.
     let mut stmt = conn
         .prepare(
-            "SELECT user_id, name, role, locked_until
-             FROM app_user
-             WHERE active = 1
-             ORDER BY name COLLATE NOCASE ASC, user_id ASC",
+            "SELECT u.user_id, u.name, u.role, u.locked_until, u.active
+             FROM app_user u
+             WHERE u.active = 1
+                OR EXISTS (
+                     SELECT 1 FROM cash_session cs
+                     WHERE cs.closed_at IS NULL AND cs.cashier_id = u.user_id
+                   )
+             ORDER BY u.name COLLATE NOCASE ASC, u.user_id ASC",
         )
         .map_err(peta_error_sqlite)?;
 
@@ -2555,16 +2816,20 @@ fn baca_daftar_pengguna_aktif(
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, Option<i64>>(3)?,
+                r.get::<_, i64>(4)?,
             ))
         })
         .map_err(peta_error_sqlite)?;
 
     let mut hasil = Vec::new();
     for row in rows {
-        let (uid_vec, name, role_str, locked_until_ms) = row.map_err(peta_error_sqlite)?;
+        let (uid_vec, name, role_str, locked_until_ms, active) = row.map_err(peta_error_sqlite)?;
         let user_id = vec_ke_16(&uid_vec)?;
-        let role =
-            Peran::dari_str_baku(&role_str).ok_or_else(|| UiError::kode(UiErrorCode::DbError))?;
+        let role = if active == 0 {
+            Peran::dari_str_baku(&role_str).unwrap_or(Peran::Cashier)
+        } else {
+            Peran::dari_str_baku(&role_str).ok_or_else(|| UiError::kode(UiErrorCode::DbError))?
+        };
         let is_locked = locked_until_ms.is_some_and(|batas| sekarang_ms < batas);
         hasil.push(UserSummary {
             user_id,

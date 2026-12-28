@@ -140,6 +140,33 @@ internal fun LayarJual(
                 onLogout = onLogout,
             )
 
+            val pesanUnduhUlang = when {
+                state.sync.downlinkUpdateRequired ->
+                    "Aplikasi perlu diperbarui agar bisa mengambil data terbaru dari pusat Ata. Penjualan tetap tersimpan aman."
+                state.sync.downlinkLastErrorCode == "EMPTY_RESYNC_DATA" ->
+                    "Data barang dari pusat Ata kosong. Sementara pakai data lama, silakan hubungi tim Ata."
+                state.sync.downlinkResyncing && state.sync.initialSyncDone ->
+                    "Sedang menyegarkan data barang dari pusat Ata. Beberapa harga mungkin berubah."
+                else -> null
+            }
+            if (pesanUnduhUlang != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(AtaColors.SurfaceSubtle)
+                        .border(1.dp, AtaColors.BorderStrong, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        text = pesanUnduhUlang,
+                        color = AtaColors.Ink,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+
             if (pesanError != null) {
                 BannerError(pesanError)
             }
