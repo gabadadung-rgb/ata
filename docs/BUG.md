@@ -525,6 +525,16 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Keputusan pemilik:** Diperbaiki di PR tersendiri sebelum PR 2 tugas `4.3` (sesuai arahan pemilik saat review `RFC-0017`).
 - **Status:** Ditutup (diperbaiki dan di-merge lewat PR #44, CI `main` hijau pada run `52239640948`).
 
+## BUG-0060: Tes `unduhan_lambat_tidak_memblokir_kasir_scan_atau_bayar` peka waktu (`355 ms > 250 ms`)
+- **Gejala:** Pada CI `main` run `52291414891` (job `Gate penuh`, ID `161715637978`, commit `765a4e5`), tes `crates/ata-core/tests/unduh_otomatis_42b2.rs::unduhan_lambat_tidak_memblokir_kasir_scan_atau_bayar` gagal dengan pesan:
+  `AddItem + PayCash terblokir oleh unduhan lambat: 355.833639ms` (batas keras `250 ms`).
+  Padahal PR #50 tidak mengubah `ata-core`.
+- **Lokasi:** `crates/ata-core/tests/unduh_otomatis_42b2.rs` (`PengunduhLambat` dan `unduhan_lambat_tidak_memblokir_kasir_scan_atau_bayar`, baris 489–588).
+- **Dampak:** **Rendah** (tes *flaky* di runner CI saat beban paralel tinggi, membuat `Gate penuh` merah palsu tanpa ada bug nyata di produksi).
+- **Perbaikan:** Mengganti `sleep(500ms)` dan batas waktu `durasi < 250ms` dengan sinyal sinkronisasi deterministik (`mpsc::channel`): pengunduh tiruan memberi sinyal saat masuk, lalu menunggu sinyal pelepas (`recv_timeout(3s)`) yang baru dikirim **sesudah** `cari_barcode_tepat`, `AddItem`, dan `PayCash` selesai. Jika kasir benar-benar terblokir oleh unduhan, sinyal pelepas tidak tiba sebelum batas tunggu sehingga tes tetap gagal tanpa menggantung.
+- **Keputusan pemilik:** Catat sebagai `BUG-0060`, perbaiki di PR tersendiri tanpa menaikkan batas waktu dan tanpa `#[ignore]`, serta laporkan tes lain yang memakai batas waktu serupa tanpa mengubahnya.
+- **Status:** Diperbaiki pada branch `fix/bug-0060-tes-unduhan-lambat-deterministik` (menunggu CI hijau dan merge).
+
 ---
 
 ## Catatan keputusan lain (dibiarkan)
