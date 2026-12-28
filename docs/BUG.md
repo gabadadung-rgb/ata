@@ -523,7 +523,7 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
   - Saat `awal.held_status.is_some()`, `terapkan_status_server_dan_ambil_batch` tidak mereset `sync_retry_count` atau `sync_held_status` sampai minimal satu perintah benar-benar `Accepted`, sehingga server tidak dibanjiri bila penolakan masih berlanjut.
   - Tidak ada tombol baru, tidak ada library baru, dan `command` lokal tidak pernah dihapus selama `device_seq > durable_seq`.
 - **Keputusan pemilik:** Diperbaiki di PR tersendiri sebelum PR 2 tugas `4.3` (sesuai arahan pemilik saat review `RFC-0017`).
-- **Status:** Diperbaiki di PR ini; menunggu review dan persetujuan merge pemilik.
+- **Status:** Ditutup (diperbaiki dan di-merge lewat PR #44, CI `main` hijau pada run `52239640948`).
 
 ---
 
