@@ -205,6 +205,7 @@ Yang dibuktikan:
    - `cursor > 0`: wajibkan `epoch` dan `cursor_token`; tanpa itu → `409 Conflict` (`{ "code": "UPDATE_REQUIRED" }`).
    - Cek `epoch != server_epoch`, `cursor > last_seq`, atau `cursor_token != token_baris_server` → `409 Conflict` (`{ "code": "RESYNC_REQUIRED", "server_epoch": "..." }`).
    - Sertakan `restore_epoch` dan `last_change_token` di setiap `DownlinkPacket`.
+   - **PERINGATAN DEPLOY:** Server dari PR 3 **JANGAN dipasang untuk dipakai HP** sampai PR 4 selesai, karena aplikasi Android sebelum PR 4 belum mengirim `epoch` dan `cursor_token` saat `cursor > 0` (akan menerima `409 UPDATE_REQUIRED` pada unduh lanjutan, walau kirim penjualan naik `POST /v1/commands` tetap berjalan dan data tidak hilang).
 4. **PR 4 — `ata-core` (Staging, Atomic Swap `4B`, Lanjut Saat Putus) & Banner UI (`1A`):**
    - Implementasi staging & *atomic swap* (`product` hanya `active = 0`, tidak pernah `DELETE`) di `crates/ata-core/src/sinkron_turun.rs`.
    - HP dengan `cursor > 0` tetapi `server_restore_epoch IS NULL` langsung memulai unduh ulang dari `cursor = 0`.

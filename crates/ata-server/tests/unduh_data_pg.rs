@@ -43,11 +43,20 @@ struct KonteksUji {
     app_pool: deadpool_postgres::Pool,
     store: Arc<StorePg>,
     base_url: String,
+    epoch_awal: Uuid,
     tenant_a: Uuid,
     store_a: Uuid,
     user_a: Uuid,
     tenant_b: Uuid,
     store_b: Uuid,
+}
+
+fn buat_uuid_v4_uji() -> Uuid {
+    let mut b = [0_u8; 16];
+    aws_lc_rs::rand::fill(&mut b).unwrap();
+    b[6] = (b[6] & 0x0f) | 0x40; // versi 4
+    b[8] = (b[8] & 0x3f) | 0x80; // varian RFC 4122
+    Uuid::from_bytes(b)
 }
 
 async fn siapkan_konteks() -> KonteksUji {
@@ -69,8 +78,18 @@ async fn siapkan_konteks() -> KonteksUji {
     let user_a = Uuid::now_v7();
     let tenant_b = Uuid::now_v7();
     let store_b = Uuid::now_v7();
+    let epoch_awal = buat_uuid_v4_uji();
 
     let admin = admin_pool.get().await.unwrap();
+    admin
+        .execute(
+            "INSERT INTO sync_restore_epoch (one, restore_epoch, updated_at) \
+             VALUES (1, $1, now()) \
+             ON CONFLICT (one) DO UPDATE SET restore_epoch = EXCLUDED.restore_epoch, updated_at = now()",
+            &[&epoch_awal],
+        )
+        .await
+        .unwrap();
     admin
         .execute(
             "INSERT INTO tenant (tenant_id, shard_id, name) VALUES ($1, 1, 'Toko A'), ($2, 2, 'Toko B')",
@@ -116,6 +135,7 @@ async fn siapkan_konteks() -> KonteksUji {
         app_pool,
         store,
         base_url: format!("http://{addr}"),
+        epoch_awal,
         tenant_a,
         store_a,
         user_a,
@@ -310,7 +330,7 @@ async fn cursor_aman_terhadap_transaksi_paralel_commit_terlambat_dan_rollback() 
 
     let amplop = ctx
         .store
-        .ambil_paket_unduh(ctx.tenant_a, ctx.store_a, 0, 10)
+        .ambil_paket_unduh(ctx.tenant_a, ctx.store_a, 0, 10, None, None)
         .await
         .unwrap();
     let paket = verifikasi_dan_urai_amplop(&amplop, SumberPaket::Online, None).unwrap();
@@ -319,6 +339,8 @@ async fn cursor_aman_terhadap_transaksi_paralel_commit_terlambat_dan_rollback() 
     assert_eq!(paket.changes[1].change_seq, 2);
     assert_eq!(paket.next_cursor, 2);
     assert!(!paket.has_more);
+    assert_eq!(paket.restore_epoch, ctx.epoch_awal.as_bytes());
+    assert_eq!(paket.last_change_token.len(), 16);
 }
 
 #[tokio::test]
@@ -359,22 +381,36 @@ async fn bug0010_paginasi_cursor_dan_katalog_halaman_serta_validasi_limit() {
     }
 
     // Tarik bertahap dengan limit = 4 lalu terapkan ke SQLite lokal.
+    // Halaman pertama tanpa epoch (HP baru), halaman selanjutnya memakai epoch & cursor_token.
     let (_dir, mut db) = siapkan_db_lokal(ctx.tenant_a, ctx.store_a);
     let mut cursor = 0i64;
+    let mut epoch_param: Option<Uuid> = None;
+    let mut token_param: Option<Uuid> = None;
     let mut total_diterapkan = 0usize;
     let mut jumlah_halaman = 0usize;
     loop {
-        let resp = client
-            .get(format!(
-                "{}/v1/sync/downlink?tenant_id={}&store_id={}&cursor={cursor}&limit=4",
-                ctx.base_url, ctx.tenant_a, ctx.store_a
-            ))
-            .send()
-            .await
-            .unwrap();
+        let mut url = format!(
+            "{}/v1/sync/downlink?tenant_id={}&store_id={}&cursor={cursor}&limit=4",
+            ctx.base_url, ctx.tenant_a, ctx.store_a
+        );
+        if let Some(ep) = epoch_param {
+            url.push_str(&format!("&epoch={ep}"));
+        }
+        if let Some(tok) = token_param {
+            url.push_str(&format!("&cursor_token={tok}"));
+        }
+        let resp = client.get(url).send().await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         let bytes = resp.bytes().await.unwrap();
         jumlah_halaman += 1;
+
+        let amplop = DownlinkEnvelope::decode(bytes.as_ref()).unwrap();
+        let paket = verifikasi_dan_urai_amplop(&amplop, SumberPaket::Online, None).unwrap();
+        let ep = Uuid::from_slice(&paket.restore_epoch).unwrap();
+        let tok = Uuid::from_slice(&paket.last_change_token).unwrap();
+        assert_eq!(ep, ctx.epoch_awal);
+        epoch_param = Some(ep);
+        token_param = Some(tok);
 
         match terapkan_paket_unduh_bytes(db.conn_mut(), &bytes, SumberPaket::Online, None).unwrap()
         {
@@ -459,7 +495,7 @@ async fn isolasi_tenant_dan_rls_fail_closed() {
     // Tenant A tidak boleh menerima baris Tenant B.
     let env_a = ctx
         .store
-        .ambil_paket_unduh(ctx.tenant_a, ctx.store_a, 0, 50)
+        .ambil_paket_unduh(ctx.tenant_a, ctx.store_a, 0, 50, None, None)
         .await
         .unwrap();
     let pkt_a = verifikasi_dan_urai_amplop(&env_a, SumberPaket::Online, None).unwrap();
@@ -470,13 +506,35 @@ async fn isolasi_tenant_dan_rls_fail_closed() {
     // Tenant B tidak boleh menerima baris Tenant A.
     let env_b = ctx
         .store
-        .ambil_paket_unduh(ctx.tenant_b, ctx.store_b, 0, 50)
+        .ambil_paket_unduh(ctx.tenant_b, ctx.store_b, 0, 50, None, None)
         .await
         .unwrap();
     let pkt_b = verifikasi_dan_urai_amplop(&env_b, SumberPaket::Online, None).unwrap();
     assert_eq!(pkt_b.changes.len(), 1);
     assert!(String::from_utf8_lossy(&env_b.payload).contains("ISO-B"));
     assert!(!String::from_utf8_lossy(&env_b.payload).contains("ISO-A"));
+
+    // Token milik tenant B tidak boleh lolos dipakai di tenant A.
+    let tok_b = Uuid::from_slice(&pkt_b.last_change_token).unwrap();
+    let err_lintas = ctx
+        .store
+        .ambil_paket_unduh(
+            ctx.tenant_a,
+            ctx.store_a,
+            1,
+            50,
+            Some(ctx.epoch_awal),
+            Some(tok_b),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        err_lintas,
+        ata_server::downlink::ErrorDownlink::WajibUnduhUlang {
+            alasan: "CURSOR_TOKEN_MISMATCH",
+            ..
+        }
+    ));
 
     // Query langsung sebagai ata_app tanpa set_config('app.tenant_id') wajib gagal (fail-closed):
     // 42704 (undefined_object) pada koneksi baru, atau 22P02 (invalid_text_representation)
@@ -513,7 +571,7 @@ async fn paket_usb_ed25519_ujung_ke_ujung() {
 
     let env_online = ctx
         .store
-        .ambil_paket_unduh(ctx.tenant_a, ctx.store_a, 0, 10)
+        .ambil_paket_unduh(ctx.tenant_a, ctx.store_a, 0, 10, None, None)
         .await
         .unwrap();
     let paket = verifikasi_dan_urai_amplop(&env_online, SumberPaket::Online, None).unwrap();
@@ -550,4 +608,286 @@ async fn paket_usb_ed25519_ujung_ke_ujung() {
         err,
         ata_core::sinkron_turun::ErrorUnduh::TandaTanganTidakValid
     );
+}
+
+#[tokio::test]
+async fn rfc0017_hp_baru_unduh_3_halaman_dengan_restore_di_tengah() {
+    let ctx = siapkan_konteks().await;
+
+    // 7 produk -> 7 baris sync_change_log; limit = 2 -> minimal 4 halaman (2+2+2+1).
+    for i in 1..=7 {
+        ctx.store
+            .catat_perubahan_sync(
+                ctx.tenant_a,
+                OperasiSync::Upsert,
+                &PerubahanAmanKasir::Produk {
+                    product_id: Uuid::now_v7(),
+                    sku: format!("NB-{i:03}"),
+                    name: format!("Barang Baru {i}"),
+                    active: true,
+                },
+            )
+            .await
+            .unwrap();
+    }
+
+    let client = reqwest::Client::new();
+
+    // 1) HP baru (cursor=0, TANPA epoch dan TANPA cursor_token) mengambil halaman 1.
+    let r1 = client
+        .get(format!(
+            "{}/v1/sync/downlink?tenant_id={}&store_id={}&cursor=0&limit=2",
+            ctx.base_url, ctx.tenant_a, ctx.store_a
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r1.status(), StatusCode::OK);
+    let b1 = r1.bytes().await.unwrap();
+    let p1 = verifikasi_dan_urai_amplop(
+        &DownlinkEnvelope::decode(b1.as_ref()).unwrap(),
+        SumberPaket::Online,
+        None,
+    )
+    .unwrap();
+    let ep_hp = Uuid::from_slice(&p1.restore_epoch).unwrap();
+    let tok_1 = Uuid::from_slice(&p1.last_change_token).unwrap();
+    assert_eq!(ep_hp, ctx.epoch_awal);
+    assert_eq!(p1.next_cursor, 2);
+    assert!(p1.has_more);
+
+    // 2) HP baru lanjut ke halaman 2 memakai epoch & cursor_token dari halaman 1.
+    let r2 = client
+        .get(format!(
+            "{}/v1/sync/downlink?tenant_id={}&store_id={}&cursor=2&limit=2&epoch={ep_hp}&cursor_token={tok_1}",
+            ctx.base_url, ctx.tenant_a, ctx.store_a
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r2.status(), StatusCode::OK);
+    let b2 = r2.bytes().await.unwrap();
+    let p2 = verifikasi_dan_urai_amplop(
+        &DownlinkEnvelope::decode(b2.as_ref()).unwrap(),
+        SumberPaket::Online,
+        None,
+    )
+    .unwrap();
+    let tok_2 = Uuid::from_slice(&p2.last_change_token).unwrap();
+    assert_eq!(p2.next_cursor, 4);
+    assert!(p2.has_more);
+
+    // 3) SIMULASI RESTORE SERVER DI TENGAH UNDUH PERTAMA:
+    //    ATA_RESTORE_EPOCH diputar ke UUID v4 baru.
+    let epoch_baru = buat_uuid_v4_uji();
+    let admin = ctx.admin_pool.get().await.unwrap();
+    admin
+        .execute(
+            "UPDATE sync_restore_epoch SET restore_epoch = $1, updated_at = now() WHERE one = 1",
+            &[&epoch_baru],
+        )
+        .await
+        .unwrap();
+
+    // Permintaan halaman 3 dengan epoch lama wajib ditolak 409 RESYNC_REQUIRED.
+    let r3_gagal = client
+        .get(format!(
+            "{}/v1/sync/downlink?tenant_id={}&store_id={}&cursor=4&limit=2&epoch={ep_hp}&cursor_token={tok_2}",
+            ctx.base_url, ctx.tenant_a, ctx.store_a
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r3_gagal.status(), StatusCode::CONFLICT);
+    let body_gagal: serde_json::Value = r3_gagal.json().await.unwrap();
+    assert_eq!(body_gagal["code"], "RESYNC_REQUIRED");
+    assert_eq!(body_gagal["server_epoch"], epoch_baru.to_string());
+
+    // cursor=0 dengan epoch lama juga wajib ditolak 409 RESYNC_REQUIRED (ADR-0034).
+    let r0_lama = client
+        .get(format!(
+            "{}/v1/sync/downlink?tenant_id={}&store_id={}&cursor=0&limit=2&epoch={ep_hp}",
+            ctx.base_url, ctx.tenant_a, ctx.store_a
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r0_lama.status(), StatusCode::CONFLICT);
+    let body_r0: serde_json::Value = r0_lama.json().await.unwrap();
+    assert_eq!(body_r0["code"], "RESYNC_REQUIRED");
+    assert_eq!(body_r0["server_epoch"], epoch_baru.to_string());
+
+    // 4) HP mengulang bersih dari cursor=0 dengan epoch_baru (4 halaman sampai selesai).
+    let mut cursor = 0i64;
+    let mut token: Option<Uuid> = None;
+    let mut total_baris = 0usize;
+    let mut jumlah_halaman = 0usize;
+    loop {
+        let mut url = format!(
+            "{}/v1/sync/downlink?tenant_id={}&store_id={}&cursor={cursor}&limit=2&epoch={epoch_baru}",
+            ctx.base_url, ctx.tenant_a, ctx.store_a
+        );
+        if let Some(t) = token {
+            url.push_str(&format!("&cursor_token={t}"));
+        }
+        let resp = client.get(url).send().await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = resp.bytes().await.unwrap();
+        let pkt = verifikasi_dan_urai_amplop(
+            &DownlinkEnvelope::decode(bytes.as_ref()).unwrap(),
+            SumberPaket::Online,
+            None,
+        )
+        .unwrap();
+        assert_eq!(Uuid::from_slice(&pkt.restore_epoch).unwrap(), epoch_baru);
+        total_baris += pkt.changes.len();
+        jumlah_halaman += 1;
+        cursor = pkt.next_cursor;
+        token = Some(Uuid::from_slice(&pkt.last_change_token).unwrap());
+        if !pkt.has_more {
+            break;
+        }
+    }
+    assert_eq!(total_baris, 7);
+    assert_eq!(jumlah_halaman, 4);
+
+    // 5) Ketika changes kosong dan cursor > 0, server tetap mengembalikan epoch & last_change_token.
+    let r_kosong = client
+        .get(format!(
+            "{}/v1/sync/downlink?tenant_id={}&store_id={}&cursor={cursor}&limit=2&epoch={epoch_baru}&cursor_token={}",
+            ctx.base_url,
+            ctx.tenant_a,
+            ctx.store_a,
+            token.unwrap()
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_kosong.status(), StatusCode::OK);
+    let p_kosong = verifikasi_dan_urai_amplop(
+        &DownlinkEnvelope::decode(r_kosong.bytes().await.unwrap().as_ref()).unwrap(),
+        SumberPaket::Online,
+        None,
+    )
+    .unwrap();
+    assert!(p_kosong.changes.is_empty());
+    assert_eq!(
+        Uuid::from_slice(&p_kosong.restore_epoch).unwrap(),
+        epoch_baru
+    );
+    assert_eq!(
+        Uuid::from_slice(&p_kosong.last_change_token).unwrap(),
+        token.unwrap()
+    );
+}
+
+#[tokio::test]
+async fn rfc0017_update_required_cursor_ahead_dan_lupa_putar_epoch() {
+    let ctx = siapkan_konteks().await;
+
+    for i in 1..=3 {
+        ctx.store
+            .catat_perubahan_sync(
+                ctx.tenant_a,
+                OperasiSync::Upsert,
+                &PerubahanAmanKasir::Produk {
+                    product_id: Uuid::now_v7(),
+                    sku: format!("TK-{i:03}"),
+                    name: format!("Produk Token {i}"),
+                    active: true,
+                },
+            )
+            .await
+            .unwrap();
+    }
+
+    let client = reqwest::Client::new();
+
+    // Ambil awal tanpa epoch (cursor = 0).
+    let r0 = client
+        .get(format!(
+            "{}/v1/sync/downlink?tenant_id={}&store_id={}&cursor=0&limit=10",
+            ctx.base_url, ctx.tenant_a, ctx.store_a
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r0.status(), StatusCode::OK);
+    let p0 = verifikasi_dan_urai_amplop(
+        &DownlinkEnvelope::decode(r0.bytes().await.unwrap().as_ref()).unwrap(),
+        SumberPaket::Online,
+        None,
+    )
+    .unwrap();
+    let tok_lama = Uuid::from_slice(&p0.last_change_token).unwrap();
+
+    // cursor > 0 tanpa epoch -> 409 UPDATE_REQUIRED.
+    let r_no_ep = client
+        .get(format!(
+            "{}/v1/sync/downlink?tenant_id={}&store_id={}&cursor=3&limit=10&cursor_token={tok_lama}",
+            ctx.base_url, ctx.tenant_a, ctx.store_a
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_no_ep.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        r_no_ep.json::<serde_json::Value>().await.unwrap()["code"],
+        "UPDATE_REQUIRED"
+    );
+
+    // cursor > 0 tanpa cursor_token -> 409 UPDATE_REQUIRED.
+    let r_no_tok = client
+        .get(format!(
+            "{}/v1/sync/downlink?tenant_id={}&store_id={}&cursor=3&limit=10&epoch={}",
+            ctx.base_url, ctx.tenant_a, ctx.store_a, ctx.epoch_awal
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_no_tok.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        r_no_tok.json::<serde_json::Value>().await.unwrap()["code"],
+        "UPDATE_REQUIRED"
+    );
+
+    // cursor > last_seq (simulasi restore mundur) -> 409 RESYNC_REQUIRED.
+    let r_ahead = client
+        .get(format!(
+            "{}/v1/sync/downlink?tenant_id={}&store_id={}&cursor=99&limit=10&epoch={}&cursor_token={tok_lama}",
+            ctx.base_url, ctx.tenant_a, ctx.store_a, ctx.epoch_awal
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_ahead.status(), StatusCode::CONFLICT);
+    let body_ahead: serde_json::Value = r_ahead.json().await.unwrap();
+    assert_eq!(body_ahead["code"], "RESYNC_REQUIRED");
+    assert_eq!(body_ahead["detail"], "CURSOR_AHEAD");
+
+    // Operator LUPA memutar ATA_RESTORE_EPOCH, tetapi change_token pada cursor = 3
+    // berbeda karena baris baru pasca-restore mendapat UUID acak baru.
+    let token_baru_pasca_restore = buat_uuid_v4_uji();
+    let admin = ctx.admin_pool.get().await.unwrap();
+    admin
+        .execute(
+            "UPDATE sync_change_log SET change_token = $1 WHERE tenant_id = $2 AND change_seq = 3",
+            &[&token_baru_pasca_restore, &ctx.tenant_a],
+        )
+        .await
+        .unwrap();
+
+    let r_tok_beda = client
+        .get(format!(
+            "{}/v1/sync/downlink?tenant_id={}&store_id={}&cursor=3&limit=10&epoch={}&cursor_token={tok_lama}",
+            ctx.base_url, ctx.tenant_a, ctx.store_a, ctx.epoch_awal
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_tok_beda.status(), StatusCode::CONFLICT);
+    let body_tok: serde_json::Value = r_tok_beda.json().await.unwrap();
+    assert_eq!(body_tok["code"], "RESYNC_REQUIRED");
+    assert_eq!(body_tok["detail"], "CURSOR_TOKEN_MISMATCH");
+    assert_eq!(body_tok["server_epoch"], ctx.epoch_awal.to_string());
 }

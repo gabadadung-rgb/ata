@@ -2976,6 +2976,8 @@ impl StorePg {
     /// Mengambil satu halaman paket unduh arah turun berformat Protobuf `DownlinkEnvelope`.
     ///
     /// - Wajib berjalan di bawah peran `ata_app` dan `set_config('app.tenant_id', $1, true)`.
+    /// - Memeriksa `sync_restore_epoch`, `sync_tenant_cursor.last_seq`, dan `change_token`
+    ///   sesuai `RFC-0017`, `ADR-0034`, dan `tla/UnduhRestore.tla`.
     /// - Hanya membaca `sync_change_log` (tanpa menyentuh tabel harga beli).
     /// - Menegakkan batas jumlah perubahan (`1..=1000`) dan batas ukuran paket (`<= 1 MiB`).
     pub async fn ambil_paket_unduh(
@@ -2984,6 +2986,8 @@ impl StorePg {
         store_id: Uuid,
         cursor: i64,
         limit: usize,
+        epoch: Option<Uuid>,
+        cursor_token: Option<Uuid>,
     ) -> Result<DownlinkEnvelope, ErrorDownlink> {
         if cursor < 0 {
             return Err(ErrorDownlink::MasukanTidakValid(
@@ -2994,6 +2998,18 @@ impl StorePg {
             return Err(ErrorDownlink::MasukanTidakValid(format!(
                 "limit wajib antara 1 dan {BATAS_MAKS_PERUBAHAN_PAKET}"
             )));
+        }
+        if cursor > 0 {
+            if epoch.is_none() {
+                return Err(ErrorDownlink::UpdateWajib(
+                    "parameter epoch wajib dikirim saat cursor > 0",
+                ));
+            }
+            if cursor_token.is_none() {
+                return Err(ErrorDownlink::UpdateWajib(
+                    "parameter cursor_token wajib dikirim saat cursor > 0",
+                ));
+            }
         }
         let batas_ambil = i64::try_from(limit.saturating_add(1))
             .map_err(|_| ErrorDownlink::MasukanTidakValid("limit terlalu besar".to_owned()))?;
@@ -3014,6 +3030,100 @@ impl StorePg {
         .await
         .map_err(|e| ErrorDownlink::Database(format!("gagal mengatur app.tenant_id: {e}")))?;
 
+        // 1) Baca penanda generasi server aktif (tabel global satu baris, tanpa data tenant).
+        let epoch_row = tx
+            .query_opt(
+                "SELECT restore_epoch FROM sync_restore_epoch WHERE one = 1",
+                &[],
+            )
+            .await
+            .map_err(|e| {
+                ErrorDownlink::Database(format!("gagal membaca sync_restore_epoch: {e}"))
+            })?;
+        let server_epoch: Uuid = epoch_row
+            .ok_or_else(|| {
+                ErrorDownlink::Database("tabel sync_restore_epoch belum terisi".to_owned())
+            })?
+            .try_get("restore_epoch")
+            .map_err(|e| {
+                ErrorDownlink::Database(format!("kolom restore_epoch tidak terbaca: {e}"))
+            })?;
+
+        // 2) Baca nomor urut tertinggi tenant saat ini (belum ada baris -> 0).
+        let cursor_row = tx
+            .query_opt(
+                "SELECT last_seq FROM sync_tenant_cursor WHERE tenant_id = $1",
+                &[&tenant_id],
+            )
+            .await
+            .map_err(|e| {
+                ErrorDownlink::Database(format!("gagal membaca sync_tenant_cursor: {e}"))
+            })?;
+        let last_seq: i64 = match cursor_row {
+            Some(row) => row.try_get("last_seq").map_err(|e| {
+                ErrorDownlink::Database(format!("kolom last_seq tidak terbaca: {e}"))
+            })?,
+            None => 0,
+        };
+
+        // 3) Pengecekan NeedResync (cocok 1-ke-1 dengan tla/UnduhRestore.tla):
+        //    - cursor == 0 dan epoch kosong: diizinkan (HP baru belajar server_epoch).
+        //    - cursor == 0 dan epoch terisi tetapi beda: 409 RESYNC_REQUIRED.
+        //    - cursor > 0 dan epoch beda: 409 RESYNC_REQUIRED.
+        //    - cursor > last_seq: 409 RESYNC_REQUIRED.
+        //    - cursor > 0 dan change_token baris cursor hilang/tidak cocok: 409 RESYNC_REQUIRED.
+        if cursor == 0 && epoch.is_some_and(|e| e != server_epoch) {
+            return Err(ErrorDownlink::WajibUnduhUlang {
+                alasan: "EPOCH_MISMATCH",
+                server_epoch,
+            });
+        }
+        if cursor > 0 && epoch != Some(server_epoch) {
+            return Err(ErrorDownlink::WajibUnduhUlang {
+                alasan: "EPOCH_MISMATCH",
+                server_epoch,
+            });
+        }
+        if cursor > last_seq {
+            return Err(ErrorDownlink::WajibUnduhUlang {
+                alasan: "CURSOR_AHEAD",
+                server_epoch,
+            });
+        }
+
+        let mut last_change_token: Option<Uuid> = None;
+        if cursor > 0 {
+            let token_row = tx
+                .query_opt(
+                    "SELECT change_token \
+                     FROM sync_change_log \
+                     WHERE tenant_id = $1 AND change_seq = $2",
+                    &[&tenant_id, &cursor],
+                )
+                .await
+                .map_err(|e| {
+                    ErrorDownlink::Database(format!(
+                        "gagal memeriksa change_token pada cursor {cursor}: {e}"
+                    ))
+                })?;
+            let Some(row) = token_row else {
+                return Err(ErrorDownlink::WajibUnduhUlang {
+                    alasan: "CURSOR_TOKEN_MISMATCH",
+                    server_epoch,
+                });
+            };
+            let token_server: Uuid = row.try_get("change_token").map_err(|e| {
+                ErrorDownlink::Database(format!("kolom change_token tidak terbaca: {e}"))
+            })?;
+            if Some(token_server) != cursor_token {
+                return Err(ErrorDownlink::WajibUnduhUlang {
+                    alasan: "CURSOR_TOKEN_MISMATCH",
+                    server_epoch,
+                });
+            }
+            last_change_token = Some(token_server);
+        }
+
         let now_row = tx
             .query_one(
                 "SELECT (floor(extract(epoch from now()) * 1000))::bigint AS now_ms",
@@ -3027,7 +3137,7 @@ impl StorePg {
 
         let rows = tx
             .query(
-                "SELECT change_seq, entity_type, operation, payload \
+                "SELECT change_seq, change_token, entity_type, operation, payload \
                  FROM sync_change_log \
                  WHERE tenant_id = $1 \
                    AND change_seq > $3 \
@@ -3047,11 +3157,14 @@ impl StorePg {
         let mut has_more = lebih_dari_limit;
         let mut next_cursor = cursor;
         let mut changes = Vec::new();
-        let mut perkiraan_byte: usize = 64;
+        let mut perkiraan_byte: usize = 96;
 
         for r in rows.into_iter().take(limit) {
             let change_seq: i64 = r.try_get("change_seq").map_err(|e| {
                 ErrorDownlink::Database(format!("kolom change_seq tidak terbaca: {e}"))
+            })?;
+            let change_token: Uuid = r.try_get("change_token").map_err(|e| {
+                ErrorDownlink::Database(format!("kolom change_token tidak terbaca: {e}"))
             })?;
             let entity_type: String = r.try_get("entity_type").map_err(|e| {
                 ErrorDownlink::Database(format!("kolom entity_type tidak terbaca: {e}"))
@@ -3076,6 +3189,7 @@ impl StorePg {
             }
             perkiraan_byte = perkiraan_byte.saturating_add(ukuran_item);
             next_cursor = change_seq;
+            last_change_token = Some(change_token);
             changes.push(change);
         }
 
@@ -3087,8 +3201,8 @@ impl StorePg {
             has_more,
             generated_at_ms,
             changes,
-            restore_epoch: Vec::new(),
-            last_change_token: Vec::new(),
+            restore_epoch: server_epoch.as_bytes().to_vec(),
+            last_change_token: last_change_token.map_or_else(Vec::new, |t| t.as_bytes().to_vec()),
         };
 
         bungkus_paket_online(&paket)

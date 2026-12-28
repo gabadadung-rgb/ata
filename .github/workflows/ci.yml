@@ -150,7 +150,7 @@ jobs:
           cargo test -p ata-server --test terima_perintah_pg --features pg-tests -- --nocapture
           cargo test -p ata-server --test daftar_perangkat_pg --features pg-tests -- --nocapture
           cargo test -p ata-server --test impor_csv_pg --features pg-tests -- --nocapture
-          cargo test -p ata-server --test unduh_data_pg --features pg-tests -- --nocapture
+          cargo test -p ata-server --test unduh_data_pg --features pg-tests -- --nocapture --test-threads=1
           cargo test -p ata-server --test partisi_pg --features pg-tests -- --nocapture --test-threads=1
           cargo test -p ata-server --test karantina_permanen_pg --features pg-tests -- --nocapture --test-threads=1
           cargo test -p ata-server --test validasi_sesi_pg --features pg-tests -- --nocapture
