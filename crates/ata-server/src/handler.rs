@@ -1,6 +1,6 @@
 //! Router dan handler HTTP/HTTPS untuk `ata-server`.
 
-use crate::downlink::{DownlinkQuery, DownlinkRequestValid, ErrorDownlink};
+use crate::downlink::{DownlinkQuery, DownlinkRequestValid, ErrorDownlink, ErrorValidasiDownlink};
 use crate::enroll::{DaftarPerangkatMasuk, DaftarPerangkatRequest};
 use crate::proto_api::{KirimPerintahRequest, PerintahMasuk, StatusBalasan, StatusPerangkatQuery};
 use crate::store::{ErrorDaftar, ErrorStore, StorePg};
@@ -82,17 +82,31 @@ async fn unduh_data_kasir(
 ) -> Response {
     let req = match DownlinkRequestValid::dari_query(&query) {
         Ok(r) => r,
-        Err(pesan) => {
+        Err(ErrorValidasiDownlink::MasukanTidakValid(pesan)) => {
             return (
                 StatusCode::BAD_REQUEST,
                 Json(json!({ "error": "INVALID_DOWNLINK_REQUEST", "detail": pesan })),
             )
                 .into_response();
         }
+        Err(ErrorValidasiDownlink::UpdateWajib(pesan)) => {
+            return (
+                StatusCode::CONFLICT,
+                Json(json!({ "code": "UPDATE_REQUIRED", "detail": pesan })),
+            )
+                .into_response();
+        }
     };
 
     match store
-        .ambil_paket_unduh(req.tenant_id, req.store_id, req.cursor, req.limit)
+        .ambil_paket_unduh(
+            req.tenant_id,
+            req.store_id,
+            req.cursor,
+            req.limit,
+            req.epoch,
+            req.cursor_token,
+        )
         .await
     {
         Ok(amplop) => {
@@ -107,6 +121,23 @@ async fn unduh_data_kasir(
         Err(ErrorDownlink::MasukanTidakValid(pesan)) => (
             StatusCode::BAD_REQUEST,
             Json(json!({ "error": "INVALID_DOWNLINK_REQUEST", "detail": pesan })),
+        )
+            .into_response(),
+        Err(ErrorDownlink::UpdateWajib(pesan)) => (
+            StatusCode::CONFLICT,
+            Json(json!({ "code": "UPDATE_REQUIRED", "detail": pesan })),
+        )
+            .into_response(),
+        Err(ErrorDownlink::WajibUnduhUlang {
+            alasan,
+            server_epoch,
+        }) => (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "code": "RESYNC_REQUIRED",
+                "server_epoch": server_epoch.to_string(),
+                "detail": alasan,
+            })),
         )
             .into_response(),
         Err(ErrorDownlink::FormatPaket(pesan)) => {

@@ -32,6 +32,11 @@ use crate::csv_import::ItemKatalogKasir;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ErrorDownlink {
     MasukanTidakValid(String),
+    UpdateWajib(&'static str),
+    WajibUnduhUlang {
+        alasan: &'static str,
+        server_epoch: Uuid,
+    },
     FormatPaket(String),
     Database(String),
 }
@@ -40,6 +45,14 @@ impl fmt::Display for ErrorDownlink {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::MasukanTidakValid(pesan) => write!(f, "masukan unduh tidak valid: {pesan}"),
+            Self::UpdateWajib(pesan) => write!(f, "aplikasi perlu diperbarui: {pesan}"),
+            Self::WajibUnduhUlang {
+                alasan,
+                server_epoch,
+            } => write!(
+                f,
+                "wajib unduh ulang ({alasan}, server_epoch={server_epoch})"
+            ),
             Self::FormatPaket(pesan) => write!(f, "format paket unduh gagal: {pesan}"),
             Self::Database(pesan) => write!(f, "kesalahan database unduh: {pesan}"),
         }
@@ -47,6 +60,13 @@ impl fmt::Display for ErrorDownlink {
 }
 
 impl std::error::Error for ErrorDownlink {}
+
+/// Kesalahan validasi query parameter `GET /v1/sync/downlink`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ErrorValidasiDownlink {
+    MasukanTidakValid(String),
+    UpdateWajib(&'static str),
+}
 
 /// Query parameter untuk `GET /v1/sync/downlink`.
 #[derive(Debug, Deserialize)]
@@ -56,6 +76,8 @@ pub struct DownlinkQuery {
     #[serde(default)]
     pub cursor: i64,
     pub limit: Option<usize>,
+    pub epoch: Option<String>,
+    pub cursor_token: Option<String>,
 }
 
 /// Parameter `GET /v1/sync/downlink` yang sudah divalidasi ketat.
@@ -65,31 +87,90 @@ pub struct DownlinkRequestValid {
     pub store_id: Uuid,
     pub cursor: i64,
     pub limit: usize,
+    pub epoch: Option<Uuid>,
+    pub cursor_token: Option<Uuid>,
 }
 
 impl DownlinkRequestValid {
-    /// Memvalidasi query parameter unduh arah turun.
-    pub fn dari_query(q: &DownlinkQuery) -> Result<Self, String> {
-        let tenant_id = Uuid::parse_str(q.tenant_id.trim())
-            .map_err(|e| format!("tenant_id tidak valid: {e}"))?;
-        let store_id =
-            Uuid::parse_str(q.store_id.trim()).map_err(|e| format!("store_id tidak valid: {e}"))?;
+    /// Memvalidasi query parameter unduh arah turun sesuai `RFC-0017` dan `ADR-0034`:
+    /// - `cursor == 0`: `epoch` dan `cursor_token` boleh kosong agar HP baru bisa
+    ///   mempelajari `restore_epoch` pada balasan unduh pertama. Bila dikirim, format
+    ///   tetap wajib UUID valid bukan nil.
+    /// - `cursor > 0`: `epoch` dan `cursor_token` wajib dikirim (tanpa itu -> `UpdateWajib`
+    ///   / HTTP `409 UPDATE_REQUIRED`).
+    pub fn dari_query(q: &DownlinkQuery) -> Result<Self, ErrorValidasiDownlink> {
+        let tenant_id = Uuid::parse_str(q.tenant_id.trim()).map_err(|e| {
+            ErrorValidasiDownlink::MasukanTidakValid(format!("tenant_id tidak valid: {e}"))
+        })?;
+        let store_id = Uuid::parse_str(q.store_id.trim()).map_err(|e| {
+            ErrorValidasiDownlink::MasukanTidakValid(format!("store_id tidak valid: {e}"))
+        })?;
         if q.cursor < 0 {
-            return Err("cursor tidak boleh negatif".to_owned());
+            return Err(ErrorValidasiDownlink::MasukanTidakValid(
+                "cursor tidak boleh negatif".to_owned(),
+            ));
         }
         let limit = q.limit.unwrap_or(BATAS_DEFAULT_PERUBAHAN_PAKET);
         if limit == 0 || limit > BATAS_MAKS_PERUBAHAN_PAKET {
-            return Err(format!(
+            return Err(ErrorValidasiDownlink::MasukanTidakValid(format!(
                 "limit wajib antara 1 dan {BATAS_MAKS_PERUBAHAN_PAKET}"
-            ));
+            )));
         }
+
+        let epoch = parse_uuid_opsional(q.epoch.as_deref(), "epoch")?;
+        let cursor_token = parse_uuid_opsional(q.cursor_token.as_deref(), "cursor_token")?;
+
+        if q.cursor > 0 {
+            if epoch.is_none() {
+                return Err(ErrorValidasiDownlink::UpdateWajib(
+                    "parameter epoch wajib dikirim saat cursor > 0",
+                ));
+            }
+            if cursor_token.is_none() {
+                return Err(ErrorValidasiDownlink::UpdateWajib(
+                    "parameter cursor_token wajib dikirim saat cursor > 0",
+                ));
+            }
+        }
+
         Ok(Self {
             tenant_id,
             store_id,
             cursor: q.cursor,
             limit,
+            epoch,
+            cursor_token,
         })
     }
+}
+
+fn parse_uuid_opsional(
+    raw: Option<&str>,
+    nama: &str,
+) -> Result<Option<Uuid>, ErrorValidasiDownlink> {
+    let Some(nilai) = raw else {
+        return Ok(None);
+    };
+    if nilai.chars().any(char::is_control) {
+        return Err(ErrorValidasiDownlink::MasukanTidakValid(format!(
+            "{nama} mengandung karakter kontrol tidak valid"
+        )));
+    }
+    let rapi = nilai.trim();
+    if rapi.is_empty() {
+        return Err(ErrorValidasiDownlink::MasukanTidakValid(format!(
+            "{nama} tidak boleh kosong"
+        )));
+    }
+    let uuid = Uuid::parse_str(rapi).map_err(|e| {
+        ErrorValidasiDownlink::MasukanTidakValid(format!("{nama} tidak valid: {e}"))
+    })?;
+    if uuid.is_nil() {
+        return Err(ErrorValidasiDownlink::MasukanTidakValid(format!(
+            "{nama} tidak boleh berupa UUID nol"
+        )));
+    }
+    Ok(Some(uuid))
 }
 
 /// Hasil satu halaman pembacaan katalog kasir berpaginasi (`BUG-0010`).
@@ -463,4 +544,110 @@ fn ambil_uuid(v: &serde_json::Value, key: &str) -> Result<Uuid, ErrorDownlink> {
     let s = ambil_string(v, key)?;
     Uuid::parse_str(&s)
         .map_err(|e| ErrorDownlink::FormatPaket(format!("kolom '{key}' bukan UUID valid: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn buat_query_dasar(
+        cursor: i64,
+        epoch: Option<&str>,
+        cursor_token: Option<&str>,
+    ) -> DownlinkQuery {
+        DownlinkQuery {
+            tenant_id: "11111111-1111-4111-8111-111111111111".to_owned(),
+            store_id: "22222222-2222-4222-8222-222222222222".to_owned(),
+            cursor,
+            limit: Some(10),
+            epoch: epoch.map(str::to_owned),
+            cursor_token: cursor_token.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn cursor_nol_tanpa_epoch_dan_token_diterima_untuk_hp_baru() {
+        let q = buat_query_dasar(0, None, None);
+        let req = DownlinkRequestValid::dari_query(&q).unwrap();
+        assert_eq!(req.cursor, 0);
+        assert_eq!(req.epoch, None);
+        assert_eq!(req.cursor_token, None);
+    }
+
+    #[test]
+    fn cursor_nol_dengan_epoch_valid_diterima() {
+        let ep = "33333333-3333-4333-8333-333333333333";
+        let q = buat_query_dasar(0, Some(ep), None);
+        let req = DownlinkRequestValid::dari_query(&q).unwrap();
+        assert_eq!(req.epoch, Some(Uuid::parse_str(ep).unwrap()));
+    }
+
+    #[test]
+    fn cursor_nol_dengan_epoch_atau_token_rusak_ditolak_400() {
+        for bad in [
+            "",
+            "   ",
+            "bukan-uuid",
+            "33333333-3333-4333-8333-333333333333\n",
+        ] {
+            let q_ep = buat_query_dasar(0, Some(bad), None);
+            assert!(matches!(
+                DownlinkRequestValid::dari_query(&q_ep),
+                Err(ErrorValidasiDownlink::MasukanTidakValid(_))
+            ));
+            let q_tok = buat_query_dasar(0, None, Some(bad));
+            assert!(matches!(
+                DownlinkRequestValid::dari_query(&q_tok),
+                Err(ErrorValidasiDownlink::MasukanTidakValid(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn cursor_positif_tanpa_epoch_atau_token_meminta_update() {
+        let tok = "44444444-4444-4444-8444-444444444444";
+        let ep = "33333333-3333-4333-8333-333333333333";
+
+        assert!(matches!(
+            DownlinkRequestValid::dari_query(&buat_query_dasar(5, None, Some(tok))),
+            Err(ErrorValidasiDownlink::UpdateWajib(_))
+        ));
+        assert!(matches!(
+            DownlinkRequestValid::dari_query(&buat_query_dasar(5, Some(ep), None)),
+            Err(ErrorValidasiDownlink::UpdateWajib(_))
+        ));
+        assert!(matches!(
+            DownlinkRequestValid::dari_query(&buat_query_dasar(5, None, None)),
+            Err(ErrorValidasiDownlink::UpdateWajib(_))
+        ));
+    }
+
+    #[test]
+    fn cursor_positif_dengan_epoch_dan_token_valid_diterima() {
+        let ep = "33333333-3333-4333-8333-333333333333";
+        let tok = "44444444-4444-4444-8444-444444444444";
+        let req =
+            DownlinkRequestValid::dari_query(&buat_query_dasar(5, Some(ep), Some(tok))).unwrap();
+        assert_eq!(req.cursor, 5);
+        assert_eq!(req.epoch, Some(Uuid::parse_str(ep).unwrap()));
+        assert_eq!(req.cursor_token, Some(Uuid::parse_str(tok).unwrap()));
+    }
+
+    #[test]
+    fn cursor_positif_dengan_format_rusak_ditolak_400() {
+        let ep = "33333333-3333-4333-8333-333333333333";
+        let tok = "44444444-4444-4444-8444-444444444444";
+        assert!(matches!(
+            DownlinkRequestValid::dari_query(&buat_query_dasar(
+                5,
+                Some("00000000-0000-0000-0000-000000000000"),
+                Some(tok)
+            )),
+            Err(ErrorValidasiDownlink::MasukanTidakValid(_))
+        ));
+        assert!(matches!(
+            DownlinkRequestValid::dari_query(&buat_query_dasar(5, Some(ep), Some("rusak"))),
+            Err(ErrorValidasiDownlink::MasukanTidakValid(_))
+        ));
+    }
 }
