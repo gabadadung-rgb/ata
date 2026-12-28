@@ -1113,10 +1113,16 @@ async fn skenario_2_balasan_hilang_menjadi_duplikat() {
         assert!(f.mesin.tunggu_sinkron_selesai(Duration::from_secs(5)));
     }
 
-    // Kirim ulang sesudah jeda backoff.
+    // Kirim ulang sesudah jeda backoff: seq 3 dikirim dan disimpan server,
+    // tetapi balasan pertamanya dibuang oleh proxy sehingga sent_seq masih 2.
     f.jam.majukan_ms(600_000);
-    let r = f.mesin.picu_sinkron(PemicuSinkron::Berkala).unwrap();
-    assert_eq!(r.sent_seq, 3);
+    let r1 = f.mesin.picu_sinkron(PemicuSinkron::Berkala).unwrap();
+    assert_eq!(r1.sent_seq, 2);
+
+    // Siklus retry berikutnya: kasir mengirim ulang seq 3 -> server membalas DUPLICATE dan sent_seq maju ke 3.
+    f.jam.majukan_ms(600_000);
+    let r2 = f.mesin.picu_sinkron(PemicuSinkron::Berkala).unwrap();
+    assert_eq!(r2.sent_seq, 3);
 
     // Pastikan server memang pernah menerima dan membalas DUPLICATE untuk seq 2 dan 3.
     let log = mode.lock().unwrap().log_balasan_asli.clone();
@@ -1451,7 +1457,12 @@ async fn skenario_6_isolasi_lintas_tenant_dan_balasan_server_nakal() {
             opening_cash: 50_000,
         })
         .unwrap();
-    assert!(fa.mesin.tunggu_sinkron_selesai(Duration::from_secs(5)));
+    // OpenSession tidak memicu sinkron latar (hanya PayCash yang memicu), jadi picu Manual.
+    let r_nakal1 = fa.mesin.picu_sinkron(PemicuSinkron::Manual).unwrap();
+    assert_eq!(
+        r_nakal1.last_error_code.as_deref(),
+        Some("INVALID_SERVER_RESPONSE")
+    );
     let s_nakal1 = fa.mesin.state_saat_ini().unwrap();
     assert_eq!(
         s_nakal1.sync.last_error_code.as_deref(),
