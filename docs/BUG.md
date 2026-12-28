@@ -495,8 +495,21 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
   - **(A) Deteksi otomatis dan unduh ulang dari awal (cursor `0`):** Server memeriksa `sync_tenant_cursor.last_seq` milik tenant. Jika `cursor` yang diminta HP **lebih besar** dari `last_seq` server, server mengirim tanda khusus (atau error terstruktur `CURSOR_AHEAD`) supaya HP sadar server baru dipulihkan dari backup, lalu HP otomatis mengulang unduhan dari awal (`cursor = 0`) dan menyamakan data induknya.
   - **(B) Gunakan penanda generasi/epoch database (`restore_epoch`) + unduh ulang dari awal:** Server menyimpan ID unik/nomor generasi backup di database (dibandingkan dengan yang disimpan di HP). Setiap kali server dipulihkan atau diganti dari backup lain, ID/nomor generasi berubah sehingga HP pasti tahu harus mengunduh ulang dari awal — **bahkan** jika server sudah terlanjur punya perubahan baru yang nomornya melewati cursor HP.
   - **(C) Penanda manual oleh operator:** Saat memulihkan server dari backup, operator menjalankan alat yang memaksa semua HP mengunduh ulang data induk (paling sederhana, tetapi rawan lupa dijalankan).
-- **Keputusan pemilik:** Menunggu keputusan pemilik.
+- **Keputusan pemilik:** Dipilih **(B)** (`restore_epoch` / ID generasi database) dan akan diperbaiki di PR tersendiri sesudah RFC disetujui, **sebelum PR 2** tugas `4.3`.
 - **Status:** Terbuka (tingkat risiko **Tinggi**; ditemukan saat penyusunan rencana tugas `4.3`).
+
+## BUG-0058: Kondisi balap inisialisasi SQLCipher saat beberapa thread membuka DB bersamaan (`sqlcipher not initialized`)
+- **Gejala:** Pada log CI GitHub Actions run `52194549631` (job `161401833531`, commit `cc5d5c6`), 5 tes di `uji_gangguan_pg.rs` berjalan paralel dan satu tes (`skenario_5_perintah_rusak_hash_meleset_ditahan_kasir_tetap_jualan`) gagal saat membuka DB memori dengan pesan:
+  `ERROR CORE sqlcipherCodecAttach: sqlcipher not initialized 1`
+  dan error `PRAGMA key`: `"kunci database salah atau file rusak: An error occurred with PRAGMA key or rekey..."`.
+  Pada run `52194555384` (job `161401851441`, commit yang sama), seluruh 5 tes lolos (`ok. 5 passed; 0 failed`).
+- **Lokasi:** `crates/ata-core/src/db.rs` (`buka_db_memori`, baris 153–156, dan `siapkan_dan_migrasi`, baris 158–172 — belum ada penjaga inisialisasi satu kali sebelum `PRAGMA key`).
+- **Dampak:** **Sedang** (pada HP normal biasanya hanya ada 1 DB dibuka saat mulai, tetapi bisa muncul bila dua komponen/DB dibuka serentak — misalnya saat pindah mode latihan ↔ mode toko atau di tes paralel).
+- **Pilihan perbaikan:**
+  - **(A, disarankan)** Lindungi pemanggilan `PRAGMA key` / inisialisasi SQLCipher pertama kali di `ata-core/src/db.rs` dengan kunci satu kali (`std::sync::Mutex` atau `OnceLock` untuk `sqlite3_initialize` / koneksi pertama) agar dua thread tidak pernah beradu saat SQLCipher baru menyala.
+  - **(B)** Sementara jalankan `uji_gangguan_pg` dengan `--test-threads=1` di `ci.yml` (hanya menutupi gejala di CI, **tidak** memperbaiki kondisi balap di kode `ata-core`).
+- **Keputusan pemilik:** Menunggu keputusan pemilik (belum diperbaiki dan tes tidak dilemahkan sesuai aturan `kontrak-kerja.md`).
+- **Status:** Terbuka (tingkat risiko **Sedang**; ditemukan oleh tes paralel `uji_gangguan_pg.rs` di PR #42).
 
 ---
 
