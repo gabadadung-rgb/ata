@@ -76,7 +76,8 @@ Perintah 2.2–2.5: "Buat layar ini saja. UI tidak boleh menghitung apa pun." Ce
 - [ ] **5.2 Laporan bug** tanpa data pribadi (14.2).
 - [ ] **5.3 Checkpoint bertanda tangan** (13.2).
 - [ ] **5.4 Kani** untuk uang, pembaca kiriman, dan nomor urut.
-- [ ] **5.5 Server sungguhan:** hosting, TLS, backup otomatis, latihan pemulihan. *(Wajib ditutup sebelum `5.5`: `BUG-0051` dan `BUG-0053`. Uji pendaftaran dari `4.2b.5` yang ditunda ke sini: pindai QR fisik di HP asli, penyimpanan kunci Android Keystore asli, daftar ke server HTTPS asli, dan unduhan awal sampai `initial_sync_done == true`; lihat `ADR-0032`.)*
+- [ ] **5.4b Fuzzing (`cargo fuzz`)** *(wajib sebelum `5.5`; rencana saja — menunggu persetujuan alat `cargo-fuzz` dan Rust `nightly` khusus fuzzing)*: uji masukan rusak untuk pembaca format kiriman (`perintah.rs`) dan paket unduh (`sinkron_turun.rs`), dijalankan terjadwal tiap malam tanpa mengubah toolchain utama.
+- [ ] **5.5 Server sungguhan:** hosting, TLS, backup otomatis, latihan pemulihan. *(Wajib ditutup sebelum `5.5`: `BUG-0051`, `BUG-0053`, dan tugas `5.4b` fuzzing. Uji pendaftaran dari `4.2b.5` yang ditunda ke sini: pindai QR fisik di HP asli, penyimpanan kunci Android Keystore asli, daftar ke server HTTPS asli, dan unduhan awal sampai `initial_sync_done == true`; lihat `ADR-0032`.)*
 - [ ] **5.6 Uji lapangan:** cabut daya, mode pesawat, HP termurah, ukur target performa rancangan bagian 3 (`simpan p99 < 20 ms`, `cari barcode p99 < 5 ms`, `buka setelah mati mendadak < 2 detik`), 1 minggu berdampingan dengan catatan lama.
 
 **Syarat lanjut ke pilot:** tidak ada transaksi hilang atau ganda, dan pemulihan backup pernah berhasil. Minta juga seorang programmer berpengalaman meninjau bagian keamanan dan sinkronisasi.
