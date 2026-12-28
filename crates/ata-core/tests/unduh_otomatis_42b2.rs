@@ -233,7 +233,7 @@ fn database_lama_versi_6_tetap_bisa_login_dan_jual_sesudah_migrasi_0007() -> Res
     let db_path = dir.path().join("lama.db");
     buat_db_versi_6_lama(&db_path)?;
 
-    assert!(VERSI_SKEMA_TERBARU >= 7);
+    const { assert!(VERSI_SKEMA_TERBARU >= 7) };
     let kunci = KunciDb::dari_bytes(KUNCI_UJI);
     let mesin = MesinKasir::buka(
         &db_path,
