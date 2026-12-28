@@ -19,10 +19,11 @@
 (*                         operator lupa memutar restore_epoch)               *)
 EXTENDS Naturals, Sequences, FiniteSets
 
-CONSTANTS MaxSeq,       \* panjang maksimum log perubahan di server
-          MaxRestore,   \* jumlah maksimum pemulihan server (mis. 2)
-          MaxSales,     \* jumlah maksimum penjualan lokal kasir
-          CheckToken    \* TRUE: cek change_token; FALSE: matikan cek token
+CONSTANTS MaxSeq,             \* panjang maksimum log perubahan di server
+          MaxRestore,         \* jumlah maksimum pemulihan server (mis. 2)
+          MaxSales,           \* jumlah maksimum penjualan lokal kasir
+          CheckToken,         \* TRUE: cek change_token; FALSE: matikan cek token
+          RequireEpochAtZero  \* TRUE: aturan lama (epoch wajib saat cursor=0); FALSE: aturan baru
 
 VARIABLES
   \* --- Status Server ---
@@ -36,9 +37,10 @@ VARIABLES
 
   \* --- Status HP (Katalog Aktif) ---
   initialSyncDone,\* TRUE bila HP sudah pernah selesai unduh awal (1A)
-  clientEpoch,    \* server_restore_epoch yang tersimpan di HP
+  clientEpoch,    \* server_restore_epoch yang tersimpan di HP (0 = belum tahu)
   clientToken,    \* sync_cursor_token (0 jika cursor = 0)
   clientLog,      \* katalog aktif di HP (prefiks log yang sudah diterapkan)
+  updateRequired, \* TRUE jika server menolak 409 UPDATE_REQUIRED (aturan lama)
 
   \* --- Status HP (Staging Unduh Ulang) ---
   resyncing,      \* TRUE bila HP sedang unduh ulang ke tabel staging
@@ -58,14 +60,22 @@ VARIABLES
 
 vars == <<serverEpoch, nextEpoch, serverLog, nextToken, backup, restores,
           history, initialSyncDone, clientEpoch, clientToken, clientLog,
-          resyncing, stagingEpoch, stagingToken, stagingLog, netUp,
-          localSales, outbox, salesSnapshot, silentMiss>>
+          updateRequired, resyncing, stagingEpoch, stagingToken, stagingLog,
+          netUp, localSales, outbox, salesSnapshot, silentMiss>>
 
 LastToken(log) == IF Len(log) = 0 THEN 0 ELSE log[Len(log)]
 
-\* Pengecekan server di GET /v1/sync/downlink sesuai RFC-0017 bagian 1 & 5
+\* Pengecekan server di GET /v1/sync/downlink sesuai RFC-0017 (revisi ADR-0034):
+\* - Saat cursor = 0 dan epoch kosong (0): diizinkan bila RequireEpochAtZero = FALSE,
+\*   agar HP baru bisa belajar serverEpoch pada balasan unduh pertama.
+\* - Saat cursor = 0 dan epoch terisi tetapi berbeda (epoch lama saat resync):
+\*   server tetap membalas 409 RESYNC_REQUIRED dengan serverEpoch terbaru.
+\* - Saat cursor > 0: epoch dan cursor_token wajib cocok; HP dengan cursor > 0
+\*   tanpa epoch (ep = 0) langsung diminta unduh ulang dari 0.
 NeedResync(ep, cur, tok) ==
-  \/ ep /= serverEpoch
+  \/ (RequireEpochAtZero /\ ep /= serverEpoch)
+  \/ (~RequireEpochAtZero /\ cur = 0 /\ ep /= 0 /\ ep /= serverEpoch)
+  \/ (~RequireEpochAtZero /\ cur > 0 /\ ep /= serverEpoch)
   \/ cur > Len(serverLog)
   \/ (CheckToken /\ cur > 0 /\ tok /= serverLog[cur])
 
@@ -78,9 +88,10 @@ Init ==
   /\ restores = 0
   /\ history = {<<>>, <<1>>}
   /\ initialSyncDone = FALSE
-  /\ clientEpoch = 1
+  /\ clientEpoch = 0            \* HP baru mulai TANPA epoch (tidak ada di respons enroll)
   /\ clientToken = 0
   /\ clientLog = <<>>
+  /\ updateRequired = FALSE
   /\ resyncing = FALSE
   /\ stagingEpoch = 0
   /\ stagingToken = 0
@@ -104,16 +115,18 @@ ServerWrite ==
      /\ history' = history \cup {newLog}
      /\ UNCHANGED <<serverEpoch, nextEpoch, backup, restores,
                     initialSyncDone, clientEpoch, clientToken, clientLog,
-                    resyncing, stagingEpoch, stagingToken, stagingLog, netUp,
-                    localSales, outbox, salesSnapshot, silentMiss>>
+                    updateRequired, resyncing, stagingEpoch, stagingToken,
+                    stagingLog, netUp, localSales, outbox, salesSnapshot,
+                    silentMiss>>
 
 \* Backup server diambil (hanya menyimpan epoch & log saat itu)
 TakeBackup ==
   /\ backup' = [epoch |-> serverEpoch, log |-> serverLog]
   /\ UNCHANGED <<serverEpoch, nextEpoch, serverLog, nextToken, restores,
                  history, initialSyncDone, clientEpoch, clientToken, clientLog,
-                 resyncing, stagingEpoch, stagingToken, stagingLog, netUp,
-                 localSales, outbox, salesSnapshot, silentMiss>>
+                 updateRequired, resyncing, stagingEpoch, stagingToken,
+                 stagingLog, netUp, localSales, outbox, salesSnapshot,
+                 silentMiss>>
 
 \* Restore server dari backup:
 \* rotateEpoch = TRUE  -> operator mengganti ATA_RESTORE_EPOCH (sesuai panduan)
@@ -129,8 +142,9 @@ Restore(rotateEpoch) ==
             /\ UNCHANGED nextEpoch
   /\ UNCHANGED <<nextToken, backup, history,
                  initialSyncDone, clientEpoch, clientToken, clientLog,
-                 resyncing, stagingEpoch, stagingToken, stagingLog, netUp,
-                 localSales, outbox, salesSnapshot, silentMiss>>
+                 updateRequired, resyncing, stagingEpoch, stagingToken,
+                 stagingLog, netUp, localSales, outbox, salesSnapshot,
+                 silentMiss>>
 
 \* ---------------------------------------------------------------------------
 \* Aksi Jaringan: koneksi bisa putus dan pulih kapan saja (terputus di tengah)
@@ -141,52 +155,67 @@ NetDisconnect ==
   /\ netUp' = FALSE
   /\ UNCHANGED <<serverEpoch, nextEpoch, serverLog, nextToken, backup, restores,
                  history, initialSyncDone, clientEpoch, clientToken, clientLog,
-                 resyncing, stagingEpoch, stagingToken, stagingLog,
-                 localSales, outbox, salesSnapshot, silentMiss>>
+                 updateRequired, resyncing, stagingEpoch, stagingToken,
+                 stagingLog, localSales, outbox, salesSnapshot, silentMiss>>
 
 NetReconnect ==
   /\ netUp = FALSE
   /\ netUp' = TRUE
   /\ UNCHANGED <<serverEpoch, nextEpoch, serverLog, nextToken, backup, restores,
                  history, initialSyncDone, clientEpoch, clientToken, clientLog,
-                 resyncing, stagingEpoch, stagingToken, stagingLog,
-                 localSales, outbox, salesSnapshot, silentMiss>>
+                 updateRequired, resyncing, stagingEpoch, stagingToken,
+                 stagingLog, localSales, outbox, salesSnapshot, silentMiss>>
 
 \* ---------------------------------------------------------------------------
 \* Aksi HP: Unduh inkremental normal (saat tidak sedang resync)
 \* ---------------------------------------------------------------------------
 
-\* HP meminta perubahan sejak clientLog; server menolak 409 RESYNC_REQUIRED
-\* bila epoch beda, cursor > last_seq, atau (CheckToken) token tidak cocok.
+\* HP meminta perubahan sejak clientLog:
+\* - Bila aturan lama (RequireEpochAtZero = TRUE) dan clientEpoch = 0:
+\*   server menolak 409 UPDATE_REQUIRED tanpa memberi tahu serverEpoch.
+\*   HP baru macet selamanya (updateRequired = TRUE, initialSyncDone = FALSE).
+\* - Bila aturan baru (RequireEpochAtZero = FALSE) dan clientEpoch = 0 serta
+\*   cursor = 0: server melayani halaman pertama dan mengirim serverEpoch.
+\* - Selain itu: bila NeedResync benar, server membalas 409 RESYNC_REQUIRED.
 ClientPullOrDetect ==
   /\ netUp = TRUE
   /\ ~resyncing
-  /\ IF NeedResync(clientEpoch, Len(clientLog), clientToken)
-       THEN \* Server membalas 409 RESYNC_REQUIRED -> HP mulai staging dari 0
-            /\ resyncing' = TRUE
-            /\ stagingEpoch' = serverEpoch
-            /\ stagingToken' = 0
-            /\ stagingLog' = <<>>
-            /\ UNCHANGED <<clientEpoch, clientToken, clientLog,
-                           initialSyncDone, silentMiss>>
-       ELSE IF Len(clientLog) < Len(serverLog)
-              THEN \* Unduh satu halaman inkremental berikutnya
-                   LET nextCur == Len(clientLog) + 1
-                       newLog  == Append(clientLog, serverLog[nextCur])
-                   IN
-                   /\ clientLog' = newLog
-                   /\ clientToken' = LastToken(newLog)
-                   /\ initialSyncDone' = TRUE
-                   /\ UNCHANGED <<clientEpoch, resyncing, stagingEpoch,
-                                  stagingToken, stagingLog, silentMiss>>
-              ELSE \* Server menjawab "Tidak ada perubahan" (changes = []).
-                   \* Jika ternyata isi katalog HP /= serverLog, ini SILENT MISS!
-                   /\ IF clientLog /= serverLog
-                        THEN silentMiss' = TRUE
-                        ELSE UNCHANGED silentMiss
+  /\ ~updateRequired
+  /\ IF RequireEpochAtZero /\ clientEpoch = 0
+       THEN \* Aturan lama: server menolak 409 UPDATE_REQUIRED -> buntu!
+            /\ updateRequired' = TRUE
+            /\ UNCHANGED <<initialSyncDone, clientEpoch, clientToken, clientLog,
+                           resyncing, stagingEpoch, stagingToken, stagingLog,
+                           silentMiss>>
+       ELSE IF NeedResync(clientEpoch, Len(clientLog), clientToken)
+              THEN \* Server membalas 409 RESYNC_REQUIRED -> HP mulai staging dari 0
+                   /\ resyncing' = TRUE
+                   /\ stagingEpoch' = serverEpoch
+                   /\ stagingToken' = 0
+                   /\ stagingLog' = <<>>
                    /\ UNCHANGED <<clientEpoch, clientToken, clientLog,
-                                  initialSyncDone, resyncing, stagingEpoch,
-                                  stagingToken, stagingLog>>
+                                  initialSyncDone, updateRequired, silentMiss>>
+              ELSE IF Len(clientLog) < Len(serverLog)
+                     THEN \* Unduh satu halaman inkremental berikutnya (dan belajar serverEpoch)
+                          LET nextCur == Len(clientLog) + 1
+                              newLog  == Append(clientLog, serverLog[nextCur])
+                          IN
+                          /\ clientEpoch' = serverEpoch
+                          /\ clientLog' = newLog
+                          /\ clientToken' = LastToken(newLog)
+                          /\ initialSyncDone' = TRUE
+                          /\ UNCHANGED <<updateRequired, resyncing, stagingEpoch,
+                                         stagingToken, stagingLog, silentMiss>>
+                     ELSE \* Server menjawab "Tidak ada perubahan" (changes = []).
+                          \* Jika ternyata isi katalog HP /= serverLog, ini SILENT MISS!
+                          /\ clientEpoch' = serverEpoch
+                          /\ IF clientLog /= serverLog
+                               THEN silentMiss' = TRUE
+                               ELSE UNCHANGED silentMiss
+                          /\ UNCHANGED <<clientToken, clientLog,
+                                         initialSyncDone, updateRequired,
+                                         resyncing, stagingEpoch, stagingToken,
+                                         stagingLog>>
   /\ UNCHANGED <<serverEpoch, nextEpoch, serverLog, nextToken, backup, restores,
                  history, netUp, localSales, outbox, salesSnapshot>>
 
@@ -206,7 +235,7 @@ StagingStep ==
             /\ stagingToken' = 0
             /\ stagingLog' = <<>>
             /\ UNCHANGED <<initialSyncDone, clientEpoch, clientToken, clientLog,
-                           resyncing>>
+                           updateRequired, resyncing>>
        ELSE IF Len(stagingLog) < Len(serverLog)
               THEN \* Simpan satu baris/halaman berikutnya ke tabel staging
                    LET nextCur == Len(stagingLog) + 1
@@ -215,7 +244,8 @@ StagingStep ==
                    /\ stagingLog' = newStg
                    /\ stagingToken' = LastToken(newStg)
                    /\ UNCHANGED <<initialSyncDone, clientEpoch, clientToken,
-                                  clientLog, resyncing, stagingEpoch>>
+                                  clientLog, updateRequired, resyncing,
+                                  stagingEpoch>>
               ELSE \* Halaman terakhir (has_more = false) -> Atomic Swap (BEGIN IMMEDIATE)
                    /\ clientEpoch' = stagingEpoch
                    /\ clientToken' = stagingToken
@@ -225,6 +255,7 @@ StagingStep ==
                    /\ stagingEpoch' = 0
                    /\ stagingToken' = 0
                    /\ stagingLog' = <<>>
+                   /\ UNCHANGED updateRequired
   /\ UNCHANGED <<serverEpoch, nextEpoch, serverLog, nextToken, backup, restores,
                  history, netUp, localSales, outbox, salesSnapshot, silentMiss>>
 
@@ -240,8 +271,8 @@ LocalSale ==
   /\ salesSnapshot' = localSales + 1
   /\ UNCHANGED <<serverEpoch, nextEpoch, serverLog, nextToken, backup, restores,
                  history, initialSyncDone, clientEpoch, clientToken, clientLog,
-                 resyncing, stagingEpoch, stagingToken, stagingLog, netUp,
-                 silentMiss>>
+                 updateRequired, resyncing, stagingEpoch, stagingToken,
+                 stagingLog, netUp, silentMiss>>
 
 Next ==
   \/ ServerWrite
@@ -254,10 +285,17 @@ Next ==
   \/ StagingStep
   \/ LocalSale
 
-Spec == Init /\ [][Next]_vars
+\* Fairness: jaringan yang putus akhirnya pulih (WF), dan bila jaringan terus
+\* kembali menyala berulang kali, HP akhirnya mendapat giliran unduh (SF).
+Spec ==
+  /\ Init
+  /\ [][Next]_vars
+  /\ WF_vars(NetReconnect)
+  /\ SF_vars(ClientPullOrDetect)
+  /\ SF_vars(StagingStep)
 
 ----------------------------------------------------------------------------
-\* INVARIAN YANG DIBUKTIKAN (RFC-0017 bagian 6)
+\* INVARIAN KESELAMATAN YANG DIBUKTIKAN (RFC-0017 bagian 6 & ADR-0034)
 ----------------------------------------------------------------------------
 
 \* 1. Tidak pernah ada perubahan pasca-restore yang terlewat diam-diam:
@@ -289,5 +327,15 @@ TokenCatchesForgotEpoch ==
    /\ Len(clientLog) > 0 /\ Len(clientLog) <= Len(serverLog)
    /\ clientToken /= serverLog[Len(clientLog)])
   => NeedResync(clientEpoch, Len(clientLog), clientToken)
+
+----------------------------------------------------------------------------
+\* PROPERTI KEMAJUAN (LIVENESS)
+----------------------------------------------------------------------------
+
+\* 5. HP baru yang mulai tanpa epoch (clientEpoch = 0) WAJIB akhirnya
+\*    menyelesaikan unduh awal (initialSyncDone = TRUE).
+\*    - Pada RequireEpochAtZero = TRUE (aturan lama): GAGAL (buntu!).
+\*    - Pada RequireEpochAtZero = FALSE (aturan baru): LOLOS.
+EventuallyInitialSync == <>initialSyncDone
 
 =============================================================================
