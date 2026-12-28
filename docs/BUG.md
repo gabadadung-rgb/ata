@@ -510,7 +510,7 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
   - **(B)** Sementara jalankan `uji_gangguan_pg` dengan `--test-threads=1` di `ci.yml` (hanya menutupi gejala di CI, **tidak** memperbaiki kondisi balap di kode `ata-core`).
 - **Perbaikan:** Menambahkan penjaga satu kali `SQLCIPHER_SUDAH_SIAP: Mutex<bool>` di `crates/ata-core/src/db.rs` pada pemanggilan `PRAGMA key` dan pembacaan pertama `sqlite_master` di `siapkan_dan_migrasi`, serta tes `crates/ata-core/tests/bug_0058_sqlcipher_init.rs` (30 proses baru × 16 thread serentak). Catatan: secara lokal, sebelum perbaikan pun tes 30 + 100 proses baru lolos 0/130 gagal (kondisi balap tidak muncul di VM lokal ini), sedangkan di CI pernah muncul pada run `52194549631`.
 - **Keputusan pemilik:** Dipilih **(A)**, diperbaiki di PR #42 dengan commit terpisah tanpa `--test-threads=1`.
-- **Status:** Diperbaiki di PR #42 (menunggu verifikasi CI minimal 3 kali dan review/merge pemilik).
+- **Status:** Diperbaiki, belum terbukti (gagal tidak bisa dimunculkan ulang); dipantau di CI. Bila muncul lagi, buka kembali.
 
 ---
 
