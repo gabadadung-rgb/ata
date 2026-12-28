@@ -166,11 +166,13 @@ async fn bersihkan_konteks(ctx: &KonteksE2e) -> TestResult {
     let admin = ctx.admin_pool.get().await?;
     for tenant in [ctx.tenant_a, ctx.tenant_b] {
         for tabel in [
-            "sale_payment",
+            "payment_event",
+            "payment_ref",
+            "payment",
             "sale_line",
             "sale",
             "cash_session",
-            "sync_quarantine",
+            "quarantined_command",
             "command_log",
             "sync_change_log",
             "sync_tenant_cursor",
@@ -842,10 +844,10 @@ async fn e2e_jualan_saat_resync_jumlah_dan_total_rupiah_cocok() -> TestResult {
         // Kirim seluruh antrean lokal ke server.
         kirim_semua_antrean_ke_server(&ctx, &db).await?;
 
-        let jml_cmd_hp: i64 = db.conn().query_row(
-            "SELECT count(*) FROM command WHERE command_type = 'SALE_COMPLETE'",
-            [],
-            |r| r.get(0),
+        let (jml_hp, total_hp): (i64, i64) = db.conn().query_row(
+            "SELECT count(*), COALESCE(sum(total), 0) FROM sale WHERE sale_id = ?1",
+            [sale_id.as_bytes().as_slice()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
         let (jml_srv, total_srv): (i64, i64) = admin
             .query_one(
@@ -854,9 +856,10 @@ async fn e2e_jualan_saat_resync_jumlah_dan_total_rupiah_cocok() -> TestResult {
             )
             .await
             .map(|r| (r.get(0), r.get(1)))?;
-        assert_eq!(jml_cmd_hp, 1);
-        assert_eq!(jml_srv, 1);
-        assert_eq!(total_srv, total_rp);
+        assert_eq!(jml_hp, 1);
+        assert_eq!(total_hp, total_rp);
+        assert_eq!(jml_srv, jml_hp);
+        assert_eq!(total_srv, total_hp);
         Ok(())
     }
     .await;
@@ -882,7 +885,15 @@ async fn e2e_penjualan_diterima_server_lalu_hilang_karena_restore_dikirim_ulang(
 
         // 2) Simulasi restore: penjualan yang sudah diterima server hilang (server kembali ke seq = 0).
         let admin = ctx.admin_pool.get().await?;
-        for tabel in ["sale_payment", "sale_line", "sale", "cash_session", "command_log"] {
+        for tabel in [
+            "payment_event",
+            "payment_ref",
+            "payment",
+            "sale_line",
+            "sale",
+            "cash_session",
+            "command_log",
+        ] {
             admin
                 .execute(
                     &format!("DELETE FROM {tabel} WHERE tenant_id = $1"),
