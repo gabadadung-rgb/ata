@@ -212,7 +212,14 @@ internal fun LayarStatusSinkron(
             )
             BarisRingkasan("Status unduhan", teksStatusUnduh)
             BarisRingkasan("Unduh terakhir", teksWaktuUnduhTerakhir)
-            if (sync.downlinkLastErrorCode != null) {
+            if (sync.downlinkUpdateRequired) {
+                Text(
+                    text = "Penjualan tetap aman disimpan sambil menunggu aplikasi diperbarui.",
+                    color = AtaColors.Muted,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                )
+            } else if (sync.downlinkLastErrorCode != null) {
                 Text(
                     text = "Data toko lama tetap aman dipakai. Aplikasi akan mencoba memperbarui ulang secara otomatis.",
                     color = AtaColors.Muted,

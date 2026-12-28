@@ -422,6 +422,9 @@ class MainActivity : ComponentActivity() {
                                         onKembaliKeJual = {
                                             scope.launch { viewModel.kembaliKeJual() }
                                         },
+                                        onLogout = {
+                                            scope.launch { viewModel.logout() }
+                                        },
                                         onBukaPilihTema = { bukaPilihTema = true },
                                         modifier = Modifier.weight(1f),
                                     )

@@ -570,6 +570,13 @@ fn adr0036_login_terbatas_daftar_pengguna_dan_tutup_shift_dengan_keranjang() -> 
     );
     assert_eq!(
         mesin
+            .dispatch(Action::Navigate(Screen::Masuk))
+            .err()
+            .map(|e| e.code),
+        Some(UiErrorCode::Unauthorized)
+    );
+    assert_eq!(
+        mesin
             .dispatch(Action::AddItem {
                 product_id: PROD_1,
                 qty_milli: 1_000,

@@ -2101,9 +2101,7 @@ fn jalankan_aksi(
     {
         let boleh = matches!(
             action,
-            Action::CloseSession { .. }
-                | Action::Logout
-                | Action::Navigate(Screen::TutupKasir | Screen::Masuk)
+            Action::CloseSession { .. } | Action::Logout | Action::Navigate(Screen::TutupKasir)
         );
         if !boleh {
             return Err(UiError::kode(UiErrorCode::Unauthorized));
