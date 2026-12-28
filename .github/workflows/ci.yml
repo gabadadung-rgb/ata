@@ -213,7 +213,7 @@ jobs:
 
       - name: Pasang JDK 21
         if: steps.perubahan.outputs.jalankan == 'true'
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
@@ -274,7 +274,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Pasang JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
