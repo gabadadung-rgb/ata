@@ -1,13 +1,15 @@
 # RFC-0017: Penanda Restore Server (`restore_epoch`), Tanda Acak Baris Log, dan Unduh Ulang Aman (`BUG-0057`)
 
-- **Status:** Revisi 2 (menunggu persetujuan pemilik; **belum** ada kode aplikasi yang diubah)
+- **Status:** Revisi 3 (seluruh pilihan `1A, 2A, 3A, 4B, 5A, a1` sudah dikunci pemilik; menunggu persetujuan final sebelum merge; **belum** ada kode aplikasi di PR ini)
 - **Tanggal:** 2026-12-28
-- **Keputusan pemilik yang sudah dikunci (dari revisi 1):**
+- **Keputusan pemilik yang sudah dikunci:**
   - **1A:** Saat unduh ulang berlangsung pada HP yang sudah pernah selesai unduh awal (`initial_sync_done == 1`), kasir **tetap boleh berjualan** memakai katalog terakhir dengan banner peringatan bahasa awam.
   - **2A:** Server membalas HTTP **`409 Conflict`** dengan JSON terstruktur (`RESYNC_REQUIRED` / `UPDATE_REQUIRED`) saat HP perlu mengunduh ulang atau memperbarui aplikasi.
   - **3A:** Buat model TLA+ kecil terpisah (`tla/UnduhRestore.tla`) pada PR 1 sebelum mengubah kode `ata-server` dan `ata-core`.
   - **4B:** Produk lama yang tidak ada di hasil unduh ulang **hanya dinonaktifkan** (`active = 0`), **tidak pernah `DELETE FROM product`**.
   - **5A:** Penanda `ATA_RESTORE_EPOCH` disimpan sebagai variabel lingkungan (UUID v4 acak di luar backup PostgreSQL) **ditambah** cek `system_identifier` cluster PostgreSQL saat startup bila diizinkan.
+  - **a1:** Untuk `FK_PRODUCT_NOT_FOUND` pasca-restore, biarkan `quarantined_command` menahan perintah lalu pulihkan/tambahkan kembali `product_id` yang hilang (sebagai `active = 0` jika memang sudah tidak dijual) lewat alat pemulihan tim Ata agar jurnal & FK tetap murni.
+  - **Ketergantungan `BUG-0059` (PR #44):** Antrean yang tertahan (`Quarantined`, `DeviceRejected`, `HashMismatch`, `UnsupportedVersion`) wajib memiliki coba ulang otomatis dengan jeda eksponensial berbatas atas dan saat aplikasi dibuka (`BUG-0059`, diperbaiki di PR #44 sebelum PR 2 tugas `4.3`).
 - **Terkait:**
   - `docs/BUG.md` (`BUG-0057`, tingkat risiko **Tinggi**)
   - `docs/Rancangan_Ata_revisi.md` (bagian 6, 8, 12, 13, 14, 15, 17)
@@ -90,20 +92,21 @@ Saya memeriksa `server/migrations/0001_skema_inti.sql`, `crates/ata-server/src/s
 
 **Kabar baik soal kehilangan data:** Pada ketiga kasus di atas, karena `durable_seq` di HP **tidak maju** melewati perintah yang ditolak/dikarantina, fungsi `bersihkan_antrean_aman` (`sinkron_naik.rs:365`) **tidak pernah menghapus** baris `command` tersebut dari HP. Penjualan **tidak hilang**, tetapi antrean kirim **berhenti** sampai masalah di server diselesaikan.
 
-### Pilihan penyelesaian (penjualan tidak boleh hilang)
-1. **Untuk `FK_PRODUCT_NOT_FOUND` (barang hilang sesudah restore):**
-   - **Pilihan a1 (Saran — paling aman untuk akuntansi):** Server tetap **menolak** memasukkan `sale_line` yatim ke tabel penjualan resmi, **tetapi** `quarantined_command` sudah menyimpan seluruh byte perintah penjualan (termasuk nama/harga). Setelah restore, pemilik/operator memulihkan atau membuat ulang `product_id` yang hilang (atau memakai alat pemulihan *placeholder* produk nonaktif `active = 0` bertanda `"Perlu ditinjau"`), lalu antrean HP otomatis jalan lagi saat dicoba ulang.
-     - *Untung:* Integritas FK `sale_line` tetap utuh; penjualan tidak hilang; jurnal akuntansi tetap seimbang; tidak ada barang "hantu" dibuat diam-diam tanpa jejak audit.
-     - *Rugi:* Selama produk belum dipulihkan, antrean HP tetap macet (menunggu tindakan tim Ata/pemilik).
-   - **Pilihan a2:** Server otomatis membuat produk *placeholder* nonaktif (`active = 0`, SKU `"PULIH-<id>"`, ditandai flag tinjau pemilik) saat `FK_PRODUCT_NOT_FOUND` terjadi sesudah restore, lalu langsung menerima penjualan.
-     - *Untung:* Antrean HP tidak pernah macet.
-     - *Rugi:* Mengubah data master `product` otomatis dari jalur terima perintah penjualan; berisiko salah kategori/HPP jika tidak segera ditinjau pemilik.
+### Penyelesaian yang dipilih (penjualan tidak boleh hilang)
+1. **Untuk `FK_PRODUCT_NOT_FOUND` (barang hilang sesudah restore) — Dipilih `a1`:**
+   - Server tetap **menolak** memasukkan `sale_line` yatim ke tabel penjualan resmi, dan `quarantined_command` menyimpan seluruh byte perintah penjualan (termasuk nama/harga).
+   - Setelah restore, tim Ata/pemilik memulihkan atau membuat ulang `product_id` yang hilang (sebagai `active = 0` jika memang sudah tidak dijual) lewat alat pemulihan.
+   - *Untung:* Integritas FK `sale_line` tetap utuh; penjualan tidak hilang; jurnal akuntansi tetap seimbang; tidak ada barang "hantu" dibuat diam-diam tanpa jejak audit.
+   - *Koreksi penting soal "otomatis jalan lagi" (`BUG-0059` / PR #44):* Pada kode sebelum `BUG-0059` diperbaiki, antrean yang sudah berstatus `Quarantined` **tidak** otomatis jalan lagi sesudah produk dipulihkan — karena `siapkan_tanya_status` di `crates/ata-core/src/sinkron_naik.rs` hanya mengizinkan `PemicuSinkron::Manual`, sedangkan tombol **"Kirim sekarang"** sudah dihapus di Android (`ADR-0030`). Karena itu, **`BUG-0059` wajib diperbaiki di PR tersendiri (PR #44) sebelum PR 2 tugas `4.3`**, agar antrean tertahan dicoba ulang otomatis dengan jeda eksponensial berbatas atas (2 detik sampai 5 menit + jitter 0%–25%) dan saat aplikasi dibuka.
 2. **Untuk `DEVICE_REJECTED` (perangkat hilang sesudah restore):**
-   - Karena perangkat tersebut memang sah milik tenant sebelum server rusak, cara paling aman adalah **alat/prosedur pemulihan tim Ata** yang mendaftarkan kembali `device_id` lama dari data HP (atau dari audit backup pendaftaran) sehingga antrean HP langsung bisa dikirim ulang **tanpa mengganti `device_id`** untuk transaksi yang sudah terjadi sebelum restore. *(Sesuai `docs/Rancangan_Ata_revisi.md` bagian 6, penjualan baru sesudah pemulihan lokal tetap harus mengikuti aturan `draining` / `device_id` baru saat tugas `5.1` dikerjakan.)*
+   - Tim Ata memulihkan baris `device_id` lama dari data HP / audit backup pendaftaran agar antrean HP bisa dikirim ulang **tanpa mengganti `device_id`** untuk transaksi yang sudah terjadi sebelum restore. *(Penjualan baru sesudah pemulihan lokal tetap mengikuti aturan `draining` / `device_id` baru pada tugas `5.1`.)*
+   - Sama seperti `Quarantined`, pemulihan otomatis antrean `DeviceRejected` di Android bergantung pada perbaikan **`BUG-0059` (PR #44)**.
 3. **Untuk `cashier_id` / `approved_by` tidak dikenal di `app_user`:**
    - Karena tidak memacetkan antrean, cukup dicatat peringatan di server agar tim Ata/pemilik bisa memulihkan nama pengguna tersebut di master (untuk tampilan laporan).
 
-*Catatan jujur:* Celah antrean macet akibat `FK_PRODUCT_NOT_FOUND` dan `DEVICE_REJECTED` pasca-restore **tidak diselesaikan langsung oleh `restore_epoch`**, melainkan perlu keputusan terpisah (di atas) sebelum atau saat pengerjaan alat pemulihan server di tugas `5.5`.
+*Catatan jujur:* Celah antrean macet akibat `FK_PRODUCT_NOT_FOUND` dan `DEVICE_REJECTED` pasca-restore **tidak diselesaikan langsung oleh `restore_epoch`**:
+- Mekanisme coba ulang otomatis di HP diselesaikan lewat **`BUG-0059` (PR #44)**.
+- Alat/prosedur pemulihan produk dan perangkat di server masuk ke jadwal alat pemulihan tugas `5.5`.
 
 ---
 
@@ -210,10 +213,12 @@ Yang dibuktikan:
 
 ---
 
-## Satu Pilihan Tersisa untuk Pemilik (dari Poin a)
+## Ringkasan Keputusan & Urutan Selanjutnya
 
-Penanganan antrean macet akibat `FK_PRODUCT_NOT_FOUND` pasca-restore:
-- **a1 (Saran):** Biarkan `quarantined_command` menahan perintah, lalu pulihkan/tambahkan kembali `product_id` yang hilang (sebagai `active = 0` jika memang sudah tidak dijual) lewat alat pemulihan tim Ata agar jurnal & FK tetap murni.
-- **a2:** Server otomatis membuat produk *placeholder* nonaktif bertanda `"Perlu ditinjau"` saat `FK_PRODUCT_NOT_FOUND` terjadi agar antrean tidak macet.
+Seluruh pilihan dalam RFC-0017 sudah dikunci oleh pemilik: **`1A, 2A, 3A, 4B, 5A, a1`**.
 
-*(Catatan: untuk perangkat yang hilang sesudah restore, disarankan lewat prosedur/alat pemulihan tim Ata yang memulihkan baris `device_id` lama sebelum melanjutkan kirim ulang.)*
+Urutan kerja yang wajib dipatuhi sebelum PR 2 tugas `4.3`:
+1. **PR #44 (`BUG-0059`):** Perbaikan coba ulang otomatis antrean tertahan (`Quarantined`, `DeviceRejected`, `HashMismatch`, `UnsupportedVersion`).
+2. **PR #43 (`RFC-0017`):** Persetujuan & merge dokumen ini.
+3. **PR 1 RFC-0017:** ADR keputusan + model `tla/UnduhRestore.tla` + draf runbook restore server.
+4. **PR 2–PR 5 RFC-0017:** Skema/proto/startup guard → server `GET /v1/sync/downlink` → `ata-core` staging & atomic swap → penutupan `BUG-0057`.
