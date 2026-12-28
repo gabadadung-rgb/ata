@@ -129,7 +129,7 @@ async fn siapkan_konteks() -> Result<KonteksE2e, Box<dyn std::error::Error>> {
         .await?;
     admin
         .execute(
-            "INSERT INTO device (tenant_id, device_id, store_id, device_code, pubkey, status) \
+            "INSERT INTO device (tenant_id, device_id, store_id, device_code, public_key, status) \
              VALUES ($1, $2, $3, 'HP1', $4, 'active')",
             &[&tenant_a, &device_a, &store_a, &vec![7_u8; 32]],
         )
@@ -175,7 +175,7 @@ async fn bersihkan_konteks(ctx: &KonteksE2e) -> TestResult {
             "sync_change_log",
             "sync_tenant_cursor",
             "price",
-            "barcode",
+            "product_barcode",
             "product",
             "role_assignment",
             "app_user",
@@ -243,6 +243,14 @@ async fn panggil_downlink(
 async fn isi_katalog_awal(ctx: &KonteksE2e) -> Result<(Uuid, Uuid), Box<dyn std::error::Error>> {
     let prod_a = Uuid::now_v7();
     let prod_b = Uuid::now_v7();
+    let admin = ctx.admin_pool.get().await?;
+    admin
+        .execute(
+            "INSERT INTO product (tenant_id, product_id, sku, name) \
+             VALUES ($1, $2, 'SKU-A', 'Kopi Sachet'), ($1, $3, 'SKU-B', 'Teh Celup')",
+            &[&ctx.tenant_a, &prod_a, &prod_b],
+        )
+        .await?;
     ctx.store
         .catat_perubahan_sync(
             ctx.tenant_a,
@@ -884,7 +892,7 @@ async fn e2e_penjualan_diterima_server_lalu_hilang_karena_restore_dikirim_ulang(
         }
         admin
             .execute(
-                "UPDATE device SET last_seq = 0 WHERE tenant_id = $1 AND device_id = $2",
+                "UPDATE device SET last_seq = 0, last_hash = NULL WHERE tenant_id = $1 AND device_id = $2",
                 &[&ctx.tenant_a, &ctx.device_a],
             )
             .await?;

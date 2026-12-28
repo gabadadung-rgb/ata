@@ -2,7 +2,7 @@
 //!
 //! Mengikuti pola `ADR-0006`: proses induk menjalankan ulang berkas tes ini dengan
 //! variabel lingkungan `ATA_CRASH_STAGING_WORKER`, lalu mematikan paksa proses anak
-//! dengan `child.kill()` (`SIGKILL`, tanpa `unsafe` dan tanpa `#[ignore]`).
+//! dengan `child.kill()` (`SIGKILL`, tanpa kode `unsafe` dan selalu aktif di CI).
 //!
 //! Agar titik mati paksa **pasti mengenai** momen tepat sebelum `COMMIT`:
 //! - Pekerja memasang `TEMP TRIGGER` SQLite yang menjalankan loop rekursif CPU
