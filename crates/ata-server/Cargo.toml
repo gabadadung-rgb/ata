@@ -85,5 +85,9 @@ required-features = ["pg-tests"]
 name = "restore_epoch_pg"
 required-features = ["pg-tests"]
 
+[[test]]
+name = "unduh_restore_e2e_pg"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true
