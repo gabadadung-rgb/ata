@@ -548,6 +548,17 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Keputusan pemilik:** Dicatat sekarang dan **ditunda untuk nanti** (jangan dikerjakan di PR 4a maupun PR 4b).
 - **Status:** Ditunda (dicatat saat review PR #53).
 
+## BUG-0062: Risiko penjualan hilang permanen jika server di-restore melewati `durable_seq > 0` yang sudah dihapus dari HP
+- **Gejala:** Saat ini `DURABLE_SEQ_AWAL = 0` (`crates/ata-server/src/proto_api.rs`), sehingga fungsi `bersihkan_antrean_aman` (`crates/ata-core/src/sinkron_naik.rs`) tidak pernah menghapus baris antrean `command` di HP. Ketika nanti `durable_seq > 0` diaktifkan di tugas `5.5`, HP akan membuang perintah dengan `device_seq <= durable_seq`. Apabila server kemudian di-restore dari cadangan (backup) yang titiknya **lebih lama** daripada `durable_seq` tersebut, penjualan yang sudah dihapus dari HP tidak bisa dikirim ulang dan berisiko **hilang permanen** (atau menimbulkan `GAP` pada rantai perintah perangkat).
+- **Lokasi:** `crates/ata-server/src/proto_api.rs` (`DURABLE_SEQ_AWAL`), `crates/ata-core/src/sinkron_naik.rs` (`bersihkan_antrean_aman`, `terapkan_status_server_dan_ambil_batch`), dan prosedur backup/restore server (tugas `5.5`).
+- **Dampak:** **Tinggi** (berpotensi menyebabkan kehilangan data penjualan permanen dan ketidaksesuaian jurnal/laporan bila `durable_seq > 0` diaktifkan tanpa jaminan backup & restore yang sejalan).
+- **Pilihan perbaikan:**
+  - **(A)** Hanya naikkan `durable_seq` sampai titik yang sudah **terkonfirmasi tersimpan di salinan backup/replikasi luar yang tahan banting** (bukan sekadar commit DB utama), dan larang prosedur restore memilih titik lebih lama dari `durable_seq` yang sudah diumumkan ke HP.
+  - **(B)** Tetap simpan arsip terenkripsi perintah yang sudah `durable` di perangkat selama masa retensi tambahan sebelum benar-benar dihapus (pertahanan berlapis bila restore darurat terpaksa mundur).
+  - **(C)** Tambahkan pemeriksaan/peringatan eksplisit saat HP mendeteksi `server.last_seq < lokal.durable_seq` agar tim Ata langsung mengetahui adanya celah data yang tidak bisa dikirim ulang secara otomatis.
+- **Keputusan pemilik:** Dicatat sekarang dan **wajib diselesaikan sebelum `durable_seq > 0` diaktifkan di tugas `5.5`**.
+- **Status:** Terbuka (tingkat risiko **Tinggi**; **wajib diselesaikan sebelum `durable_seq > 0` diaktifkan di tugas `5.5`**).
+
 ---
 
 ## Catatan keputusan lain (dibiarkan)
