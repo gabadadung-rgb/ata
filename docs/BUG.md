@@ -512,6 +512,19 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Keputusan pemilik:** Dipilih **(A)**, diperbaiki di PR #42 dengan commit terpisah tanpa `--test-threads=1`.
 - **Status:** Diperbaiki, belum terbukti (gagal tidak bisa dimunculkan ulang); dipantau di CI. Bila muncul lagi, buka kembali.
 
+## BUG-0059: Antrean berstatus tertahan tidak pernah dikirim ulang otomatis di Android sejak tombol "Kirim sekarang" dihapus
+- **Gejala:** Ketika antrean masuk status tertahan (`Quarantined`, `DeviceRejected`, `HashMismatch`, atau `UnsupportedVersion`), `siapkan_tanya_status` di `crates/ata-core/src/sinkron_naik.rs` hanya mengizinkan `PemicuSinkron::Manual` untuk mencoba ulang, sedangkan `simpan_tahan` mengatur `sync_retry_count = 0` dan `sync_next_retry_at_ms = NULL`. Sejak tombol **"Kirim sekarang"** dihapus di aplikasi Android (`ADR-0030`), tidak ada lagi pemicu `Manual` di layar. Akibatnya, walaupun masalah di server sudah diperbaiki (misalnya produk hilang sesudah restore sudah dipulihkan atau perangkat sudah diaktifkan lagi), antrean di HP tetap macet selamanya tanpa dicoba ulang otomatis.
+- **Lokasi:** `crates/ata-core/src/sinkron_naik.rs` (`simpan_tahan`, `siapkan_tanya_status`, `terapkan_status_server_dan_ambil_batch`, dan `terapkan_balasan_perintah`).
+- **Dampak:** **Tinggi** (penjualan lokal memang tidak hilang karena `durable_seq` tidak maju, tetapi antrean kirim tidak bisa pulih sendiri di HP tanpa intervensi manual/debug).
+- **Bukti gagal sebelum perbaikan:** Tes `crates/ata-core/tests/bug_0059_retry_tertahan.rs` gagal (`0 passed; 3 failed`: status tertahan tidak menjadwalkan `next_retry_at_ms` sehingga tidak dicoba ulang otomatis).
+- **Perbaikan:**
+  - `simpan_tahan` menghitung jeda ulang eksponensial ber-jitter memakai `hitung_jeda_ulang_ms` (2 detik sampai batas atas dasar 5 menit + jitter 0%–25% = maks 375 detik), menaikkan `sync_retry_count`, dan menyimpan `sync_next_retry_at_ms`.
+  - `siapkan_tanya_status` menghapus blokir permanen untuk antrean tertahan: `PemicuSinkron::SaatAplikasiDibuka` boleh melewati jeda *backoff* (selaras `ADR-0027`), sedangkan `PemicuSinkron::Berkala` dan `SetelahTransaksi` menghormati `sync_next_retry_at_ms` (dengan pengaman jam HP mundur jauh > 375 detik).
+  - Saat `awal.held_status.is_some()`, `terapkan_status_server_dan_ambil_batch` tidak mereset `sync_retry_count` atau `sync_held_status` sampai minimal satu perintah benar-benar `Accepted`, sehingga server tidak dibanjiri bila penolakan masih berlanjut.
+  - Tidak ada tombol baru, tidak ada library baru, dan `command` lokal tidak pernah dihapus selama `device_seq > durable_seq`.
+- **Keputusan pemilik:** Diperbaiki di PR tersendiri sebelum PR 2 tugas `4.3` (sesuai arahan pemilik saat review `RFC-0017`).
+- **Status:** Diperbaiki di PR ini; menunggu review dan persetujuan merge pemilik.
+
 ---
 
 ## Catatan keputusan lain (dibiarkan)

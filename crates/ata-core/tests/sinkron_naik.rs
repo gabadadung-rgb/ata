@@ -417,13 +417,27 @@ fn status_tahan_hash_mismatch_quarantined_device_rejected_unsupported() {
         let r = jalankan_sinkron(&mut db, &pengirim, PemicuSinkron::Manual, 1_000, 1).unwrap();
         assert_eq!(r.status, StatusHasilSinkron::Tertahan);
         assert_eq!(r.held_status, Some(harap));
+        let jadwal = r
+            .next_retry_at_ms
+            .expect("status tertahan wajib menjadwalkan backoff");
+        assert!(jadwal > 1_000);
         assert_eq!(hitung_baris_command(&db), 2);
         assert_eq!(pengirim.daftar_kirim(), vec![1]);
 
-        // Pemicu otomatis selanjutnya tidak mengirim ulang saat tertahan.
-        let r2 = jalankan_sinkron(&mut db, &pengirim, PemicuSinkron::Berkala, 60_000, 1).unwrap();
-        assert_eq!(r2.status, StatusHasilSinkron::Tertahan);
+        // Sebelum jadwal backoff tiba, pemicu otomatis tidak membanjiri server.
+        let r_cepat =
+            jalankan_sinkron(&mut db, &pengirim, PemicuSinkron::Berkala, 1_500, 1).unwrap();
+        assert_eq!(r_cepat.status, StatusHasilSinkron::DilewatiBelumWaktunya);
         assert_eq!(pengirim.daftar_kirim(), vec![1]);
+
+        // Sesudah jadwal tiba (BUG-0059), pemicu otomatis mencoba ulang sampai selesai.
+        let r_pulih =
+            jalankan_sinkron(&mut db, &pengirim, PemicuSinkron::Berkala, jadwal, 1).unwrap();
+        assert_eq!(r_pulih.status, StatusHasilSinkron::Selesai);
+        assert_eq!(r_pulih.held_status, None);
+        assert_eq!(r_pulih.sent_seq, 2);
+        assert_eq!(pengirim.daftar_kirim(), vec![1, 1, 2]);
+        assert_eq!(hitung_baris_command(&db), 2);
     }
 }
 

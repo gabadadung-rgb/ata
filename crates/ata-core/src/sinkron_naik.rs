@@ -24,6 +24,9 @@ pub const JEDA_AWAL_MS: i64 = 2_000;
 /// Jeda ulang dasar maksimal sebelum jitter (5 menit).
 pub const JEDA_MAKS_MS: i64 = 300_000;
 
+/// Batas atas jeda ulang termasuk jitter maksimum 25% (5 menit + 75 detik).
+pub const JEDA_MAKS_DENGAN_JITTER_MS: i64 = 375_000;
+
 /// Jumlah perintah maksimal per satu siklus kirim.
 pub const BATAS_BATCH_KIRIM: u32 = 50;
 
@@ -478,20 +481,26 @@ fn simpan_gagal_sementara(
 fn simpan_tahan(
     conn: &Connection,
     status: StatusTahanSinkron,
+    retry_count_lama: u32,
     sekarang_ms: i64,
-) -> Result<(), ErrorSinkron> {
+    jitter_seed: u64,
+) -> Result<i64, ErrorSinkron> {
     let kode = status.ke_str();
+    let jeda = hitung_jeda_ulang_ms(retry_count_lama, jitter_seed);
+    let next_retry_at_ms = sekarang_ms.saturating_add(jeda);
+    let retry_baru = retry_count_lama.saturating_add(1);
+    let retry_i64 = i64::from(retry_baru);
     conn.execute(
         "UPDATE device_state
          SET sync_held_status = ?1,
              sync_last_error_code = ?1,
-             sync_retry_count = 0,
-             sync_next_retry_at_ms = NULL,
-             last_sync_at_ms = ?2
+             sync_retry_count = ?2,
+             sync_next_retry_at_ms = ?3,
+             last_sync_at_ms = ?4
          WHERE one = 1",
-        (kode, sekarang_ms),
+        (kode, retry_i64, next_retry_at_ms, sekarang_ms),
     )?;
-    Ok(())
+    Ok(next_retry_at_ms)
 }
 
 /// Data identitas dan status lokal awal yang disiapkan sebelum memanggil `tanya_status`.
@@ -575,26 +584,17 @@ pub fn siapkan_tanya_status(
     };
     let awal = baca_status_sinkron_lokal(conn)?;
 
-    // Jika antrean sedang tertahan, pemicu otomatis tidak mengirim ulang.
-    if let Some(held) = awal.held_status
-        && pemicu != PemicuSinkron::Manual
-    {
-        return Ok(HasilSiapkanTanya::Berhenti(RingkasanSinkron {
-            status: StatusHasilSinkron::Tertahan,
-            terkirim: 0,
-            sent_seq: awal.sent_seq,
-            durable_seq: awal.durable_seq,
-            dibuang: 0,
-            held_status: Some(held),
-            last_error_code: awal.last_error_code,
-            next_retry_at_ms: None,
-        }));
-    }
-
-    // Hormati jadwal ulang otomatis untuk pemicu non-manual.
-    if pemicu != PemicuSinkron::Manual
+    // Hormati jadwal ulang otomatis untuk pemicu Berkala/SetelahTransaksi (termasuk saat tertahan,
+    // BUG-0059). Pemicu SaatAplikasiDibuka dan Manual boleh melewati jeda backoff (selaras ADR-0027).
+    // Jika jam HP mundur jauh (> JEDA_MAKS_DENGAN_JITTER_MS), jangan kunci sinkronisasi.
+    let boleh_lewati_backoff = matches!(
+        pemicu,
+        PemicuSinkron::Manual | PemicuSinkron::SaatAplikasiDibuka
+    );
+    if !boleh_lewati_backoff
         && let Some(jadwal) = awal.next_retry_at_ms
         && sekarang_ms < jadwal
+        && jadwal.saturating_sub(sekarang_ms) <= JEDA_MAKS_DENGAN_JITTER_MS
     {
         return Ok(HasilSiapkanTanya::Berhenti(RingkasanSinkron {
             status: StatusHasilSinkron::DilewatiBelumWaktunya,
@@ -608,8 +608,10 @@ pub fn siapkan_tanya_status(
         }));
     }
 
-    // Untuk pemicu berkala, jangan membanjiri server jika belum lewat interval.
+    // Untuk pemicu berkala normal (tidak sedang tertahan), jangan membanjiri server
+    // jika belum lewat interval. Saat sedang tertahan, jadwal ditentukan oleh backoff.
     if pemicu == PemicuSinkron::Berkala
+        && awal.held_status.is_none()
         && awal.unsent_count == 0
         && let Some(terakhir) = awal.last_sync_at_ms
         && sekarang_ms < terakhir.saturating_add(INTERVAL_BERKALA_MS)
@@ -683,7 +685,13 @@ pub fn terapkan_status_server_dan_ambil_batch(
     }
 
     if status_server.status != StatusPerangkatServer::Active {
-        simpan_tahan(conn, StatusTahanSinkron::DeviceRejected, sekarang_ms)?;
+        let next_retry = simpan_tahan(
+            conn,
+            StatusTahanSinkron::DeviceRejected,
+            awal.retry_count,
+            sekarang_ms,
+            jitter_seed,
+        )?;
         return Ok(HasilTerapkanStatus::Berhenti(RingkasanSinkron {
             status: StatusHasilSinkron::Tertahan,
             terkirim: 0,
@@ -692,7 +700,7 @@ pub fn terapkan_status_server_dan_ambil_batch(
             dibuang: 0,
             held_status: Some(StatusTahanSinkron::DeviceRejected),
             last_error_code: Some(StatusTahanSinkron::DeviceRejected.ke_str().to_owned()),
-            next_retry_at_ms: None,
+            next_retry_at_ms: Some(next_retry),
         }));
     }
 
@@ -710,22 +718,38 @@ pub fn terapkan_status_server_dan_ambil_batch(
         dibuang = dibuang.saturating_add(bersihkan_antrean_aman(conn, durable_seq)?);
     }
 
+    let batch = baca_batch_perintah(conn, sent_seq, BATAS_BATCH_KIRIM)?;
     let sent_i64 = i64::try_from(sent_seq).unwrap_or(i64::MAX);
     let durable_i64 = i64::try_from(durable_seq).unwrap_or(i64::MAX);
-    conn.execute(
-        "UPDATE device_state
-         SET sent_seq = ?1,
-             durable_seq = ?2,
-             last_sync_at_ms = ?3,
-             sync_retry_count = 0,
-             sync_next_retry_at_ms = NULL,
-             sync_last_error_code = NULL,
-             sync_held_status = NULL
-         WHERE one = 1",
-        (sent_i64, durable_i64, sekarang_ms),
-    )?;
+    if awal.held_status.is_some() && !batch.is_empty() {
+        // Saat sebelumnya tertahan dan masih ada perintah yang akan dikirim, jangan reset
+        // retry_count/held_status sebelum minimal satu perintah benar-benar diterima server
+        // (BUG-0059: cegah reset backoff ke 2s bila penolakan masih terjadi).
+        conn.execute(
+            "UPDATE device_state
+             SET sent_seq = ?1,
+                 durable_seq = ?2,
+                 last_sync_at_ms = ?3
+             WHERE one = 1",
+            (sent_i64, durable_i64, sekarang_ms),
+        )?;
+    } else {
+        // Aman dibersihkan bila status normal atau tanya_status Active dan batch sudah kosong
+        // (perangkat sudah aktif kembali / perintah tertahan sudah dilewati di server).
+        conn.execute(
+            "UPDATE device_state
+             SET sent_seq = ?1,
+                 durable_seq = ?2,
+                 last_sync_at_ms = ?3,
+                 sync_retry_count = 0,
+                 sync_next_retry_at_ms = NULL,
+                 sync_last_error_code = NULL,
+                 sync_held_status = NULL
+             WHERE one = 1",
+            (sent_i64, durable_i64, sekarang_ms),
+        )?;
+    }
 
-    let batch = baca_batch_perintah(conn, sent_seq, BATAS_BATCH_KIRIM)?;
     Ok(HasilTerapkanStatus::Lanjut {
         kemajuan: KemajuanKirimBatch {
             sent_seq,
@@ -860,7 +884,13 @@ pub fn terapkan_balasan_perintah(
             }))
         }
         StatusBalasanServer::HashMismatch => {
-            simpan_tahan(conn, StatusTahanSinkron::HashMismatch, sekarang_ms)?;
+            let next_retry = simpan_tahan(
+                conn,
+                StatusTahanSinkron::HashMismatch,
+                kemajuan.retry_count_awal,
+                sekarang_ms,
+                jitter_seed,
+            )?;
             Ok(HasilTerapkanPerintah::Berhenti(RingkasanSinkron {
                 status: StatusHasilSinkron::Tertahan,
                 terkirim: kemajuan.terkirim,
@@ -869,11 +899,17 @@ pub fn terapkan_balasan_perintah(
                 dibuang: kemajuan.dibuang,
                 held_status: Some(StatusTahanSinkron::HashMismatch),
                 last_error_code: Some(StatusTahanSinkron::HashMismatch.ke_str().to_owned()),
-                next_retry_at_ms: None,
+                next_retry_at_ms: Some(next_retry),
             }))
         }
         StatusBalasanServer::Quarantined => {
-            simpan_tahan(conn, StatusTahanSinkron::Quarantined, sekarang_ms)?;
+            let next_retry = simpan_tahan(
+                conn,
+                StatusTahanSinkron::Quarantined,
+                kemajuan.retry_count_awal,
+                sekarang_ms,
+                jitter_seed,
+            )?;
             Ok(HasilTerapkanPerintah::Berhenti(RingkasanSinkron {
                 status: StatusHasilSinkron::Tertahan,
                 terkirim: kemajuan.terkirim,
@@ -882,11 +918,17 @@ pub fn terapkan_balasan_perintah(
                 dibuang: kemajuan.dibuang,
                 held_status: Some(StatusTahanSinkron::Quarantined),
                 last_error_code: Some(StatusTahanSinkron::Quarantined.ke_str().to_owned()),
-                next_retry_at_ms: None,
+                next_retry_at_ms: Some(next_retry),
             }))
         }
         StatusBalasanServer::DeviceRejected => {
-            simpan_tahan(conn, StatusTahanSinkron::DeviceRejected, sekarang_ms)?;
+            let next_retry = simpan_tahan(
+                conn,
+                StatusTahanSinkron::DeviceRejected,
+                kemajuan.retry_count_awal,
+                sekarang_ms,
+                jitter_seed,
+            )?;
             Ok(HasilTerapkanPerintah::Berhenti(RingkasanSinkron {
                 status: StatusHasilSinkron::Tertahan,
                 terkirim: kemajuan.terkirim,
@@ -895,11 +937,17 @@ pub fn terapkan_balasan_perintah(
                 dibuang: kemajuan.dibuang,
                 held_status: Some(StatusTahanSinkron::DeviceRejected),
                 last_error_code: Some(StatusTahanSinkron::DeviceRejected.ke_str().to_owned()),
-                next_retry_at_ms: None,
+                next_retry_at_ms: Some(next_retry),
             }))
         }
         StatusBalasanServer::UnsupportedVersion => {
-            simpan_tahan(conn, StatusTahanSinkron::UnsupportedVersion, sekarang_ms)?;
+            let next_retry = simpan_tahan(
+                conn,
+                StatusTahanSinkron::UnsupportedVersion,
+                kemajuan.retry_count_awal,
+                sekarang_ms,
+                jitter_seed,
+            )?;
             Ok(HasilTerapkanPerintah::Berhenti(RingkasanSinkron {
                 status: StatusHasilSinkron::Tertahan,
                 terkirim: kemajuan.terkirim,
@@ -908,7 +956,7 @@ pub fn terapkan_balasan_perintah(
                 dibuang: kemajuan.dibuang,
                 held_status: Some(StatusTahanSinkron::UnsupportedVersion),
                 last_error_code: Some(StatusTahanSinkron::UnsupportedVersion.ke_str().to_owned()),
-                next_retry_at_ms: None,
+                next_retry_at_ms: Some(next_retry),
             }))
         }
     }
