@@ -487,7 +487,9 @@ fn has_more_true_tapi_cursor_tidak_maju_dianggap_error_tanpa_berputar() -> Resul
 }
 
 struct PengunduhLambat {
-    masuk: AtomicBool,
+    masuk_tx: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    lepas_rx: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    dilepas_sebelum_timeout: AtomicBool,
     bytes: Vec<u8>,
 }
 
@@ -499,8 +501,18 @@ impl PengunduhSinkron for PengunduhLambat {
         _cursor: i64,
         _limit: u32,
     ) -> Result<Vec<u8>, ErrorUnduhJaringan> {
-        self.masuk.store(true, Ordering::SeqCst);
-        std::thread::sleep(Duration::from_millis(500));
+        if let Ok(mut guard) = self.masuk_tx.lock()
+            && let Some(tx) = guard.take()
+        {
+            let _ = tx.send(());
+        }
+        let rx = self.lepas_rx.lock().ok().and_then(|mut guard| guard.take());
+        if let Some(rx) = rx {
+            // Batas tunggu agar tes tidak menggantung bila kasir benar-benar terblokir.
+            let dilepas = rx.recv_timeout(Duration::from_secs(3)).is_ok();
+            self.dilepas_sebelum_timeout
+                .store(dilepas, Ordering::SeqCst);
+        }
         Ok(self.bytes.clone())
     }
 }
@@ -543,20 +555,21 @@ fn unduhan_lambat_tidak_memblokir_kasir_scan_atau_bayar() -> Result<(), String> 
         })
         .map_err(|e| format!("{e:?}"))?;
 
+    let (masuk_tx, masuk_rx) = std::sync::mpsc::channel();
+    let (lepas_tx, lepas_rx) = std::sync::mpsc::channel();
     let pengunduh = Arc::new(PengunduhLambat {
-        masuk: AtomicBool::new(false),
+        masuk_tx: std::sync::Mutex::new(Some(masuk_tx)),
+        lepas_rx: std::sync::Mutex::new(Some(lepas_rx)),
+        dilepas_sebelum_timeout: AtomicBool::new(false),
         bytes: buat_amplop_bytes(5, 5, false, Vec::new()),
     });
     mesin.pasang_pengunduh_sinkron(pengunduh.clone());
     mesin.picu_unduh().map_err(|e| format!("{e:?}"))?;
 
-    let t_tunggu = Instant::now();
-    while !pengunduh.masuk.load(Ordering::SeqCst) && t_tunggu.elapsed() < Duration::from_secs(2) {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(pengunduh.masuk.load(Ordering::SeqCst));
+    masuk_rx
+        .recv_timeout(Duration::from_secs(3))
+        .map_err(|_| "pengunduh tiruan tidak kunjung masuk dalam 3 detik".to_owned())?;
 
-    let t0 = Instant::now();
     let barcode = mesin
         .cari_barcode_tepat("8991234567890")
         .map_err(|e| format!("{e:?}"))?;
@@ -578,12 +591,14 @@ fn unduhan_lambat_tidak_memblokir_kasir_scan_atau_bayar() -> Result<(), String> 
             paid: 20_000,
         })
         .map_err(|e| format!("{e:?}"))?;
-    let durasi = t0.elapsed();
-    assert!(
-        durasi < Duration::from_millis(250),
-        "AddItem + PayCash terblokir oleh unduhan lambat: {durasi:?}"
-    );
+
+    // Sinyal pelepas baru dikirim SESUDAH cari_barcode_tepat + AddItem + PayCash selesai.
+    let sinyal_diterima = lepas_tx.send(()).is_ok();
     assert!(mesin.tunggu_unduh_selesai(Duration::from_secs(3)));
+    assert!(
+        sinyal_diterima && pengunduh.dilepas_sebelum_timeout.load(Ordering::SeqCst),
+        "kasir terblokir: unduhan sudah timeout sebelum AddItem + PayCash selesai mengirim sinyal"
+    );
     Ok(())
 }
 
