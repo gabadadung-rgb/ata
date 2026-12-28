@@ -1,6 +1,6 @@
 # RFC-0017: Penanda Restore Server (`restore_epoch`), Tanda Acak Baris Log, dan Unduh Ulang Aman (`BUG-0057`)
 
-- **Status:** Disetujui (seluruh pilihan `1A, 2A, 3A, 4B, 5A, a1` dikunci pemilik; di-merge lewat PR #43, CI `main` hijau pada run `52240071892`; tugas `4.3` belum dicentang)
+- **Status:** Disetujui & diimplementasikan penuh melalui PR 1–PR 5 (`1A, 2A, 3A, 4B, 5A, a1`; `ADR-0033`–`ADR-0036`; PR #53 & PR #54 sudah di-merge; PR 5 menunggu CI hijau dan merge). *Catatan jujur:* uji *restore* pada PR 5 adalah **simulasi** di PostgreSQL uji, bukan `pg_restore` sungguhan; dan sebelum tugas 5.5 mengaktifkan `durable_seq > 0`, pengiriman ulang penjualan yang sempat diterima server bergantung pada `DURABLE_SEQ_AWAL = 0`.
 - **Tanggal:** 2026-12-28
 - **Keputusan pemilik yang sudah dikunci:**
   - **1A:** Saat unduh ulang berlangsung pada HP yang sudah pernah selesai unduh awal (`initial_sync_done == 1`), kasir **tetap boleh berjualan** memakai katalog terakhir dengan banner peringatan bahasa awam.
