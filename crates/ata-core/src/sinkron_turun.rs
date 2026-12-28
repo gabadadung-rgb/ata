@@ -127,6 +127,7 @@ pub enum ErrorUnduh {
     TenantTidakCocok,
     TokoTidakCocok,
     EpochWajib,
+    EpochLokalKosong,
     EpochTidakCocok { lokal: [u8; 16], diterima: [u8; 16] },
     SedangUnduhUlang,
     CursorMelompat { lokal: i64, diterima: i64 },
@@ -162,6 +163,12 @@ impl fmt::Display for ErrorUnduh {
                 write!(
                     f,
                     "restore_epoch wajib 16 byte UUID bukan nol pada paket unduh"
+                )
+            }
+            Self::EpochLokalKosong => {
+                write!(
+                    f,
+                    "sync_cursor > 0 tetapi server_restore_epoch lokal kosong; wajib unduh ulang dari 0"
                 )
             }
             Self::EpochTidakCocok { .. } => {
@@ -401,6 +408,8 @@ pub fn terapkan_paket_unduh(
                 diterima: paket_epoch,
             });
         }
+    } else if sync_cursor_lokal > 0 {
+        return Err(ErrorUnduh::EpochLokalKosong);
     }
 
     if paket.from_cursor > sync_cursor_lokal {

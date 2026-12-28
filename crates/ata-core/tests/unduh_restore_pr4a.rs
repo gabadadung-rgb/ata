@@ -352,6 +352,50 @@ fn hp_lama_tanpa_epoch_memulai_unduh_ulang_dari_nol() -> TestResult {
 }
 
 #[test]
+fn unduh_biasa_menolak_jika_cursor_positif_tanpa_epoch_lokal() -> TestResult {
+    let mut db = buka_db_siap()?;
+    db.conn().execute(
+        "UPDATE device_state SET sync_cursor = 7, server_restore_epoch = NULL, initial_sync_done = 1 WHERE one = 1",
+        [],
+    )?;
+
+    let p = buat_paket(
+        7,
+        8,
+        false,
+        &EPOCH_1,
+        &TOKEN_1,
+        vec![ubah_produk(
+            8,
+            ChangeOperation::ChangeOpUpsert,
+            PROD_1,
+            "SKU1",
+            "Kopi",
+            true,
+        )],
+    );
+    let env = bungkus_paket_online(&p)?;
+    assert_eq!(
+        terapkan_paket_unduh(db.conn_mut(), &env, SumberPaket::Online, None),
+        Err(ErrorUnduh::EpochLokalKosong)
+    );
+
+    // Pastikan cursor dan epoch lokal tidak berubah, serta produk tidak masuk.
+    let (cursor, epoch): (i64, Option<Vec<u8>>) = db.conn().query_row(
+        "SELECT sync_cursor, server_restore_epoch FROM device_state WHERE one = 1",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    assert_eq!(cursor, 7);
+    assert_eq!(epoch, None);
+    let jml_produk: i64 = db
+        .conn()
+        .query_row("SELECT COUNT(*) FROM product", [], |r| r.get(0))?;
+    assert_eq!(jml_produk, 0);
+    Ok(())
+}
+
+#[test]
 fn unduh_biasa_menolak_epoch_berbeda() -> TestResult {
     let mut db = buka_db_siap()?;
     buat_data_awal_lengkap(&mut db)?;
