@@ -87,6 +87,33 @@ pub enum HasilTerapUnduh {
     TidakAdaPerubahan { sync_cursor: i64 },
 }
 
+/// Kode error yang disimpan di `device_state.downlink_last_error_code` bila
+/// hasil unduh ulang tidak memuat barang aktif atau pengguna aktif berperan sah.
+pub const KODE_ERROR_RESYNC_KOSONG: &str = "EMPTY_RESYNC_DATA";
+
+/// Hasil penerapan satu halaman paket ke tabel sementara staging (`RFC-0017`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HasilTerapStaging {
+    /// Halaman disimpan ke `sync_staging_*`; katalog aktif belum diubah.
+    HalamanDisimpan {
+        jumlah_perubahan: usize,
+        resync_cursor: i64,
+    },
+    /// Halaman terakhir lolos guard data kosong dan katalog aktif sudah ditukar atomik (`4B`).
+    SelesaiDitukar {
+        jumlah_perubahan: usize,
+        sync_cursor: i64,
+        server_restore_epoch: [u8; 16],
+    },
+    /// Hasil unduh ulang ditolak sebelum tukar data karena kosong/tidak lengkap (`ADR-0035`).
+    DitolakKosong {
+        alasan: &'static str,
+        next_retry_at_ms: i64,
+    },
+    /// Paket usang di belakang `resync_cursor` lokal (idempoten).
+    SudahDiterapkan { resync_cursor: i64 },
+}
+
 /// Kesalahan saat memverifikasi atau menerapkan paket unduh arah turun.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ErrorUnduh {
@@ -99,6 +126,10 @@ pub enum ErrorUnduh {
     TandaTanganTidakValid,
     TenantTidakCocok,
     TokoTidakCocok,
+    EpochWajib,
+    EpochLokalKosong,
+    EpochTidakCocok { lokal: [u8; 16], diterima: [u8; 16] },
+    SedangUnduhUlang,
     CursorMelompat { lokal: i64, diterima: i64 },
     PaketTidakKonsisten(String),
     PerangkatSudahTerdaftar,
@@ -128,6 +159,30 @@ impl fmt::Display for ErrorUnduh {
             Self::TandaTanganTidakValid => write!(f, "tanda tangan Ed25519 paket tidak valid"),
             Self::TenantTidakCocok => write!(f, "tenant_id paket tidak cocok dengan perangkat"),
             Self::TokoTidakCocok => write!(f, "store_id paket tidak cocok dengan perangkat"),
+            Self::EpochWajib => {
+                write!(
+                    f,
+                    "restore_epoch wajib 16 byte UUID bukan nol pada paket unduh"
+                )
+            }
+            Self::EpochLokalKosong => {
+                write!(
+                    f,
+                    "sync_cursor > 0 tetapi server_restore_epoch lokal kosong; wajib unduh ulang dari 0"
+                )
+            }
+            Self::EpochTidakCocok { .. } => {
+                write!(
+                    f,
+                    "restore_epoch paket tidak cocok dengan server_restore_epoch lokal"
+                )
+            }
+            Self::SedangUnduhUlang => {
+                write!(
+                    f,
+                    "perangkat sedang dalam mode unduh ulang; gunakan jalur staging"
+                )
+            }
             Self::CursorMelompat { lokal, diterima } => write!(
                 f,
                 "cursor paket melompat (lokal={lokal}, paket.from_cursor={diterima})"
@@ -299,24 +354,62 @@ pub fn terapkan_paket_unduh(
             "next_cursor tidak boleh lebih kecil dari from_cursor".to_owned(),
         ));
     }
+    let (paket_epoch, paket_token) = validasi_epoch_dan_token(&paket)?;
 
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| ErrorUnduh::Database(format!("gagal memulai transaksi IMMEDIATE: {e}")))?;
 
-    let (tenant_lokal, store_lokal, sync_cursor_lokal): (Vec<u8>, Vec<u8>, i64) = tx
+    struct BarisStateUnduh {
+        tenant_lokal: Vec<u8>,
+        store_lokal: Vec<u8>,
+        sync_cursor_lokal: i64,
+        epoch_lokal_raw: Option<Vec<u8>>,
+        resync_target_raw: Option<Vec<u8>>,
+    }
+    let st = tx
         .query_row(
-            "SELECT tenant_id, store_id, sync_cursor FROM device_state WHERE one = 1",
+            "SELECT tenant_id, store_id, sync_cursor, server_restore_epoch, resync_target_epoch \
+             FROM device_state WHERE one = 1",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| {
+                Ok(BarisStateUnduh {
+                    tenant_lokal: row.get(0)?,
+                    store_lokal: row.get(1)?,
+                    sync_cursor_lokal: row.get(2)?,
+                    epoch_lokal_raw: row.get(3)?,
+                    resync_target_raw: row.get(4)?,
+                })
+            },
         )
         .map_err(|e| ErrorUnduh::Database(format!("gagal membaca device_state: {e}")))?;
+    let tenant_lokal = st.tenant_lokal;
+    let store_lokal = st.store_lokal;
+    let sync_cursor_lokal = st.sync_cursor_lokal;
+    let epoch_lokal_raw = st.epoch_lokal_raw;
+    let resync_target_raw = st.resync_target_raw;
 
     if paket.tenant_id != tenant_lokal {
         return Err(ErrorUnduh::TenantTidakCocok);
     }
     if paket.store_id != store_lokal {
         return Err(ErrorUnduh::TokoTidakCocok);
+    }
+    if resync_target_raw.is_some() {
+        return Err(ErrorUnduh::SedangUnduhUlang);
+    }
+    if let Some(ep_vec) = epoch_lokal_raw {
+        let ep_lokal: [u8; 16] = ep_vec.try_into().map_err(|_| {
+            ErrorUnduh::Database("server_restore_epoch lokal bukan 16 byte".to_owned())
+        })?;
+        if ep_lokal != paket_epoch {
+            return Err(ErrorUnduh::EpochTidakCocok {
+                lokal: ep_lokal,
+                diterima: paket_epoch,
+            });
+        }
+    } else if sync_cursor_lokal > 0 {
+        return Err(ErrorUnduh::EpochLokalKosong);
     }
 
     if paket.from_cursor > sync_cursor_lokal {
@@ -345,6 +438,14 @@ pub fn terapkan_paket_unduh(
                     "has_more true tetapi cursor tidak maju".to_owned(),
                 ));
             }
+            let token_slice = paket_token.as_ref().map(|t| &t[..]);
+            tx.execute(
+                "UPDATE device_state \
+                 SET server_restore_epoch = ?1, sync_cursor_token = ?2 \
+                 WHERE one = 1",
+                params![&paket_epoch[..], token_slice],
+            )
+            .map_err(|e| ErrorUnduh::Database(format!("gagal menyimpan epoch/token unduh: {e}")))?;
             tandai_unduhan_awal_selesai_tx(&tx)?;
             tx.commit()
                 .map_err(|e| ErrorUnduh::Database(format!("gagal commit paket unduh: {e}")))?;
@@ -407,10 +508,13 @@ pub fn terapkan_paket_unduh(
         sinkronkan_peran_pengguna(&tx, &user_id, &store_lokal)?;
     }
 
-    // Majukan sync_cursor hanya di akhir, tepat sebelum commit.
+    // Majukan sync_cursor beserta restore_epoch dan last_change_token tepat sebelum commit.
+    let token_slice = paket_token.as_ref().map(|t| &t[..]);
     tx.execute(
-        "UPDATE device_state SET sync_cursor = ?1 WHERE one = 1",
-        params![paket.next_cursor],
+        "UPDATE device_state \
+         SET sync_cursor = ?1, server_restore_epoch = ?2, sync_cursor_token = ?3 \
+         WHERE one = 1",
+        params![paket.next_cursor, &paket_epoch[..], token_slice],
     )
     .map_err(|e| ErrorUnduh::Database(format!("gagal memperbarui sync_cursor: {e}")))?;
 
@@ -1049,4 +1153,781 @@ pub fn catat_error_unduh(
     )
     .map_err(|e| ErrorUnduh::Database(format!("gagal mencatat error unduh: {e}")))?;
     Ok(next_retry_at_ms)
+}
+
+/// Memvalidasi `restore_epoch` (wajib 16 byte bukan nol di Online & Usb) dan
+/// `last_change_token` (boleh kosong hanya bila `next_cursor == 0` dan `changes` kosong).
+fn validasi_epoch_dan_token(
+    paket: &DownlinkPacket,
+) -> Result<([u8; 16], Option<[u8; 16]>), ErrorUnduh> {
+    let epoch: [u8; 16] = paket
+        .restore_epoch
+        .as_slice()
+        .try_into()
+        .map_err(|_| ErrorUnduh::EpochWajib)?;
+    if epoch == [0_u8; 16] {
+        return Err(ErrorUnduh::EpochWajib);
+    }
+
+    let token_wajib = paket.next_cursor > 0 || !paket.changes.is_empty();
+    let token = if paket.last_change_token.is_empty() {
+        if token_wajib {
+            return Err(ErrorUnduh::FormatRusak(
+                "last_change_token wajib 16 byte UUID bukan nol".to_owned(),
+            ));
+        }
+        None
+    } else {
+        let tok: [u8; 16] = paket.last_change_token.as_slice().try_into().map_err(|_| {
+            ErrorUnduh::FormatRusak("panjang last_change_token wajib 16 byte".to_owned())
+        })?;
+        if tok == [0_u8; 16] {
+            return Err(ErrorUnduh::FormatRusak(
+                "last_change_token tidak boleh berupa UUID nol".to_owned(),
+            ));
+        }
+        Some(tok)
+    };
+    Ok((epoch, token))
+}
+
+/// Parameter satu permintaan unduh lanjutan yang sudah mendukung `epoch`, `cursor_token`,
+/// dan mode unduh ulang aman (`RFC-0017` PR 4a).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PermintaanUnduhLanjutan {
+    pub tenant_id: [u8; 16],
+    pub store_id: [u8; 16],
+    pub cursor: i64,
+    pub limit: u32,
+    pub epoch: Option<[u8; 16]>,
+    pub cursor_token: Option<[u8; 16]>,
+    pub sedang_unduh_ulang: bool,
+    pub initial_sync_done: bool,
+    pub next_retry_at_ms: Option<i64>,
+}
+
+/// Membaca parameter unduh terkini termasuk `server_restore_epoch` dan status unduh ulang.
+///
+/// Jika HP sudah punya `sync_cursor > 0` tetapi belum menyimpan `server_restore_epoch`,
+/// fungsi ini langsung mengembalikan mode unduh ulang dari `cursor = 0` tanpa mengirim `epoch`
+/// (`ADR-0034`).
+pub fn siapkan_unduh_lanjutan(
+    conn: &Connection,
+) -> Result<Option<PermintaanUnduhLanjutan>, ErrorUnduh> {
+    struct BarisLanjutan {
+        tenant_id: Vec<u8>,
+        store_id: Vec<u8>,
+        sync_cursor: i64,
+        epoch_raw: Option<Vec<u8>>,
+        token_raw: Option<Vec<u8>>,
+        resync_epoch_raw: Option<Vec<u8>>,
+        resync_cursor: i64,
+        resync_token_raw: Option<Vec<u8>>,
+        done: i64,
+        next_retry_at_ms: Option<i64>,
+    }
+
+    let baris: Option<BarisLanjutan> = conn
+        .query_row(
+            "SELECT tenant_id, store_id, sync_cursor, server_restore_epoch, sync_cursor_token, \
+                    resync_target_epoch, resync_cursor, resync_cursor_token, \
+                    initial_sync_done, downlink_next_retry_at_ms \
+             FROM device_state WHERE one = 1",
+            [],
+            |r| {
+                Ok(BarisLanjutan {
+                    tenant_id: r.get(0)?,
+                    store_id: r.get(1)?,
+                    sync_cursor: r.get(2)?,
+                    epoch_raw: r.get(3)?,
+                    token_raw: r.get(4)?,
+                    resync_epoch_raw: r.get(5)?,
+                    resync_cursor: r.get(6)?,
+                    resync_token_raw: r.get(7)?,
+                    done: r.get(8)?,
+                    next_retry_at_ms: r.get(9)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(|e| ErrorUnduh::Database(format!("gagal membaca device_state: {e}")))?;
+
+    let Some(b) = baris else {
+        return Ok(None);
+    };
+    let tenant_id: [u8; 16] = b
+        .tenant_id
+        .try_into()
+        .map_err(|_| ErrorUnduh::FormatRusak("tenant_id lokal bukan 16 byte".to_owned()))?;
+    let store_id: [u8; 16] = b
+        .store_id
+        .try_into()
+        .map_err(|_| ErrorUnduh::FormatRusak("store_id lokal bukan 16 byte".to_owned()))?;
+
+    let epoch_lokal = parse_blob_16_opsional(b.epoch_raw, "server_restore_epoch")?;
+    let token_lokal = parse_blob_16_opsional(b.token_raw, "sync_cursor_token")?;
+    let resync_epoch = parse_blob_16_opsional(b.resync_epoch_raw, "resync_target_epoch")?;
+    let resync_token = parse_blob_16_opsional(b.resync_token_raw, "resync_cursor_token")?;
+
+    let (cursor, epoch, cursor_token, sedang_unduh_ulang) = if let Some(target) = resync_epoch {
+        (b.resync_cursor, Some(target), resync_token, true)
+    } else if b.sync_cursor > 0 && epoch_lokal.is_none() {
+        // HP lama sebelum PR 4: langsung mulai unduh ulang dari cursor = 0 tanpa mengirim epoch.
+        (0, None, None, true)
+    } else {
+        (b.sync_cursor, epoch_lokal, token_lokal, false)
+    };
+
+    Ok(Some(PermintaanUnduhLanjutan {
+        tenant_id,
+        store_id,
+        cursor,
+        limit: LIMIT_HALAMAN_UNDUH,
+        epoch,
+        cursor_token,
+        sedang_unduh_ulang,
+        initial_sync_done: b.done != 0,
+        next_retry_at_ms: b.next_retry_at_ms,
+    }))
+}
+
+fn parse_blob_16_opsional(
+    raw: Option<Vec<u8>>,
+    nama: &str,
+) -> Result<Option<[u8; 16]>, ErrorUnduh> {
+    match raw {
+        None => Ok(None),
+        Some(v) => {
+            let arr: [u8; 16] = v
+                .try_into()
+                .map_err(|_| ErrorUnduh::Database(format!("{nama} lokal bukan 16 byte")))?;
+            Ok(Some(arr))
+        }
+    }
+}
+
+/// Memulai atau mengulang bersih mode unduh ulang untuk `target_epoch` baru.
+///
+/// Mengosongkan kelima tabel `sync_staging_*` dan mereset `resync_cursor = 0` tanpa
+/// menyentuh katalog aktif, `server_restore_epoch`, `sync_cursor`, penjualan, maupun antrean.
+pub fn mulai_atau_ulang_unduh_ulang(
+    conn: &mut Connection,
+    target_epoch: [u8; 16],
+) -> Result<(), ErrorUnduh> {
+    if target_epoch == [0_u8; 16] {
+        return Err(ErrorUnduh::EpochWajib);
+    }
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| ErrorUnduh::Database(format!("gagal memulai transaksi resync: {e}")))?;
+
+    kosongkan_staging_tx(&tx)?;
+    tx.execute(
+        "UPDATE device_state \
+         SET resync_target_epoch = ?1, resync_cursor = 0, resync_cursor_token = NULL \
+         WHERE one = 1",
+        params![&target_epoch[..]],
+    )
+    .map_err(|e| ErrorUnduh::Database(format!("gagal menyimpan resync_target_epoch: {e}")))?;
+
+    tx.commit()
+        .map_err(|e| ErrorUnduh::Database(format!("gagal commit mulai resync: {e}")))?;
+    Ok(())
+}
+
+/// Mengurai byte mentah `DownlinkEnvelope` lalu menerapkannya ke tabel sementara staging.
+pub fn terapkan_paket_staging_bytes(
+    conn: &mut Connection,
+    bytes_amplop: &[u8],
+    sumber: SumberPaket,
+    pemverifikasi: Option<&dyn PemverifikasiTandaTangan>,
+    sekarang_ms: i64,
+) -> Result<HasilTerapStaging, ErrorUnduh> {
+    let batas_amplop = BATAS_MAKS_BYTE_PAKET.saturating_add(1_024);
+    if bytes_amplop.len() > batas_amplop {
+        return Err(ErrorUnduh::UkuranMelebihiBatas {
+            ukuran: bytes_amplop.len(),
+            batas: batas_amplop,
+        });
+    }
+    let amplop = DownlinkEnvelope::decode(bytes_amplop)
+        .map_err(|e| ErrorUnduh::FormatRusak(format!("gagal decode DownlinkEnvelope: {e}")))?;
+    terapkan_paket_staging(conn, &amplop, sumber, pemverifikasi, sekarang_ms)
+}
+
+/// Menerapkan satu halaman paket unduh ulang ke tabel sementara `sync_staging_*`.
+///
+/// Katalog aktif hanya ditukar sekaligus (*atomic swap* `4B`) saat `has_more = false`
+/// dan guard data kosong (`ADR-0035`) terpenuhi.
+pub fn terapkan_paket_staging(
+    conn: &mut Connection,
+    amplop: &DownlinkEnvelope,
+    sumber: SumberPaket,
+    pemverifikasi: Option<&dyn PemverifikasiTandaTangan>,
+    sekarang_ms: i64,
+) -> Result<HasilTerapStaging, ErrorUnduh> {
+    let paket = verifikasi_dan_urai_amplop(amplop, sumber, pemverifikasi)?;
+
+    if paket.tenant_id.len() != 16 {
+        return Err(ErrorUnduh::FormatRusak(
+            "tenant_id pada paket wajib 16 byte".to_owned(),
+        ));
+    }
+    if paket.store_id.len() != 16 {
+        return Err(ErrorUnduh::FormatRusak(
+            "store_id pada paket wajib 16 byte".to_owned(),
+        ));
+    }
+    if paket.from_cursor < 0 {
+        return Err(ErrorUnduh::PaketTidakKonsisten(
+            "from_cursor tidak boleh negatif".to_owned(),
+        ));
+    }
+    if paket.next_cursor < paket.from_cursor {
+        return Err(ErrorUnduh::PaketTidakKonsisten(
+            "next_cursor tidak boleh lebih kecil dari from_cursor".to_owned(),
+        ));
+    }
+    let (paket_epoch, paket_token) = validasi_epoch_dan_token(&paket)?;
+
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| ErrorUnduh::Database(format!("gagal memulai transaksi staging: {e}")))?;
+
+    struct BarisStagingState {
+        tenant_lokal: Vec<u8>,
+        store_lokal: Vec<u8>,
+        device_id: Vec<u8>,
+        resync_target_raw: Option<Vec<u8>>,
+        resync_cursor_lokal: i64,
+        retry_lama: i64,
+    }
+    let st = tx
+        .query_row(
+            "SELECT tenant_id, store_id, device_id, resync_target_epoch, resync_cursor, \
+                    downlink_retry_count \
+             FROM device_state WHERE one = 1",
+            [],
+            |r| {
+                Ok(BarisStagingState {
+                    tenant_lokal: r.get(0)?,
+                    store_lokal: r.get(1)?,
+                    device_id: r.get(2)?,
+                    resync_target_raw: r.get(3)?,
+                    resync_cursor_lokal: r.get(4)?,
+                    retry_lama: r.get(5)?,
+                })
+            },
+        )
+        .map_err(|e| ErrorUnduh::Database(format!("gagal membaca device_state: {e}")))?;
+
+    if paket.tenant_id != st.tenant_lokal {
+        return Err(ErrorUnduh::TenantTidakCocok);
+    }
+    if paket.store_id != st.store_lokal {
+        return Err(ErrorUnduh::TokoTidakCocok);
+    }
+
+    let (target_epoch, resync_cursor_lokal) = match st.resync_target_raw {
+        Some(ep_vec) => {
+            let ep_lokal: [u8; 16] = ep_vec.try_into().map_err(|_| {
+                ErrorUnduh::Database("resync_target_epoch lokal bukan 16 byte".to_owned())
+            })?;
+            if ep_lokal != paket_epoch {
+                return Err(ErrorUnduh::EpochTidakCocok {
+                    lokal: ep_lokal,
+                    diterima: paket_epoch,
+                });
+            }
+            (ep_lokal, st.resync_cursor_lokal)
+        }
+        None => {
+            if paket.from_cursor != 0 {
+                return Err(ErrorUnduh::CursorMelompat {
+                    lokal: 0,
+                    diterima: paket.from_cursor,
+                });
+            }
+            kosongkan_staging_tx(&tx)?;
+            (paket_epoch, 0)
+        }
+    };
+
+    if paket.from_cursor > resync_cursor_lokal {
+        return Err(ErrorUnduh::CursorMelompat {
+            lokal: resync_cursor_lokal,
+            diterima: paket.from_cursor,
+        });
+    }
+
+    if paket.next_cursor < resync_cursor_lokal {
+        if paket.has_more {
+            return Err(ErrorUnduh::PaketTidakKonsisten(
+                "has_more true tetapi cursor staging tidak maju".to_owned(),
+            ));
+        }
+        return Ok(HasilTerapStaging::SudahDiterapkan {
+            resync_cursor: resync_cursor_lokal,
+        });
+    }
+
+    if paket.next_cursor == resync_cursor_lokal {
+        if !paket.changes.is_empty() {
+            if paket.from_cursor < resync_cursor_lokal && !paket.has_more {
+                return Ok(HasilTerapStaging::SudahDiterapkan {
+                    resync_cursor: resync_cursor_lokal,
+                });
+            }
+            return Err(ErrorUnduh::PaketTidakKonsisten(
+                "paket staging memuat perubahan tetapi next_cursor tidak maju".to_owned(),
+            ));
+        }
+        if paket.has_more {
+            return Err(ErrorUnduh::PaketTidakKonsisten(
+                "has_more true tetapi cursor staging tidak maju".to_owned(),
+            ));
+        }
+    }
+
+    let mut prev_seq = paket.from_cursor;
+    let mut diterapkan: usize = 0;
+    for perubahan in &paket.changes {
+        if perubahan.change_seq <= 0 {
+            return Err(ErrorUnduh::PaketTidakKonsisten(
+                "change_seq wajib lebih besar dari 0".to_owned(),
+            ));
+        }
+        if perubahan.change_seq <= prev_seq {
+            return Err(ErrorUnduh::PaketTidakKonsisten(format!(
+                "change_seq tidak naik ketat: {} setelah {}",
+                perubahan.change_seq, prev_seq
+            )));
+        }
+        if perubahan.change_seq > paket.next_cursor {
+            return Err(ErrorUnduh::PaketTidakKonsisten(format!(
+                "change_seq {} melewati next_cursor {}",
+                perubahan.change_seq, paket.next_cursor
+            )));
+        }
+        prev_seq = perubahan.change_seq;
+        if perubahan.change_seq <= resync_cursor_lokal {
+            continue;
+        }
+        terapkan_satu_perubahan_staging(&tx, perubahan)?;
+        diterapkan = diterapkan.saturating_add(1);
+    }
+
+    if paket.has_more {
+        let token_slice = paket_token.as_ref().map(|t| &t[..]);
+        tx.execute(
+            "UPDATE device_state \
+             SET resync_target_epoch = ?1, resync_cursor = ?2, resync_cursor_token = ?3 \
+             WHERE one = 1",
+            params![&target_epoch[..], paket.next_cursor, token_slice],
+        )
+        .map_err(|e| ErrorUnduh::Database(format!("gagal memperbarui resync_cursor: {e}")))?;
+        tx.commit()
+            .map_err(|e| ErrorUnduh::Database(format!("gagal commit halaman staging: {e}")))?;
+        return Ok(HasilTerapStaging::HalamanDisimpan {
+            jumlah_perubahan: diterapkan,
+            resync_cursor: paket.next_cursor,
+        });
+    }
+
+    // Halaman terakhir: jalankan guard data kosong (ADR-0035 keputusan a).
+    let jml_produk_aktif: i64 = tx
+        .query_row(
+            "SELECT COUNT(*) FROM sync_staging_product WHERE active = 1",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| ErrorUnduh::Database(format!("gagal memeriksa produk aktif staging: {e}")))?;
+    let jml_user_aktif_berperan: i64 = tx
+        .query_row(
+            "SELECT COUNT(DISTINCT u.user_id) \
+             FROM sync_staging_user u \
+             JOIN sync_staging_role r ON r.user_id = u.user_id \
+             WHERE u.active = 1 AND (r.store_id = X'' OR r.store_id = ?1)",
+            params![&st.store_lokal[..]],
+            |r| r.get(0),
+        )
+        .map_err(|e| {
+            ErrorUnduh::Database(format!("gagal memeriksa pengguna aktif staging: {e}"))
+        })?;
+
+    if jml_produk_aktif == 0 || jml_user_aktif_berperan == 0 {
+        let alasan = if jml_produk_aktif == 0 {
+            "NO_ACTIVE_PRODUCT"
+        } else {
+            "NO_ACTIVE_USER_WITH_ROLE"
+        };
+        kosongkan_staging_tx(&tx)?;
+        let retry_baru = st.retry_lama.saturating_add(1);
+        let dev_id: [u8; 16] = st.device_id.try_into().unwrap_or([0_u8; 16]);
+        let next_retry_at_ms =
+            sekarang_ms.saturating_add(jeda_backoff_unduh_ms(retry_baru, &dev_id));
+        tx.execute(
+            "UPDATE device_state \
+             SET resync_target_epoch = ?1, \
+                 resync_cursor = 0, \
+                 resync_cursor_token = NULL, \
+                 downlink_last_error_code = ?2, \
+                 downlink_retry_count = ?3, \
+                 downlink_next_retry_at_ms = ?4 \
+             WHERE one = 1",
+            params![
+                &target_epoch[..],
+                KODE_ERROR_RESYNC_KOSONG,
+                retry_baru,
+                next_retry_at_ms
+            ],
+        )
+        .map_err(|e| ErrorUnduh::Database(format!("gagal menyimpan backoff resync kosong: {e}")))?;
+        tx.commit()
+            .map_err(|e| ErrorUnduh::Database(format!("gagal commit tolak resync kosong: {e}")))?;
+        return Ok(HasilTerapStaging::DitolakKosong {
+            alasan,
+            next_retry_at_ms,
+        });
+    }
+
+    // Tukar data sekaligus (atomic swap 4B).
+    tukar_staging_ke_aktif_tx(&tx, &st.store_lokal)?;
+    kosongkan_staging_tx(&tx)?;
+
+    let token_slice = paket_token.as_ref().map(|t| &t[..]);
+    tx.execute(
+        "UPDATE device_state \
+         SET server_restore_epoch = ?1, \
+             sync_cursor = ?2, \
+             sync_cursor_token = ?3, \
+             resync_target_epoch = NULL, \
+             resync_cursor = 0, \
+             resync_cursor_token = NULL, \
+             initial_sync_done = 1, \
+             downlink_last_at_ms = ?4, \
+             downlink_last_error_code = NULL, \
+             downlink_retry_count = 0, \
+             downlink_next_retry_at_ms = NULL \
+         WHERE one = 1",
+        params![
+            &target_epoch[..],
+            paket.next_cursor,
+            token_slice,
+            sekarang_ms
+        ],
+    )
+    .map_err(|e| ErrorUnduh::Database(format!("gagal menyelesaikan state atomic swap: {e}")))?;
+
+    tx.commit()
+        .map_err(|e| ErrorUnduh::Database(format!("gagal commit atomic swap: {e}")))?;
+
+    Ok(HasilTerapStaging::SelesaiDitukar {
+        jumlah_perubahan: diterapkan,
+        sync_cursor: paket.next_cursor,
+        server_restore_epoch: target_epoch,
+    })
+}
+
+fn kosongkan_staging_tx(tx: &Transaction<'_>) -> Result<(), ErrorUnduh> {
+    for sql in [
+        "DELETE FROM sync_staging_barcode",
+        "DELETE FROM sync_staging_price",
+        "DELETE FROM sync_staging_role",
+        "DELETE FROM sync_staging_product",
+        "DELETE FROM sync_staging_user",
+    ] {
+        tx.execute(sql, [])
+            .map_err(|e| ErrorUnduh::Database(format!("gagal mengosongkan staging: {e}")))?;
+    }
+    Ok(())
+}
+
+fn terapkan_satu_perubahan_staging(
+    tx: &Transaction<'_>,
+    perubahan: &DownlinkChange,
+) -> Result<(), ErrorUnduh> {
+    let op = ChangeOperation::try_from(perubahan.operation).map_err(|_| {
+        ErrorUnduh::PaketTidakKonsisten(format!(
+            "operasi perubahan tidak dikenal: {}",
+            perubahan.operation
+        ))
+    })?;
+    if op == ChangeOperation::ChangeOpUnspecified {
+        return Err(ErrorUnduh::PaketTidakKonsisten(
+            "operasi perubahan tidak boleh unspecified".to_owned(),
+        ));
+    }
+    let entitas = perubahan
+        .entity
+        .as_ref()
+        .ok_or_else(|| ErrorUnduh::PaketTidakKonsisten("entity perubahan kosong".to_owned()))?;
+
+    match entitas {
+        Entity::Product(p) => {
+            cek_uuid_16(&p.product_id, "product_id")?;
+            match op {
+                ChangeOperation::ChangeOpUpsert => {
+                    cek_teks_aman(&p.sku, "sku", 64, true)?;
+                    cek_teks_aman(&p.name, "name", 200, true)?;
+                    let aktif: i64 = i64::from(p.active);
+                    tx.execute(
+                        "INSERT INTO sync_staging_product (product_id, sku, name, active) \
+                         VALUES (?1, ?2, ?3, ?4) \
+                         ON CONFLICT(product_id) DO UPDATE SET \
+                           sku = excluded.sku, name = excluded.name, active = excluded.active",
+                        params![p.product_id, p.sku, p.name, aktif],
+                    )
+                    .map_err(|e| {
+                        ErrorUnduh::Database(format!("gagal upsert staging product: {e}"))
+                    })?;
+                }
+                ChangeOperation::ChangeOpDelete => {
+                    tx.execute(
+                        "UPDATE sync_staging_product SET active = 0 WHERE product_id = ?1",
+                        params![p.product_id],
+                    )
+                    .map_err(|e| {
+                        ErrorUnduh::Database(format!("gagal nonaktifkan staging product: {e}"))
+                    })?;
+                }
+                ChangeOperation::ChangeOpUnspecified => {
+                    return Err(ErrorUnduh::PaketTidakKonsisten(
+                        "operasi produk unspecified".to_owned(),
+                    ));
+                }
+            }
+        }
+        Entity::Barcode(b) => {
+            cek_teks_aman(&b.code, "barcode", 64, true)?;
+            match op {
+                ChangeOperation::ChangeOpUpsert => {
+                    cek_uuid_16(&b.product_id, "barcode.product_id")?;
+                    tx.execute(
+                        "INSERT INTO sync_staging_barcode (code, product_id) \
+                         VALUES (?1, ?2) \
+                         ON CONFLICT(code) DO UPDATE SET product_id = excluded.product_id",
+                        params![b.code, b.product_id],
+                    )
+                    .map_err(|e| {
+                        ErrorUnduh::Database(format!("gagal upsert staging barcode: {e}"))
+                    })?;
+                }
+                ChangeOperation::ChangeOpDelete => {
+                    tx.execute(
+                        "DELETE FROM sync_staging_barcode WHERE code = ?1",
+                        params![b.code],
+                    )
+                    .map_err(|e| {
+                        ErrorUnduh::Database(format!("gagal delete staging barcode: {e}"))
+                    })?;
+                }
+                ChangeOperation::ChangeOpUnspecified => {
+                    return Err(ErrorUnduh::PaketTidakKonsisten(
+                        "operasi barcode unspecified".to_owned(),
+                    ));
+                }
+            }
+        }
+        Entity::Price(pr) => {
+            cek_uuid_16(&pr.product_id, "price.product_id")?;
+            match op {
+                ChangeOperation::ChangeOpUpsert => {
+                    if pr.amount_rp < 0 {
+                        return Err(ErrorUnduh::PaketTidakKonsisten(
+                            "amount_rp harga tidak boleh negatif".to_owned(),
+                        ));
+                    }
+                    if let Some(valid_to) = pr.valid_to_ms
+                        && valid_to < pr.valid_from_ms
+                    {
+                        return Err(ErrorUnduh::PaketTidakKonsisten(
+                            "valid_to_ms lebih kecil dari valid_from_ms".to_owned(),
+                        ));
+                    }
+                    tx.execute(
+                        "INSERT INTO sync_staging_price (product_id, valid_from, valid_to, amount) \
+                         VALUES (?1, ?2, ?3, ?4) \
+                         ON CONFLICT(product_id, valid_from) DO UPDATE SET \
+                           valid_to = excluded.valid_to, amount = excluded.amount",
+                        params![
+                            pr.product_id,
+                            pr.valid_from_ms,
+                            pr.valid_to_ms,
+                            pr.amount_rp
+                        ],
+                    )
+                    .map_err(|e| {
+                        ErrorUnduh::Database(format!("gagal upsert staging price: {e}"))
+                    })?;
+                }
+                ChangeOperation::ChangeOpDelete => {
+                    tx.execute(
+                        "DELETE FROM sync_staging_price WHERE product_id = ?1 AND valid_from = ?2",
+                        params![pr.product_id, pr.valid_from_ms],
+                    )
+                    .map_err(|e| {
+                        ErrorUnduh::Database(format!("gagal delete staging price: {e}"))
+                    })?;
+                }
+                ChangeOperation::ChangeOpUnspecified => {
+                    return Err(ErrorUnduh::PaketTidakKonsisten(
+                        "operasi price unspecified".to_owned(),
+                    ));
+                }
+            }
+        }
+        Entity::User(u) => {
+            cek_uuid_16(&u.user_id, "user.user_id")?;
+            match op {
+                ChangeOperation::ChangeOpUpsert => {
+                    cek_teks_aman(&u.name, "user.name", 200, true)?;
+                    cek_teks_aman(&u.pin_hash, "user.pin_hash", 512, false)?;
+                    let aktif: i64 = i64::from(u.active);
+                    tx.execute(
+                        "INSERT INTO sync_staging_user (user_id, name, pin_hash, active) \
+                         VALUES (?1, ?2, ?3, ?4) \
+                         ON CONFLICT(user_id) DO UPDATE SET \
+                           name = excluded.name, pin_hash = excluded.pin_hash, active = excluded.active",
+                        params![u.user_id, u.name, u.pin_hash, aktif],
+                    )
+                    .map_err(|e| ErrorUnduh::Database(format!("gagal upsert staging user: {e}")))?;
+                }
+                ChangeOperation::ChangeOpDelete => {
+                    tx.execute(
+                        "UPDATE sync_staging_user SET active = 0 WHERE user_id = ?1",
+                        params![u.user_id],
+                    )
+                    .map_err(|e| {
+                        ErrorUnduh::Database(format!("gagal nonaktifkan staging user: {e}"))
+                    })?;
+                }
+                ChangeOperation::ChangeOpUnspecified => {
+                    return Err(ErrorUnduh::PaketTidakKonsisten(
+                        "operasi user unspecified".to_owned(),
+                    ));
+                }
+            }
+        }
+        Entity::Role(r) => {
+            cek_uuid_16(&r.user_id, "role.user_id")?;
+            if !r.store_id.is_empty() && r.store_id.len() != 16 {
+                return Err(ErrorUnduh::PaketTidakKonsisten(
+                    "role.store_id wajib kosong atau 16 byte".to_owned(),
+                ));
+            }
+            let peran_str = nama_peran_baku(r.role)?;
+            match op {
+                ChangeOperation::ChangeOpUpsert => {
+                    tx.execute(
+                        "INSERT INTO sync_staging_role (user_id, role, store_id) \
+                         VALUES (?1, ?2, ?3) \
+                         ON CONFLICT(user_id, role, store_id) DO NOTHING",
+                        params![r.user_id, peran_str, r.store_id],
+                    )
+                    .map_err(|e| ErrorUnduh::Database(format!("gagal upsert staging role: {e}")))?;
+                }
+                ChangeOperation::ChangeOpDelete => {
+                    tx.execute(
+                        "DELETE FROM sync_staging_role \
+                         WHERE user_id = ?1 AND role = ?2 AND store_id = ?3",
+                        params![r.user_id, peran_str, r.store_id],
+                    )
+                    .map_err(|e| ErrorUnduh::Database(format!("gagal delete staging role: {e}")))?;
+                }
+                ChangeOperation::ChangeOpUnspecified => {
+                    return Err(ErrorUnduh::PaketTidakKonsisten(
+                        "operasi role unspecified".to_owned(),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn tukar_staging_ke_aktif_tx(tx: &Transaction<'_>, store_lokal: &[u8]) -> Result<(), ErrorUnduh> {
+    // 1. Bersihkan tabel anak terlebih dahulu agar aman terhadap Foreign Key.
+    tx.execute("DELETE FROM barcode", [])
+        .map_err(|e| ErrorUnduh::Database(format!("gagal membersihkan barcode: {e}")))?;
+    tx.execute("DELETE FROM price", [])
+        .map_err(|e| ErrorUnduh::Database(format!("gagal membersihkan price: {e}")))?;
+    tx.execute("DELETE FROM role_assignment", [])
+        .map_err(|e| ErrorUnduh::Database(format!("gagal membersihkan role_assignment: {e}")))?;
+
+    // 2. Perbarui tabel induk terlebih dahulu.
+    // Produk (4B): hanya upsert dan nonaktifkan produk lama, TIDAK PERNAH DELETE FROM product.
+    tx.execute(
+        "INSERT INTO product (product_id, sku, name, active) \
+         SELECT product_id, sku, name, active FROM sync_staging_product \
+         WHERE 1=1 \
+         ON CONFLICT(product_id) DO UPDATE SET \
+           sku = excluded.sku, name = excluded.name, active = excluded.active",
+        [],
+    )
+    .map_err(|e| ErrorUnduh::Database(format!("gagal upsert product dari staging: {e}")))?;
+    tx.execute(
+        "UPDATE product SET active = 0 \
+         WHERE product_id NOT IN (SELECT product_id FROM sync_staging_product)",
+        [],
+    )
+    .map_err(|e| ErrorUnduh::Database(format!("gagal menonaktifkan product lama: {e}")))?;
+
+    // Pengguna: pertahankan failed_tries dan locked_until lokal, nonaktifkan yang hilang.
+    tx.execute(
+        "INSERT INTO app_user (user_id, name, role, pin_hash, active) \
+         SELECT user_id, name, 'cashier', pin_hash, active FROM sync_staging_user \
+         WHERE 1=1 \
+         ON CONFLICT(user_id) DO UPDATE SET \
+           name = excluded.name, pin_hash = excluded.pin_hash, active = excluded.active",
+        [],
+    )
+    .map_err(|e| ErrorUnduh::Database(format!("gagal upsert app_user dari staging: {e}")))?;
+    tx.execute(
+        "UPDATE app_user SET active = 0 \
+         WHERE user_id NOT IN (SELECT user_id FROM sync_staging_user)",
+        [],
+    )
+    .map_err(|e| ErrorUnduh::Database(format!("gagal menonaktifkan app_user lama: {e}")))?;
+
+    // 3. Salin tabel anak setelah induk lengkap.
+    tx.execute(
+        "INSERT INTO barcode (code, product_id) \
+         SELECT code, product_id FROM sync_staging_barcode",
+        [],
+    )
+    .map_err(|e| ErrorUnduh::Database(format!("gagal menyalin barcode dari staging: {e}")))?;
+    tx.execute(
+        "INSERT INTO price (product_id, valid_from, valid_to, amount) \
+         SELECT product_id, valid_from, valid_to, amount FROM sync_staging_price",
+        [],
+    )
+    .map_err(|e| ErrorUnduh::Database(format!("gagal menyalin price dari staging: {e}")))?;
+    tx.execute(
+        "INSERT INTO role_assignment (user_id, role, store_id) \
+         SELECT user_id, role, store_id FROM sync_staging_role",
+        [],
+    )
+    .map_err(|e| {
+        ErrorUnduh::Database(format!("gagal menyalin role_assignment dari staging: {e}"))
+    })?;
+
+    // 4. Turunkan ulang app_user.role secara deterministik dari role_assignment terbaru.
+    let daftar_user: Vec<Vec<u8>> = {
+        let mut stmt = tx
+            .prepare("SELECT user_id FROM app_user")
+            .map_err(|e| ErrorUnduh::Database(format!("gagal membaca daftar app_user: {e}")))?;
+        let rows = stmt
+            .query_map([], |r| r.get::<_, Vec<u8>>(0))
+            .map_err(|e| ErrorUnduh::Database(format!("gagal memetakan user_id: {e}")))?;
+        let mut hasil = Vec::new();
+        for row in rows {
+            hasil.push(row.map_err(|e| ErrorUnduh::Database(format!("baris user_id rusak: {e}")))?);
+        }
+        hasil
+    };
+    for user_id in daftar_user {
+        sinkronkan_peran_pengguna(tx, &user_id, store_lokal)?;
+    }
+    Ok(())
 }

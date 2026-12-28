@@ -95,6 +95,11 @@ fn buat_amplop(
     has_more: bool,
     changes: Vec<DownlinkChange>,
 ) -> Result<Vec<u8>, String> {
+    let last_change_token = if next_cursor > 0 || !changes.is_empty() {
+        vec![0xA1; 16]
+    } else {
+        Vec::new()
+    };
     let paket = DownlinkPacket {
         tenant_id: TENANT_ID.to_vec(),
         store_id: STORE_ID.to_vec(),
@@ -103,8 +108,8 @@ fn buat_amplop(
         has_more,
         changes,
         generated_at_ms: 1_700_000_000_000,
-        restore_epoch: Vec::new(),
-        last_change_token: Vec::new(),
+        restore_epoch: vec![0x11; 16],
+        last_change_token,
     };
     bungkus_paket_online(&paket)
         .map(|a| a.encode_to_vec())

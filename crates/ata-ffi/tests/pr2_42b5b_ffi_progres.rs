@@ -97,8 +97,8 @@ fn buat_amplop(
         has_more,
         changes,
         generated_at_ms: 1_700_000_000_000,
-        restore_epoch: Vec::new(),
-        last_change_token: Vec::new(),
+        restore_epoch: vec![0x11; 16],
+        last_change_token: vec![0xA1; 16],
     };
     bungkus_paket_online_bytes(&paket).map_err(|e| e.to_string())
 }
