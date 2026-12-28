@@ -380,14 +380,15 @@ fn unduh_biasa_menolak_jika_cursor_positif_tanpa_epoch_lokal() -> TestResult {
         Err(ErrorUnduh::EpochLokalKosong)
     );
 
-    // Pastikan cursor dan epoch lokal tidak berubah, serta produk tidak masuk.
-    let (cursor, epoch): (i64, Option<Vec<u8>>) = db.conn().query_row(
-        "SELECT sync_cursor, server_restore_epoch FROM device_state WHERE one = 1",
+    // Pastikan cursor, epoch, dan cursor_token lokal tidak berubah, serta produk tidak masuk.
+    let (cursor, epoch, token): (i64, Option<Vec<u8>>, Option<Vec<u8>>) = db.conn().query_row(
+        "SELECT sync_cursor, server_restore_epoch, sync_cursor_token FROM device_state WHERE one = 1",
         [],
-        |r| Ok((r.get(0)?, r.get(1)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
     assert_eq!(cursor, 7);
     assert_eq!(epoch, None);
+    assert_eq!(token, None);
     let jml_produk: i64 = db
         .conn()
         .query_row("SELECT COUNT(*) FROM product", [], |r| r.get(0))?;

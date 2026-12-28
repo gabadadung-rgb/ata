@@ -535,6 +535,16 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Keputusan pemilik:** Catat sebagai `BUG-0060`, perbaiki di PR tersendiri tanpa menaikkan batas waktu dan tanpa `#[ignore]`, serta laporkan tes lain yang memakai batas waktu serupa tanpa mengubahnya.
 - **Status:** Diperbaiki pada branch `fix/bug-0060-tes-unduhan-lambat-deterministik` (menunggu CI hijau dan merge).
 
+## BUG-0061: Belum ada pembeda antara akun nonaktif biasa dan akun dicabut paksa (kasus curang/HP hilang)
+- **Gejala:** Skema `app_user` dan paket sinkronisasi saat ini hanya memiliki satu penanda biner `active` (`1` = aktif, `0` = nonaktif). Dengan `ADR-0035` dan `ADR-0036` (Pilihan A untuk PR 4b), pengguna `active == 0` yang merupakan pemilik shift terbuka masih diizinkan melakukan login terbatas untuk menutup shift-nya sendiri. Belum ada status terpisah untuk pencabutan paksa akibat kecurangan atau HP hilang yang seharusnya memblokir akses login sama sekali, bahkan untuk menutup shift.
+- **Lokasi:** `crates/ata-core/src/sesi.rs` (`verifikasi_login_tx`, `login_pin`, `pastikan_pengguna_aktif_atau_pemilik_shift`), `crates/ata-core/migrations/0001_skema_awal.sql`, dan `crates/ata-core/proto/unduh.proto` (`UserChange`).
+- **Dampak:** **Sedang** (dalam kasus pencabutan paksa/curang, pemilik tetap ingin memutus akses login 100% tanpa celah login terbatas tutup shift; namun saat ini mode terbatas tidak dapat melakukan penjualan, kas masuk/keluar, buka shift baru, maupun persetujuan atasan).
+- **Pilihan perbaikan:**
+  - **(A)** Tambah kolom/status baru (mis. `revoked` / alasan penonaktifan) di server, `UserChange`, dan `app_user` agar pencabutan paksa memblokir login terbatas sekalipun.
+  - **(B)** Biarkan satu penanda `active` sementara sampai fitur manajemen pengguna lanjutan dikerjakan; bila curang/HP hilang, gunakan pencabutan perangkat (`device.status = 'revoked' / 'lost'`).
+- **Keputusan pemilik:** Dicatat sekarang dan **ditunda untuk nanti** (jangan dikerjakan di PR 4a maupun PR 4b).
+- **Status:** Ditunda (dicatat saat review PR #53).
+
 ---
 
 ## Catatan keputusan lain (dibiarkan)
