@@ -308,3 +308,77 @@ fn bug_0059_device_rejected_dari_tanya_status_pulih_otomatis_tanpa_banjiri() {
     assert_eq!(r_pulih.sent_seq, 1);
     assert_eq!(hitung_baris_command(&db), 1);
 }
+
+#[test]
+fn bug_0059_device_rejected_antrean_kosong_dibersihkan_saat_aktif_lagi() {
+    // Kasus 1: antrean kosong (0 perintah), perangkat sempat ditolak, lalu diaktifkan lagi.
+    let mut db = siapkan_db_dengan_perintah(0);
+    let pengirim = PengirimTiruan::baru();
+    pengirim.antre_status(Ok(BalasanStatusServer {
+        device_id: DEVICE_ID,
+        status: StatusPerangkatServer::Revoked,
+        last_seq: 0,
+        durable_seq: 0,
+    }));
+
+    let r1 = jalankan_sinkron(&mut db, &pengirim, PemicuSinkron::Berkala, 1_000, 11).unwrap();
+    assert_eq!(r1.status, StatusHasilSinkron::Tertahan);
+    assert_eq!(r1.held_status, Some(StatusTahanSinkron::DeviceRejected));
+    let jadwal = r1.next_retry_at_ms.expect("wajib ada jadwal backoff");
+
+    // Perangkat kembali Active; tidak ada perintah tersisa (batch kosong).
+    let r2 = jalankan_sinkron(&mut db, &pengirim, PemicuSinkron::Berkala, jadwal, 11).unwrap();
+    assert_eq!(r2.status, StatusHasilSinkron::Selesai);
+    assert_eq!(r2.held_status, None);
+    assert!(pengirim.daftar_kirim().is_empty());
+
+    let lokal = baca_status_sinkron_lokal(db.conn()).unwrap();
+    assert_eq!(lokal.held_status, None);
+    assert_eq!(lokal.last_error_code, None);
+    assert_eq!(lokal.retry_count, 0);
+    assert_eq!(lokal.next_retry_at_ms, None);
+}
+
+#[test]
+fn bug_0059_perintah_tertahan_dilewati_server_batch_kosong_bersihkan_tanda() {
+    // Kasus 2: perintah ke-1 sempat Quarantined, lalu dilewati di server (last_seq = 1)
+    // sehingga tidak ada lagi yang perlu dikirim (batch kosong).
+    let mut db = siapkan_db_dengan_perintah(1);
+    let pengirim = PengirimTiruan::baru();
+    pengirim.antre_kirim(Ok(BalasanKirim {
+        status: StatusBalasanServer::Quarantined,
+        last_seq: 0,
+        durable_seq: 0,
+        detail: Some("FK_PRODUCT_NOT_FOUND".to_owned()),
+    }));
+
+    let r1 = jalankan_sinkron(&mut db, &pengirim, PemicuSinkron::Berkala, 1_000, 22).unwrap();
+    assert_eq!(r1.status, StatusHasilSinkron::Tertahan);
+    assert_eq!(r1.held_status, Some(StatusTahanSinkron::Quarantined));
+    let jadwal = r1.next_retry_at_ms.expect("wajib ada jadwal backoff");
+
+    // Server sudah melewati perintah ke-1 (tombstone), sehingga last_seq server == 1.
+    pengirim.antre_status(Ok(BalasanStatusServer {
+        device_id: DEVICE_ID,
+        status: StatusPerangkatServer::Active,
+        last_seq: 1,
+        durable_seq: 0,
+    }));
+    // Pastikan sent_seq lokal juga sudah 1 agar batch yang dibaca benar-benar kosong.
+    db.conn()
+        .execute("UPDATE device_state SET sent_seq = 1 WHERE one = 1", [])
+        .unwrap();
+
+    let r2 = jalankan_sinkron(&mut db, &pengirim, PemicuSinkron::Berkala, jadwal, 22).unwrap();
+    assert_eq!(r2.status, StatusHasilSinkron::Selesai);
+    assert_eq!(r2.held_status, None);
+    assert_eq!(pengirim.daftar_kirim(), vec![1]);
+
+    let lokal = baca_status_sinkron_lokal(db.conn()).unwrap();
+    assert_eq!(lokal.held_status, None);
+    assert_eq!(lokal.last_error_code, None);
+    assert_eq!(lokal.retry_count, 0);
+    assert_eq!(lokal.next_retry_at_ms, None);
+    // Penjualan lokal tetap aman karena durable_seq == 0.
+    assert_eq!(hitung_baris_command(&db), 1);
+}

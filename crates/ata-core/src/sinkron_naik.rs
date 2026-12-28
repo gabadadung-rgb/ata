@@ -608,8 +608,10 @@ pub fn siapkan_tanya_status(
         }));
     }
 
-    // Untuk pemicu berkala, jangan membanjiri server jika belum lewat interval.
+    // Untuk pemicu berkala normal (tidak sedang tertahan), jangan membanjiri server
+    // jika belum lewat interval. Saat sedang tertahan, jadwal ditentukan oleh backoff.
     if pemicu == PemicuSinkron::Berkala
+        && awal.held_status.is_none()
         && awal.unsent_count == 0
         && let Some(terakhir) = awal.last_sync_at_ms
         && sekarang_ms < terakhir.saturating_add(INTERVAL_BERKALA_MS)
@@ -716,11 +718,13 @@ pub fn terapkan_status_server_dan_ambil_batch(
         dibuang = dibuang.saturating_add(bersihkan_antrean_aman(conn, durable_seq)?);
     }
 
+    let batch = baca_batch_perintah(conn, sent_seq, BATAS_BATCH_KIRIM)?;
     let sent_i64 = i64::try_from(sent_seq).unwrap_or(i64::MAX);
     let durable_i64 = i64::try_from(durable_seq).unwrap_or(i64::MAX);
-    if awal.held_status.is_some() {
-        // Saat sebelumnya tertahan, jangan reset retry_count/held_status sebelum minimal
-        // satu perintah benar-benar diterima server (BUG-0059: cegah reset backoff ke 2s).
+    if awal.held_status.is_some() && !batch.is_empty() {
+        // Saat sebelumnya tertahan dan masih ada perintah yang akan dikirim, jangan reset
+        // retry_count/held_status sebelum minimal satu perintah benar-benar diterima server
+        // (BUG-0059: cegah reset backoff ke 2s bila penolakan masih terjadi).
         conn.execute(
             "UPDATE device_state
              SET sent_seq = ?1,
@@ -730,6 +734,8 @@ pub fn terapkan_status_server_dan_ambil_batch(
             (sent_i64, durable_i64, sekarang_ms),
         )?;
     } else {
+        // Aman dibersihkan bila status normal atau tanya_status Active dan batch sudah kosong
+        // (perangkat sudah aktif kembali / perintah tertahan sudah dilewati di server).
         conn.execute(
             "UPDATE device_state
              SET sent_seq = ?1,
@@ -744,7 +750,6 @@ pub fn terapkan_status_server_dan_ambil_batch(
         )?;
     }
 
-    let batch = baca_batch_perintah(conn, sent_seq, BATAS_BATCH_KIRIM)?;
     Ok(HasilTerapkanStatus::Lanjut {
         kemajuan: KemajuanKirimBatch {
             sent_seq,
