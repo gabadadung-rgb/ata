@@ -36,7 +36,8 @@ cat /proc/sys/kernel/random/uuid
 Simpan nilai baru ini pada variabel lingkungan `ATA_RESTORE_EPOCH` di konfigurasi layanan server (di luar backup PostgreSQL).
 - **Jangan** menyimpan `ATA_RESTORE_EPOCH` di dalam database.
 - **Jangan** memakai ulang nilai lama.
-- Jika nilai ini kosong atau rusak, `ata-server` sengaja **menolak menyala** (*fail-closed*) agar tidak terjadi kesalahan diam-diam.
+- Nilai wajib **UUID v4** (versi 4). UUID versi lain (misalnya v1/v7) maupun UUID nol (`00000000-...`) ditolak saat startup.
+- Jika nilai ini kosong, bukan UUID v4, atau database berasal dari backup sebelum migrasi `0010` (tabel `sync_restore_epoch` belum ada), `ata-server` sengaja **menolak menyala** (*fail-closed*) agar tidak terjadi kesalahan diam-diam.
 
 ### 4. Nyalakan Server dan Pastikan Sehat
 Nyalakan `ata-server`, lalu periksa:

@@ -81,5 +81,9 @@ required-features = ["pg-tests"]
 name = "uji_gangguan_pg"
 required-features = ["pg-tests"]
 
+[[test]]
+name = "restore_epoch_pg"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true

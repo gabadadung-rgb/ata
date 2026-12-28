@@ -446,4 +446,65 @@ COMMIT;
 SQL
 lolos_cek "ata_maint dapat menjalankan ata_ensure_partitions dengan SECURITY DEFINER"
 
+echo "==> [uji PG19] 13. Cek tabel global sync_restore_epoch dan sync_change_log.change_token (migrasi 0010 / RFC-0017)..."
+# Pastikan tabel global ini SENGAJA tanpa kolom tenant_id (tidak menyimpan data tenant).
+cek_kolom_tenant_epoch="$(psql_admin_raw -c "
+  SELECT count(*)
+  FROM information_schema.columns
+  WHERE table_schema = 'public'
+    AND table_name = 'sync_restore_epoch'
+    AND column_name = 'tenant_id';
+")"
+if [[ "${cek_kolom_tenant_epoch}" != "0" ]]; then
+  gagal_cek "sync_restore_epoch adalah tabel global tanpa data tenant dan tidak boleh memiliki tenant_id"
+fi
+
+cek_kolom_token="$(psql_admin_raw -c "
+  SELECT data_type || '|' || is_nullable
+  FROM information_schema.columns
+  WHERE table_schema = 'public'
+    AND table_name = 'sync_change_log'
+    AND column_name = 'change_token';
+")"
+if [[ "${cek_kolom_token}" != "uuid|NO" ]]; then
+  gagal_cek "sync_change_log.change_token harus bertipe uuid NOT NULL (dapat: '${cek_kolom_token}')"
+fi
+
+harus_gagal_sql "sync_restore_epoch menolak baris kedua (one = 2)" "
+  INSERT INTO sync_restore_epoch (one, restore_epoch) VALUES (2, gen_random_uuid());
+"
+
+harus_gagal_sql "ata_app ditolak DELETE pada sync_restore_epoch" "
+  BEGIN;
+  SET LOCAL ROLE ata_app;
+  DELETE FROM sync_restore_epoch;
+  COMMIT;
+"
+
+harus_gagal_sql "ata_app ditolak UPDATE pada sync_change_log" "
+  BEGIN;
+  SET LOCAL ROLE ata_app;
+  SET LOCAL app.tenant_id = '${TENANT_A}';
+  UPDATE sync_change_log SET change_token = gen_random_uuid();
+  COMMIT;
+"
+
+harus_gagal_sql "ata_app ditolak DELETE pada sync_change_log" "
+  BEGIN;
+  SET LOCAL ROLE ata_app;
+  SET LOCAL app.tenant_id = '${TENANT_A}';
+  DELETE FROM sync_change_log;
+  COMMIT;
+"
+
+# Pastikan aturan RLS tenant_only pada tabel sync_change_log tetap aktif dan fail-closed.
+harus_gagal_sql "ata_app tanpa SET LOCAL app.tenant_id tetap ditolak membaca sync_change_log" "
+  BEGIN;
+  SET LOCAL ROLE ata_app;
+  SELECT count(*) FROM sync_change_log;
+  COMMIT;
+"
+
+lolos_cek "sync_restore_epoch (global satu baris) dan sync_change_log.change_token sesuai aturan RFC-0017 tanpa melonggarkan RLS tenant"
+
 echo "==> SEMUA TES SKEMA POSTGRESQL 19 HIJAU"

@@ -19,7 +19,7 @@ use rusqlite::Connection;
 static SQLCIPHER_SUDAH_SIAP: Mutex<bool> = Mutex::new(false);
 
 /// Versi skema terbaru yang didukung oleh versi `ata-core` ini.
-pub const VERSI_SKEMA_TERBARU: u32 = 7;
+pub const VERSI_SKEMA_TERBARU: u32 = 8;
 
 /// Daftar migrasi berversi yang wajib berurutan mulai dari versi 1.
 const DAFTAR_MIGRASI: &[(u32, &str)] = &[
@@ -39,6 +39,10 @@ const DAFTAR_MIGRASI: &[(u32, &str)] = &[
     ),
     (6, include_str!("../migrations/0006_status_sinkron.sql")),
     (7, include_str!("../migrations/0007_initial_sync_done.sql")),
+    (
+        8,
+        include_str!("../migrations/0008_restore_epoch_dan_staging.sql"),
+    ),
 ];
 
 /// Kunci enkripsi mentah 32 byte (256-bit) untuk SQLCipher.
@@ -401,6 +405,11 @@ mod tests {
             "sale",
             "sale_line",
             "stock_local",
+            "sync_staging_barcode",
+            "sync_staging_price",
+            "sync_staging_product",
+            "sync_staging_role",
+            "sync_staging_user",
         ];
 
         let mut stmt = db

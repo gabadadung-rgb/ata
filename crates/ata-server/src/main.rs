@@ -3,6 +3,7 @@
 //! Variabel lingkungan yang dibutuhkan:
 //! - `ATA_DATABASE_URL`: URL koneksi PostgreSQL (wajib memakai peran `ata_app`)
 //! - `ATA_MAINT_DATABASE_URL`: URL koneksi PostgreSQL akun `ata_maint_worker` (wajib, kecuali `ATA_DISABLE_PARTITION_SCHEDULER=1` khusus dev/tes)
+//! - `ATA_RESTORE_EPOCH`: UUID v4 acak di luar backup PostgreSQL (wajib; ganti setiap kali database dipulihkan dari backup)
 //! - `ATA_TLS_CERT_PATH`: path file sertifikat TLS PEM
 //! - `ATA_TLS_KEY_PATH`: path file kunci privat TLS PEM
 //! - `ATA_BIND_ADDR`: alamat listen (bawaan `127.0.0.1:8443`)
@@ -11,6 +12,7 @@ use ata_server::handler::buat_router;
 use ata_server::partisi::{
     KonfigPartisi, baca_konfig_partisi, jalankan_penjadwal_partisi, pastikan_partisi_rutin,
 };
+use ata_server::restore_epoch::{baca_restore_epoch, periksa_dan_sinkronkan_restore_epoch};
 use ata_server::store::StorePg;
 use axum_server::tls_rustls::RustlsConfig;
 use deadpool_postgres::{Config, Runtime};
@@ -33,6 +35,9 @@ async fn main() -> ExitCode {
 async fn jalankan() -> Result<(), String> {
     let db_url = env::var("ATA_DATABASE_URL")
         .map_err(|_| "variabel ATA_DATABASE_URL wajib diisi".to_owned())?;
+    let restore_epoch_raw = env::var("ATA_RESTORE_EPOCH").ok();
+    let restore_epoch =
+        baca_restore_epoch(restore_epoch_raw.as_deref()).map_err(|e| e.to_string())?;
     let maint_url = env::var("ATA_MAINT_DATABASE_URL").ok();
     let disable_sched = env::var("ATA_DISABLE_PARTITION_SCHEDULER").ok();
     let konfig_partisi = baca_konfig_partisi(maint_url.as_deref(), disable_sched.as_deref())
@@ -76,6 +81,25 @@ async fn jalankan() -> Result<(), String> {
     let pool = cfg
         .create_pool(Some(Runtime::Tokio1), NoTls)
         .map_err(|e| format!("gagal membuat pool PostgreSQL: {e}"))?;
+
+    // Periksa dan sinkronkan ATA_RESTORE_EPOCH SEBELUM server menerima kiriman HTTP.
+    let hasil_epoch = periksa_dan_sinkronkan_restore_epoch(&pool, restore_epoch)
+        .await
+        .map_err(|e| e.to_string())?;
+    if let Some(peringatan) = hasil_epoch.peringatan {
+        eprintln!("{peringatan}");
+    }
+    if hasil_epoch.diperbarui {
+        println!(
+            "ata-server: ATA_RESTORE_EPOCH baru dicatat aktif ({})",
+            hasil_epoch.epoch_aktif
+        );
+    } else {
+        println!(
+            "ata-server: ATA_RESTORE_EPOCH cocok ({})",
+            hasil_epoch.epoch_aktif
+        );
+    }
 
     let tls_config = RustlsConfig::from_pem_file(&cert_path, &key_path)
         .await

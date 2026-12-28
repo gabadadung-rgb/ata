@@ -101,6 +101,8 @@ fn buat_amplop_bytes(
         has_more,
         changes,
         generated_at_ms: 1_700_000_000_000,
+        restore_epoch: Vec::new(),
+        last_change_token: Vec::new(),
     };
     bungkus_paket_online(&paket)
         .map(|a| a.encode_to_vec())
@@ -231,7 +233,7 @@ fn database_lama_versi_6_tetap_bisa_login_dan_jual_sesudah_migrasi_0007() -> Res
     let db_path = dir.path().join("lama.db");
     buat_db_versi_6_lama(&db_path)?;
 
-    assert_eq!(VERSI_SKEMA_TERBARU, 7);
+    const { assert!(VERSI_SKEMA_TERBARU >= 7) };
     let kunci = KunciDb::dari_bytes(KUNCI_UJI);
     let mesin = MesinKasir::buka(
         &db_path,

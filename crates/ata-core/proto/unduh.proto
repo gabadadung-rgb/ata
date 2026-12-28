@@ -39,6 +39,8 @@ message DownlinkPacket {
   bool has_more = 5;                 // true jika masih ada halaman berikutnya
   int64 generated_at_ms = 6;         // UTC milidetik saat paket dibuat
   repeated DownlinkChange changes = 7;
+  bytes restore_epoch = 8;           // 16 byte UUID generasi database server (diisi di PR 3)
+  bytes last_change_token = 9;       // 16 byte UUID tanda acak baris terakhir paket (diisi di PR 3)
 }
 
 // Satu baris perubahan terurut per tenant.
