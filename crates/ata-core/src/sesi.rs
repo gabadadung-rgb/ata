@@ -612,8 +612,9 @@ pub fn tutup_kasir(
         .conn_mut()
         .transaction_with_behavior(TransactionBehavior::Immediate)?;
 
-    pastikan_pengguna_aktif(&tx, &input.actor_user_id)?;
-    let (session_id, business_date, opening_cash) = baca_sesi_terbuka(&tx)?;
+    let (session_id, business_date, opening_cash, pemilik_shift) =
+        baca_sesi_terbuka_dengan_pemilik(&tx)?;
+    pastikan_pengguna_aktif_atau_pemilik_shift(&tx, &input.actor_user_id, &pemilik_shift)?;
 
     let total_penjualan: i64 = tx.query_row(
         "SELECT COALESCE(SUM(total), 0) FROM sale WHERE session_id = ?1",
@@ -724,26 +725,56 @@ pub(crate) fn pastikan_pengguna_aktif(
     Peran::dari_str_baku(&role_str).ok_or(ErrorSesi::PeranTidakDikenal(role_str))
 }
 
-pub(crate) fn baca_sesi_terbuka(
+fn pastikan_pengguna_aktif_atau_pemilik_shift(
     tx: &Transaction<'_>,
-) -> Result<([u8; PANJANG_ID], u32, i64), ErrorSesi> {
-    let baris: Option<(Vec<u8>, i64, i64)> = tx
+    actor_user_id: &[u8; PANJANG_ID],
+    pemilik_shift: &[u8; PANJANG_ID],
+) -> Result<Peran, ErrorSesi> {
+    let baris: Option<(String, i64)> = tx
         .query_row(
-            "SELECT session_id, business_date, opening_cash
-             FROM cash_session WHERE closed_at IS NULL LIMIT 1",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            "SELECT role, active FROM app_user WHERE user_id = ?1",
+            [&actor_user_id[..]],
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
 
-    let Some((session_vec, business_date_i64, opening_cash)) = baris else {
+    let Some((role_str, active)) = baris else {
+        return Err(ErrorSesi::PenggunaTidakDitemukan);
+    };
+    if active == 0 && actor_user_id != pemilik_shift {
+        return Err(ErrorSesi::AkunNonaktif);
+    }
+    Peran::dari_str_baku(&role_str).ok_or(ErrorSesi::PeranTidakDikenal(role_str))
+}
+
+pub(crate) fn baca_sesi_terbuka(
+    tx: &Transaction<'_>,
+) -> Result<([u8; PANJANG_ID], u32, i64), ErrorSesi> {
+    let (session_id, business_date, opening_cash, _) = baca_sesi_terbuka_dengan_pemilik(tx)?;
+    Ok((session_id, business_date, opening_cash))
+}
+
+fn baca_sesi_terbuka_dengan_pemilik(
+    tx: &Transaction<'_>,
+) -> Result<([u8; PANJANG_ID], u32, i64, [u8; PANJANG_ID]), ErrorSesi> {
+    let baris: Option<(Vec<u8>, i64, i64, Vec<u8>)> = tx
+        .query_row(
+            "SELECT session_id, business_date, opening_cash, cashier_id
+             FROM cash_session WHERE closed_at IS NULL LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?;
+
+    let Some((session_vec, business_date_i64, opening_cash, cashier_vec)) = baris else {
         return Err(ErrorSesi::TidakAdaSesiTerbuka);
     };
 
     let session_id = slice_ke_16(&session_vec, "session_id")?;
+    let cashier_id = slice_ke_16(&cashier_vec, "cashier_id")?;
     let business_date = u32::try_from(business_date_i64)
         .map_err(|_| ErrorSesi::DataPerangkatRusak("business_date tidak valid".to_owned()))?;
-    Ok((session_id, business_date, opening_cash))
+    Ok((session_id, business_date, opening_cash, cashier_id))
 }
 
 pub(crate) fn baca_device_state(tx: &Transaction<'_>) -> Result<StatePerangkat, ErrorSesi> {
