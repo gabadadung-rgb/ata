@@ -487,6 +487,17 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Keputusan pemilik:** Disetujui untuk diperbaiki langsung pada PR #39.
 - **Status:** Ditutup, diuji pemilik di HP asli.
 
+## BUG-0057: Cursor unduh HP lebih besar dari server sesudah restore membuat perubahan harga/barang terlewat diam-diam
+- **Gejala:** Ketika server dipulihkan dari backup yang lebih lama daripada unduhan terakhir di HP, nomor urut perubahan (`sync_tenant_cursor.last_seq`) di server ikut mundur (misalnya dari `10` ke `5`). Saat pemilik mengubah harga atau menambah barang baru setelah restore, perubahan baru itu mendapat nomor `6, 7, ...`. Ketika HP meminta data dengan `cursor = 10`, server hanya mencari baris dengan `change_seq > 10` sehingga mengembalikan daftar kosong (`changes = []`, `next_cursor = 10`, `has_more = false`). HP menganggapnya `TidakAdaPerubahan` (sukses) sehingga perubahan harga, barang baru, pengguna baru, atau pencabutan peran pada nomor `6..10` **terlewat diam-diam** (dan HP juga tidak tahu bahwa data nomor `6..10` yang sudah ada di HP mungkin tidak lagi sama dengan server).
+- **Lokasi:** `crates/ata-server/src/store.rs` (`ambil_paket_unduh`, baris 2981–3094, query `WHERE tenant_id = $1 AND change_seq > $3`) dan `crates/ata-core/src/sinkron_turun.rs` (`terapkan_paket_unduh`, baris 341–354).
+- **Dampak:** **Tinggi** (setelah server dipulihkan dari backup lama, HP kasir bisa terus memakai harga/barang lama atau tidak menerima pencabutan akses pengguna tanpa peringatan apa pun).
+- **Pilihan perbaikan:**
+  - **(A) Deteksi otomatis dan unduh ulang dari awal (cursor `0`):** Server memeriksa `sync_tenant_cursor.last_seq` milik tenant. Jika `cursor` yang diminta HP **lebih besar** dari `last_seq` server, server mengirim tanda khusus (atau error terstruktur `CURSOR_AHEAD`) supaya HP sadar server baru dipulihkan dari backup, lalu HP otomatis mengulang unduhan dari awal (`cursor = 0`) dan menyamakan data induknya.
+  - **(B) Gunakan penanda generasi/epoch database (`restore_epoch`) + unduh ulang dari awal:** Server menyimpan ID unik/nomor generasi backup di database (dibandingkan dengan yang disimpan di HP). Setiap kali server dipulihkan atau diganti dari backup lain, ID/nomor generasi berubah sehingga HP pasti tahu harus mengunduh ulang dari awal — **bahkan** jika server sudah terlanjur punya perubahan baru yang nomornya melewati cursor HP.
+  - **(C) Penanda manual oleh operator:** Saat memulihkan server dari backup, operator menjalankan alat yang memaksa semua HP mengunduh ulang data induk (paling sederhana, tetapi rawan lupa dijalankan).
+- **Keputusan pemilik:** Menunggu keputusan pemilik.
+- **Status:** Terbuka (tingkat risiko **Tinggi**; ditemukan saat penyusunan rencana tugas `4.3`).
+
 ---
 
 ## Catatan keputusan lain (dibiarkan)

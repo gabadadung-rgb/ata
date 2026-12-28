@@ -159,6 +159,7 @@ jobs:
           cargo test -p ata-server --test bootstrap_toko_pg --features pg-tests -- --nocapture
           cargo test -p ata-server --test kode_daftar_cli_pg --features pg-tests -- --nocapture
           cargo test -p ata-server --test qr_daftar_cli_pg --features pg-tests -- --nocapture
+          cargo test -p ata-server --test uji_gangguan_pg --features pg-tests -- --nocapture
 
   android-debug:
     name: Build Android debug (arm64-v8a)
