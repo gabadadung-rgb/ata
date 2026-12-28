@@ -1,7 +1,13 @@
-# RFC-0017: Penanda Restore Server (`restore_epoch`) dan Unduh Ulang Aman di Kasir (`BUG-0057`)
+# RFC-0017: Penanda Restore Server (`restore_epoch`), Tanda Acak Baris Log, dan Unduh Ulang Aman (`BUG-0057`)
 
-- **Status:** Usulan (menunggu persetujuan pemilik; **belum** ada kode aplikasi yang diubah)
+- **Status:** Revisi 2 (menunggu persetujuan pemilik; **belum** ada kode aplikasi yang diubah)
 - **Tanggal:** 2026-12-28
+- **Keputusan pemilik yang sudah dikunci (dari revisi 1):**
+  - **1A:** Saat unduh ulang berlangsung pada HP yang sudah pernah selesai unduh awal (`initial_sync_done == 1`), kasir **tetap boleh berjualan** memakai katalog terakhir dengan banner peringatan bahasa awam.
+  - **2A:** Server membalas HTTP **`409 Conflict`** dengan JSON terstruktur (`RESYNC_REQUIRED` / `UPDATE_REQUIRED`) saat HP perlu mengunduh ulang atau memperbarui aplikasi.
+  - **3A:** Buat model TLA+ kecil terpisah (`tla/UnduhRestore.tla`) pada PR 1 sebelum mengubah kode `ata-server` dan `ata-core`.
+  - **4B:** Produk lama yang tidak ada di hasil unduh ulang **hanya dinonaktifkan** (`active = 0`), **tidak pernah `DELETE FROM product`**.
+  - **5A:** Penanda `ATA_RESTORE_EPOCH` disimpan sebagai variabel lingkungan (UUID v4 acak di luar backup PostgreSQL) **ditambah** cek `system_identifier` cluster PostgreSQL saat startup bila diizinkan.
 - **Terkait:**
   - `docs/BUG.md` (`BUG-0057`, tingkat risiko **Tinggi**)
   - `docs/Rancangan_Ata_revisi.md` (bagian 6, 8, 12, 13, 14, 15, 17)
@@ -12,10 +18,9 @@
   - `docs/adr/ADR-0031-istilah-bahasa-awam-layar-pengguna.md`
   - `tla/Sinkronisasi.tla` dan `tla/Sinkronisasi.cfg`
   - `crates/ata-core/proto/unduh.proto`
-  - `crates/ata-core/src/sinkron_turun.rs`
-  - `crates/ata-core/src/ui.rs`
+  - `crates/ata-core/src/sinkron_turun.rs`, `crates/ata-core/src/sinkron_naik.rs`, `crates/ata-core/src/ui.rs`
   - `crates/ata-server/src/downlink.rs`, `crates/ata-server/src/handler.rs`, `crates/ata-server/src/store.rs`
-  - `server/migrations/0006_sync_downlink.sql`
+  - `server/migrations/0001_skema_inti.sql`, `server/migrations/0006_sync_downlink.sql`
   - `crates/ata-core/migrations/0001_skema_awal.sql`, `0004_role_assignment.sql`, `0007_initial_sync_done.sql`
 
 ---
@@ -32,260 +37,183 @@ Ketika HP kasir bertanya: *"Ada perubahan baru sesudah halaman 10?"*, kode serve
 
 Akibatnya:
 - Perubahan harga, barang baru, pengguna baru, atau **pencabutan izin kasir** pada nomor `6..10` terlewat diam-diam.
-- Bahkan kalau perubahan baru sudah mencapai halaman **12**, data halaman `6..10` di HP tetap bisa berbeda dengan pusat Ata tanpa satu pun peringatan.
+- Bahkan kalau perubahan baru sudah mencapai halaman **12**, data halaman `6..10` di HP tetap berbeda dengan pusat Ata tanpa satu pun peringatan.
 
-Pada `docs/BUG.md`, pemilik sudah memilih **Pilihan B**: memakai **penanda pemulihan (`restore_epoch`)** agar HP selalu tahu saat pusat Ata baru dipulihkan dari backup, lalu melakukan **unduh ulang data induk dari awal** tanpa mengganggu penjualan dan antrean kirim di HP.
-
----
-
-## Rancangan Pilihan B: `restore_epoch` + Unduh Ulang Bertahap
-
-### 1. Bagaimana penanda PASTI berganti setiap server dipulihkan, dan apa yang terjadi kalau operator lupa?
-
-#### Masalah jebakan utama
-Kalau penanda `restore_epoch` **hanya disimpan di dalam database PostgreSQL**, maka saat database dipulihkan dari backup lama, penanda itu **ikut mundur** ke nilai lama! HP kasir tidak akan melihat perbedaan apa pun.
-
-#### Solusi berlapis yang diusulkan
-1. **Sumber kebenaran penanda berada DI LUAR backup database.**
-   - Server membaca nilai penanda dari konfigurasi luar yang **tidak ikut** dalam backup database (misalnya variabel lingkungan `ATA_RESTORE_EPOCH` atau file state khusus di luar folder data/backup PostgreSQL).
-   - Format nilainya adalah **UUID v4 acak 16 byte** (bukan angka urut `1, 2, 3`), sehingga memulihkan dari backup yang berbeda, dari mesin lain, atau dari lingkungan uji hampir mustahil menghasilkan nilai yang kebetulan sama.
-   - Setiap kali server dinyalakan, nilai luar ini **dicocokkan** dengan nilai yang dicatat pada tabel penanda kecil di database (migrasi server baru `0010_sync_restore_epoch.sql`).
-
-2. **Prosedur pemulihan (skrip restore) wajib membuat penanda baru.**
-   - Saat operator menjalankan prosedur pemulihan server dari backup, skrip pemulihan **selalu** menghasilkan UUID `restore_epoch` baru dan menuliskannya ke konfigurasi luar server sebelum server dihidupkan kembali.
-   - Jadi, selama server dipulihkan lewat skrip/runbook resmi, penanda **pasti** berganti.
-
-3. **Jaring pengaman saat server menyala (*startup guard*) — apa yang terjadi kalau nilai berbeda?**
-   - **Kasus normal (sesudah restore yang benar):** Nilai luar `ATA_RESTORE_EPOCH` **berbeda** dari nilai yang tercatat di tabel `sync_restore_epoch` di database (misalnya backup masih menyimpan UUID lama `A`, sedangkan konfigurasi luar sudah diganti menjadi UUID baru `B`). Server mengetahui bahwa database ini baru dipulihkan, lalu mencatat `B` sebagai epoch aktif baru di database (termasuk jejak waktu dan nilai lama untuk audit).
-   - **Kasus konfigurasi kosong/rusak:** Jika `ATA_RESTORE_EPOCH` kosong atau bukan UUID valid, server **menolak menyala** (*fail-closed*) agar tidak diam-diam melayani HP dengan penanda yang salah.
-   - **Kasus cadangan fisik ke cluster PostgreSQL baru:** Selain `ATA_RESTORE_EPOCH`, server juga dapat membaca identitas sistem cluster PostgreSQL (`system_identifier` dari `pg_control_system()`, bila tersedia/diizinkan). Jika `system_identifier` berubah (misalnya restore fisik ke instalasi PostgreSQL baru hasil `initdb` baru), server **wajib menolak menyala** sampai `ATA_RESTORE_EPOCH` ikut diganti — supaya operator langsung diingatkan bila lupa.
-
-4. **Jaring pengaman kedua — bagaimana kalau operator lupa mengganti `ATA_RESTORE_EPOCH`?**
-   - **Kondisi 1: `cursor` HP masih lebih besar dari `last_seq` server** (misalnya HP di `10`, backup baru sampai `5`).
-     - Server **tetap mendeteksi** ketidakcocokan ini di `GET /v1/sync/downlink` (seperti *fallback* Pilihan A di `BUG-0057`), lalu memaksa HP melakukan unduh ulang dari `cursor = 0`.
-     - Server juga menulis log peringatan tingkat tinggi agar tim Ata segera tahu ada kemungkinan `ATA_RESTORE_EPOCH` lupa diganti.
-   - **Kondisi 2: Restore ke cluster fisik baru (`system_identifier` berbeda).**
-     - *Startup guard* menahan server menyala sampai operator mengganti `ATA_RESTORE_EPOCH`.
-   - **Kondisi 3 (jujur tentang batas matematis):**
-     - Jika operator memulihkan **snapshot/pg_dump ke cluster yang `system_identifier`-nya sama**, **lupa** mengganti `ATA_RESTORE_EPOCH`, **DAN** setelah restore sudah ada perubahan baru yang membuat `last_seq` server melewati `cursor` HP — maka secara teknis **tidak ada data di server maupun di database** yang bisa membuktikan bahwa restore pernah terjadi.
-     - Karena itu, kewajiban memakai skrip pemulihan resmi (yang otomatis membuat UUID baru dan memeriksa ulang konfigurasi) **tidak bisa dihilangkan 100%** oleh kode saja, dan harus dibuktikan lewat latihan pemulihan rutin di tugas `5.5`.
+Pada `docs/BUG.md`, pemilik memilih **Pilihan B** (penanda `restore_epoch` + unduh ulang dari awal). Revisi 2 ini memasukkan keputusan `1A, 2A, 3A, 4B, 5A` serta menjawab tiga tambahan dari pemilik: **(a)** penjualan/kas yang belum `durable` ketika barang/pengguna/perangkat hilang sesudah restore, **(b)** penilaian tanda acak per baris `sync_change_log`, dan **(c)** penyederhanaan tanpa dukungan versi lama.
 
 ---
 
-### 2. Bagaimana unduh ulang membersihkan barang, harga, dan pengguna lama di HP tanpa menyentuh penjualan serta antrean yang belum terkirim?
+## 1. Penanda `restore_epoch` + Tanda Acak per Baris `sync_change_log` (Poin b)
 
-#### Tabel yang TIDAK PERNAH disentuh saat unduh ulang
-Tabel transaksi dan antrean arah naik di SQLite/SQLCipher HP **tidak tersentuh sama sekali**:
-- `command` (jurnal & antrean kirim ke pusat Ata; memiliki trigger pelindung `command_no_update`)
-- `sale` dan `sale_line` (riwayat struk; `sale_line` menyimpan salinan nama & harga saat transaksi dan tidak punya Foreign Key ke `product`)
-- `cash_session` dan `cash_movement` (sesi buka/tutup kasir & mutasi kas)
-- `print_job` dan `bug_report`
-- Kolom identitas & rantai hash pada `device_state`: `tenant_id`, `store_id`, `device_id`, `store_code`, `device_code`, `next_seq`, `head_hash`, `sent_seq`, `durable_seq`.
+### A. Lapisan 1 — `ATA_RESTORE_EPOCH` di luar database (`5A`)
+- Kalau penanda `restore_epoch` **hanya disimpan di dalam database PostgreSQL**, maka saat database dipulihkan dari backup lama, penanda itu **ikut mundur** ke nilai lama.
+- Karena itu, server membaca `ATA_RESTORE_EPOCH` (UUID v4 acak 16 byte) dari variabel lingkungan **di luar** backup database.
+- Saat startup (*startup guard*):
+  - Jika `ATA_RESTORE_EPOCH` kosong atau bukan UUID valid, server **menolak menyala** (*fail-closed*).
+  - Nilai luar dicocokkan dengan tabel penanda di database (migrasi baru `server/migrations/0010_sync_restore_epoch.sql`). Jika berbeda, server mencatat epoch baru tersebut sebagai epoch aktif.
+  - Skrip pemulihan resmi **wajib** membuat UUID `ATA_RESTORE_EPOCH` baru sebelum menyalakan server.
 
-#### Tabel data induk arah turun yang disegarkan
-Hanya 5 tabel ini yang disegarkan dari pusat Ata:
-- `product`
-- `barcode`
-- `price`
-- `app_user`
-- `role_assignment`
+### B. Lapisan 2 — Penilaian usulan tanda acak per baris `sync_change_log` (`change_token`)
+Usulan pemilik: **setiap baris baru di `sync_change_log` diberi tanda acak (UUID v4 16 byte, `change_token`); HP menyimpan tanda perubahan terakhir yang dibacanya (`sync_cursor_token`) dan mengirimkannya setiap kali meminta pembaruan. Bila tidak cocok dengan baris `change_seq` yang sama di server, server meminta HP mengunduh ulang (`409 RESYNC_REQUIRED`).**
 
-#### Kenapa tidak boleh langsung `DELETE FROM product` / `DELETE FROM app_user`?
-Di skema lokal saat ini (`crates/ata-core/migrations/0001_skema_awal.sql`), ada **Foreign Key (keterkaitan tabel)**:
-- `barcode.product_id` → `product`
-- `price.product_id` → `product`
-- `cart_line.product_id` → `product` (barang yang sedang ada di keranjang terbuka/tertahan)
-- `cash_session.cashier_id` → `app_user` (riwayat kasir yang pernah membuka sesi)
+#### Apakah ini menutup kasus operator lupa mengganti `ATA_RESTORE_EPOCH`?
+**Ya — untuk hampir semua kasus nyata, ini jauh lebih kuat daripada `last_seq` saja!**
+- Contoh: sebelum restore, baris `seq = 10` di server punya tanda acak `T_lama`. Setelah restore ke `seq = 5`, perubahan baru `6..10` ditulis ulang dan baris `seq = 10` yang baru mendapat tanda acak **`T_baru`** yang berbeda dari `T_lama`.
+- Walau operator **lupa** mengganti `ATA_RESTORE_EPOCH` **dan** nomor `last_seq` server sudah melewati `10`, saat HP mengirim `(cursor = 10, cursor_token = T_lama)`, server melihat `T_baru != T_lama` → **server langsung membalas `409 RESYNC_REQUIRED`**.
 
-Kalau baris lama di `product` atau `app_user` dihapus paksa, SQLite akan menolak karena melanggar keterkaitan tabel (atau merusak keranjang dan riwayat sesi).
+#### Apa batas jujur dari `change_token`?
+1. **HP dengan `cursor = 0`:** belum punya baris terakhir sehingga tidak ada `cursor_token` yang bisa dicek (tapi aman karena memang mulai dari awal).
+2. **Restore ke titik yang lebih baru daripada `cursor` HP** (mis. HP baru di `5`, server tadinya di `10`, lalu di-restore ke `8`):
+   - Baris `seq = 5` masih sama persis sehingga `T_5` cocok.
+   - Ini **bukan masalah**: HP memang belum pernah membaca `9` atau `10` yang hilang, sehingga saat meminta `> 5` ia langsung menerima `6, 7, 8, 9', 10'` yang sah dari server hasil restore.
+3. **Perubahan manual langsung di tabel `product`/`price`/`app_user` tanpa lewat `sync_change_log`:** karena tidak menulis baris baru di `sync_change_log`, `change_token` tidak ikut berubah. (Aturan kode server tetap mewajibkan semua mutasi data induk melalui helper pencatat `sync_change_log`.)
+4. **Restore exact ke snapshot yang persis sama dengan `cursor` HP** (tidak ada perubahan yang menyimpang): `T_10` cocok dan data memang sama persis.
 
-#### Perbandingan cara membersihkan data lama
-| Pilihan | Cara kerja | Untung | Rugi |
+#### Apakah cek `system_identifier` PostgreSQL masih perlu?
+**Tetap berguna sebagai pengaman tambahan yang murah, tetapi bukan lagi penjamin utama.**
+- *Kapan membantu:* jika database dipulihkan secara fisik ke instalasi cluster PostgreSQL baru (`initdb` baru), `system_identifier` berubah sehingga *startup guard* langsung menolak menyala dan mengingatkan operator untuk memutar `ATA_RESTORE_EPOCH`.
+- *Kapan tidak berubah:* restore `pg_dump` ke cluster yang sama atau snapshot VM yang sama tidak mengubah `system_identifier` — di sinilah `ATA_RESTORE_EPOCH` + `change_token` bekerja penuh.
+- *Kesimpulan:* Dengan keputusan **5A**, kita tetap mempertahankan cek `system_identifier` (jika diizinkan oleh hak akses PostgreSQL), **dan** menambahkan `change_token` acak 16 byte per baris `sync_change_log`. Keduanya saling melengkapi dengan biaya sangat kecil (1 kolom UUID di `sync_change_log`, 1 kolom BLOB 16 byte di `device_state`, dan 1 field baru di `DownlinkPacket`).
+
+---
+
+## 2. Penjualan & Kas yang Belum `durable` Saat Barang, Pengguna, atau Perangkat Hilang Sesudah Restore (Poin a)
+
+### Hasil pemeriksaan langsung pada kode saat ini
+Saya memeriksa `server/migrations/0001_skema_inti.sql`, `crates/ata-server/src/store.rs`, dan `crates/ata-core/src/sinkron_naik.rs`:
+
+| Yang hilang sesudah restore | Constraint di server (`0001_skema_inti.sql`) | Perilaku server saat ini (`store.rs`) | Apakah antrean HP macet? (`sinkron_naik.rs`) |
 |---|---|---|---|
-| **Hapus langsung saat mulai unduh ulang** | Kosongkan `product`, `barcode`, `price`, `app_user`, `role_assignment`, lalu unduh dari halaman 1 | Lebih sedikit tabel sementara | **Bahaya:** kalau internet putus di tengah, katalog HP kosong dan kasir tidak bisa melayani pembeli |
-| **Tampung dulu lalu tukar sekaligus (*staging + atomic swap*) — Saran** | Semua halaman dari `cursor = 0` sampai `has_more = false` ditampung di tabel sementara (`sync_staging_*`). Begitu lengkap, ditukar dalam **satu transaksi `BEGIN IMMEDIATE`** | Data lama tetap aman & utuh jika internet putus; tidak pernah ada katalog setengah jadi; `command` dan `sale` tidak disentuh | Membutuhkan tabel sementara tambahan (kecil karena hanya data induk) dan sedikit ruang disk ekstra selama unduh ulang |
+| **Barang (`product_id`)** yang dibuat sesudah titik backup, lalu terjual di HP | `sale_line` **punya FK** `sale_line_tenant_id_product_id_fkey` ke `product` (baris 195) | Mengembalikan `ErrorDomain::Permanen("FK_PRODUCT_NOT_FOUND")` (baris 1186) → menulis ke `quarantined_command` **tanpa memajukan `device.last_seq`** (baris 631–641) → membalas `422 QUARANTINED` | **YA, MACET.** `sinkron_naik.rs:875–885` menyimpan `StatusTahanSinkron::Quarantined` lalu berhenti. Perintah itu dan semua penjualan sesudahnya tertahan di HP. |
+| **Pengguna (`cashier_id` / `approved_by`)** yang dibuat sesudah titik backup | `cash_session.cashier_id`, `sale.cashier_id`, dan `sale.approved_by` **TIDAK punya FK** ke `app_user` (baris 144, 161–162, 175) | Tidak gagal FK | **TIDAK macet.** Penjualan/sesi tetap masuk server dengan UUID pengguna tersebut. *(Risiko laporan: nama pengguna tidak ditemukan di master sampai dipulihkan/ditambahkan kembali.)* |
+| **Perangkat (`device_id`)** yang didaftarkan sesudah titik backup | `command_log`, `cash_session`, dan `sale` **punya FK** ke `device` (baris 130, 144, 174) | Baris `device` tidak ditemukan (`store.rs:336–341`) → membalas `DEVICE_REJECTED` dengan `last_seq = 0` | **YA, MACET.** `sinkron_naik.rs:686` dan `888–897` menyimpan `StatusTahanSinkron::DeviceRejected` lalu berhenti. Semua penjualan HP tertahan. |
 
-#### Rincian langkah *staging + atomic swap* ("Tandai & Sapu")
-1. Saat mendeteksi `restore_epoch` berubah (atau sinyal `RESYNC_REQUIRED` / `cursor > last_seq`), HP **tidak menghapus** data aktif.
-2. HP menyimpan status persisten unduh ulang di `device_state` (migrasi lokal baru `0008_restore_epoch_dan_staging.sql`):
-   - `server_restore_epoch` (BLOB 16 byte, epoch terakhir yang sudah diterapkan penuh)
+**Kabar baik soal kehilangan data:** Pada ketiga kasus di atas, karena `durable_seq` di HP **tidak maju** melewati perintah yang ditolak/dikarantina, fungsi `bersihkan_antrean_aman` (`sinkron_naik.rs:365`) **tidak pernah menghapus** baris `command` tersebut dari HP. Penjualan **tidak hilang**, tetapi antrean kirim **berhenti** sampai masalah di server diselesaikan.
+
+### Pilihan penyelesaian (penjualan tidak boleh hilang)
+1. **Untuk `FK_PRODUCT_NOT_FOUND` (barang hilang sesudah restore):**
+   - **Pilihan a1 (Saran — paling aman untuk akuntansi):** Server tetap **menolak** memasukkan `sale_line` yatim ke tabel penjualan resmi, **tetapi** `quarantined_command` sudah menyimpan seluruh byte perintah penjualan (termasuk nama/harga). Setelah restore, pemilik/operator memulihkan atau membuat ulang `product_id` yang hilang (atau memakai alat pemulihan *placeholder* produk nonaktif `active = 0` bertanda `"Perlu ditinjau"`), lalu antrean HP otomatis jalan lagi saat dicoba ulang.
+     - *Untung:* Integritas FK `sale_line` tetap utuh; penjualan tidak hilang; jurnal akuntansi tetap seimbang; tidak ada barang "hantu" dibuat diam-diam tanpa jejak audit.
+     - *Rugi:* Selama produk belum dipulihkan, antrean HP tetap macet (menunggu tindakan tim Ata/pemilik).
+   - **Pilihan a2:** Server otomatis membuat produk *placeholder* nonaktif (`active = 0`, SKU `"PULIH-<id>"`, ditandai flag tinjau pemilik) saat `FK_PRODUCT_NOT_FOUND` terjadi sesudah restore, lalu langsung menerima penjualan.
+     - *Untung:* Antrean HP tidak pernah macet.
+     - *Rugi:* Mengubah data master `product` otomatis dari jalur terima perintah penjualan; berisiko salah kategori/HPP jika tidak segera ditinjau pemilik.
+2. **Untuk `DEVICE_REJECTED` (perangkat hilang sesudah restore):**
+   - Karena perangkat tersebut memang sah milik tenant sebelum server rusak, cara paling aman adalah **alat/prosedur pemulihan tim Ata** yang mendaftarkan kembali `device_id` lama dari data HP (atau dari audit backup pendaftaran) sehingga antrean HP langsung bisa dikirim ulang **tanpa mengganti `device_id`** untuk transaksi yang sudah terjadi sebelum restore. *(Sesuai `docs/Rancangan_Ata_revisi.md` bagian 6, penjualan baru sesudah pemulihan lokal tetap harus mengikuti aturan `draining` / `device_id` baru saat tugas `5.1` dikerjakan.)*
+3. **Untuk `cashier_id` / `approved_by` tidak dikenal di `app_user`:**
+   - Karena tidak memacetkan antrean, cukup dicatat peringatan di server agar tim Ata/pemilik bisa memulihkan nama pengguna tersebut di master (untuk tampilan laporan).
+
+*Catatan jujur:* Celah antrean macet akibat `FK_PRODUCT_NOT_FOUND` dan `DEVICE_REJECTED` pasca-restore **tidak diselesaikan langsung oleh `restore_epoch`**, melainkan perlu keputusan terpisah (di atas) sebelum atau saat pengerjaan alat pemulihan server di tugas `5.5`.
+
+---
+
+## 3. Unduh Ulang Aman di HP (`4B`: Hanya Nonaktifkan, Tidak Pernah Hapus Produk)
+
+### Tabel yang TIDAK PERNAH disentuh
+- `command` (jurnal & antrean kirim naik; dijaga trigger `command_no_update`)
+- `sale`, `sale_line`, `cash_session`, `cash_movement`, `print_job`, `bug_report`
+- Kolom identitas & rantai hash di `device_state`: `tenant_id`, `store_id`, `device_id`, `store_code`, `device_code`, `next_seq`, `head_hash`, `sent_seq`, `durable_seq`.
+
+### Mekanisme *staging + atomic swap* (sesuai `4B`)
+1. Saat server membalas `409 RESYNC_REQUIRED`, HP **tidak menghapus** data aktif.
+2. HP menyimpan state persisten di `device_state` (migrasi lokal baru `crates/ata-core/migrations/0008_restore_epoch_dan_staging.sql`):
+   - `server_restore_epoch` (BLOB 16 byte)
+   - `sync_cursor_token` (BLOB 16 byte, NULL jika `sync_cursor = 0`)
    - `resync_target_epoch` (BLOB 16 byte, NULL jika tidak sedang unduh ulang)
-   - `resync_cursor` (INTEGER, posisi halaman staging terakhir yang berhasil disimpan)
-3. Tabel sementara `sync_staging_product`, `sync_staging_barcode`, `sync_staging_price`, `sync_staging_user`, dan `sync_staging_role` dikosongkan lalu diisi halaman demi halaman dari `cursor = 0` sampai `has_more = false`.
-   - Setiap halaman tetap melewati validasi yang sama seperti unduhan biasa (`ADR-0020`): hash BLAKE3, batas ukuran 1 MiB, batas jumlah perubahan, kecocokan `tenant_id`/`store_id`, urutan `change_seq`, dan **tanpa harga beli** (`BUG-0007`).
-   - Perubahan `UPSERT` dan `DELETE` (tombstone) diterapkan ke tabel `sync_staging_*`, **bukan** ke tabel aktif.
-4. Begitu halaman terakhir (`has_more = false`) masuk dan seluruh halaman untuk `resync_target_epoch` selesai, HP menjalankan **satu transaksi `BEGIN IMMEDIATE`**:
-   - **`barcode`:** hapus seluruh baris lama, salin semua baris dari `sync_staging_barcode`.
-   - **`price`:** hapus seluruh baris lama, salin semua baris dari `sync_staging_price`.
-   - **`role_assignment`:** hapus seluruh baris lama, salin semua baris dari `sync_staging_role`.
-   - **`product`:**
-     - *Upsert* seluruh produk dari `sync_staging_product`.
-     - Untuk produk lama yang **tidak ada** di `sync_staging_product`:
-       - Setel `active = 0` (nonaktif) jika masih dirujuk oleh `cart_line`.
-       - Boleh dihapus dari `product` **hanya** jika tidak dirujuk `cart_line` (dan setelah `barcode`/`price` lama dibersihkan).
-       - Dengan demikian, keranjang yang sedang terbuka tidak rusak secara database, dan barang lama yang hilang di backup pusat tidak bisa dijual baru.
-   - **`app_user`:**
-     - *Upsert* seluruh pengguna dari `sync_staging_user`, sambil **mempertahankan** `failed_tries` dan `locked_until` lokal (sesuai `ADR-0020`, agar kunci keamanan salah PIN tidak ter-reset!).
-     - Untuk pengguna lama yang **tidak ada** di `sync_staging_user`: setel `active = 0` agar FK `cash_session.cashier_id` dan riwayat tutup kasir tetap utuh, namun pengguna tersebut **tidak bisa login lagi**.
-     - Turunkan ulang kolom `app_user.role` dari `role_assignment` yang baru secara deterministik (`owner > manager > supervisor > cashier`, sesuai `ADR-0020`).
+   - `resync_cursor` (INTEGER)
+   - `resync_cursor_token` (BLOB 16 byte)
+3. Seluruh halaman dari `cursor = 0` sampai `has_more = false` disimpan ke 5 tabel sementara:
+   `sync_staging_product`, `sync_staging_barcode`, `sync_staging_price`, `sync_staging_user`, `sync_staging_role`.
+   - Setiap halaman tetap melewati validasi `ADR-0020` (hash BLAKE3, batas 1 MiB, batas jumlah item, kecocokan `tenant_id`/`store_id`, urutan `change_seq`, tanpa harga beli `BUG-0007`).
+4. Begitu halaman terakhir (`has_more = false`) tiba, dalam **satu transaksi `BEGIN IMMEDIATE`**:
+   - **`barcode`:** hapus baris lama, salin semua baris dari `sync_staging_barcode`.
+   - **`price`:** hapus baris lama, salin semua baris dari `sync_staging_price`.
+   - **`role_assignment`:** hapus baris lama, salin semua baris dari `sync_staging_role`.
+   - **`product` (`4B`):** *upsert* semua produk dari `sync_staging_product`. Semua produk lama yang **tidak ada** di `sync_staging_product` disetel **`active = 0` (tidak pernah `DELETE FROM product`)**. Aman terhadap Foreign Key `cart_line` maupun audit lokal.
+   - **`app_user`:** *upsert* semua pengguna dari `sync_staging_user` sambil **mempertahankan** `failed_tries` dan `locked_until` lokal (`ADR-0020`). Pengguna lama yang tidak ada di `sync_staging_user` disetel `active = 0` (aman terhadap FK `cash_session`, dan tidak bisa login lagi). Turunkan ulang `app_user.role` secara deterministik (`owner > manager > supervisor > cashier`).
    - Kosongkan seluruh tabel `sync_staging_*`.
-   - Perbarui `device_state`:
-     - `server_restore_epoch = resync_target_epoch`
-     - `sync_cursor = next_cursor_terakhir`
-     - `resync_target_epoch = NULL`
-     - `resync_cursor = 0`
-     - `initial_sync_done = 1`
-     - `downlink_last_at_ms = sekarang_ms`, reset `downlink_last_error_code = NULL`, `downlink_retry_count = 0`, `downlink_next_retry_at_ms = NULL`.
-   - `COMMIT`. Jika HP mati mendadak sebelum `COMMIT`, SQLite membatalkan seluruh penukaran dan data aktif tetap utuh seperti sebelum penukaran.
+   - Perbarui `device_state`: `server_restore_epoch = resync_target_epoch`, `sync_cursor = next_cursor_terakhir`, `sync_cursor_token = token_baris_terakhir`, bersihkan `resync_target_epoch = NULL`, `resync_cursor = 0`, `resync_cursor_token = NULL`, setel `initial_sync_done = 1`, dan reset error/retry unduh.
+   - `COMMIT` atomik.
 
 ---
 
-### 3. Apa yang terjadi bila unduh ulang terputus di tengah, dan apakah kasir tetap bisa berjualan?
+## 4. Terputus di Tengah & Kebijakan Jualan (`1A`)
 
-#### Bila terputus di tengah (internet putus, aplikasi ditutup, atau HP mati mendadak)
-- Karena halaman 1..N selama unduh ulang hanya ditulis ke tabel `sync_staging_*`, tabel aktif (`product`, `barcode`, `price`, `app_user`, `role_assignment`) **tetap utuh** dan tidak pernah dalam keadaan setengah kosong.
-- Posisi terakhir (`resync_target_epoch`, `resync_cursor`) tersimpan di `device_state` sehingga tidak hilang saat aplikasi ditutup atau HP restart.
-- Ketika internet pulih atau aplikasi dibuka lagi:
-  - Pekerja unduh latar (`crates/ata-core/src/ui.rs`) **melanjutkan** dari `resync_cursor` selama `restore_epoch` server masih sama dengan `resync_target_epoch`.
-  - Jika saat melanjutkan ternyata server **dipulihkan lagi** (epoch server berubah menjadi `C`, berbeda dari `resync_target_epoch = B`), HP langsung membuang isi `sync_staging_*`, mengganti `resync_target_epoch = C`, mereset `resync_cursor = 0`, lalu mulai unduh ulang dari awal untuk epoch `C`.
-  - Percobaan ulang memakai mekanisme *backoff* eksponensial ber-jitter yang sudah ada (`ADR-0027`), tanpa membekukan UI kasir.
-
-#### Apakah kasir tetap bisa berjualan selama unduh ulang berlangsung?
-Ini tergantung kondisi HP:
-- **HP baru didaftarkan (`initial_sync_done == 0`):** Penjualan **tetap ditahan** sampai unduhan awal selesai penuh (sesuai perilaku saat ini di `ADR-0024`/`ADR-0027`). Tidak ada perubahan.
-- **HP sudah selesai unduh awal (`initial_sync_done == 1`) lalu server dipulihkan:** Ada dua pilihan kebijakan untuk pemilik:
-  - **Pilihan A (Saran):** Kasir **tetap boleh berjualan** memakai katalog terakhir di HP sambil unduh ulang berjalan di latar. Di layar muncul pemberitahuan bahasa awam: *"Sedang menyegarkan data barang dari pusat Ata. Beberapa harga mungkin berubah."*
-    - *Untung:* Warung tidak lumpuh saat internet lambat/putus tepat ketika pusat Ata baru dipulihkan.
-    - *Rugi:* Selama unduh ulang belum selesai, ada jendela waktu singkat di mana HP mungkin memakai harga/izin lama (sesuai sifat kasir offline-first).
-  - **Pilihan B:** Tahan penjualan (kembali seperti `initial_sync_done == 0`) sampai unduh ulang selesai penuh.
-    - *Untung:* Mencegah transaksi dengan harga atau izin lama selama masa pemulihan.
-    - *Rugi:* Jika pemulihan terjadi di jam ramai dan internet warung putus, kasir berhenti total sampai unduh ulang tuntas.
-
-*Rekomendasi:* **Pilihan A**, karena sesuai prinsip offline-first Ata (kasir tidak boleh macet hanya karena jaringan/server), dengan banner status yang jujur.
-
-*Catatan penting untuk antrean naik:* Jika sebelum restore HP sempat mengirim transaksi yang nomornya kemudian "mundur" di server akibat restore, perlindungan tidak-hilang di arah naik tetap mengikuti mekanisme `durable_seq` / `last_seq` yang sudah ada di `docs/Rancangan_Ata_teknis.md` bagian 2.4 dan `tla/Sinkronisasi.tla`. Unduh ulang arah turun **tidak** menghapus atau mengubah `command`.
+- Bila koneksi putus, aplikasi ditutup, atau listrik HP mati di tengah halaman staging:
+  - Katalog aktif di HP tetap utuh seperti sebelum unduh ulang.
+  - Pekerja unduh latar melanjutkan dari `resync_cursor` + `resync_cursor_token` saat internet pulih.
+  - Bila di tengah unduh ulang server ternyata **dipulihkan lagi** (`restore_epoch` berubah lagi), staging lama dibuang bersih dan dimulai ulang dari `cursor = 0` untuk epoch terbaru.
+- Kebijakan jualan (**1A**):
+  - Jika `initial_sync_done == 0` (HP baru didaftarkan, belum pernah selesai unduh pertama kali): penjualan tetap ditahan (`ADR-0024` / `ADR-0027`).
+  - Jika `initial_sync_done == 1` lalu server dipulihkan: kasir **tetap boleh berjualan** memakai katalog terakhir di HP, sambil layar menampilkan pemberitahuan awam: *"Sedang menyegarkan data barang dari pusat Ata. Beberapa harga mungkin berubah."*
 
 ---
 
-### 4. Apa yang terjadi pada HP dengan aplikasi versi lama?
+## 5. Penyederhanaan: Tanpa Dukungan Aplikasi Versi Lama (Poin c)
 
-Kode Protobuf saat ini (`crates/ata-core/proto/unduh.proto`) memakai `proto3` dengan `DownlinkEnvelope.format_version = 1`.
+Karena belum ada toko yang memakai aplikasi, **dukungan kompatibilitas mundur (`200 OK` untuk HP tanpa `epoch`) dihapus** agar server lebih sederhana dan tidak ada celah terlewat diam-diam.
 
-**Hal penting yang sering terlewat:**
-Dalam `proto3`, aplikasi versi lama **akan mengabaikan field baru secara diam-diam**. Jadi kalau server hanya menambahkan `bytes restore_epoch = 8;` ke `DownlinkPacket` sambil tetap mengirim `format_version = 1` dan menjawab `200 OK`:
-- HP versi lama akan lolos verifikasi hash dan menerima paket kosong `changes = []`.
-- HP versi lama **tidak membaca** `restore_epoch`.
-- Akibatnya, `BUG-0057` tetap terjadi diam-diam pada HP versi lama!
-
-#### Strategi kompatibilitas yang diusulkan
-1. **Di `crates/ata-core/proto/unduh.proto`:**
-   - Tambahkan field baru yang **tidak mengubah** arti field `1..7`:
-     - `bytes restore_epoch = 8;` pada `DownlinkPacket` (16 byte UUID).
-   - Nomor field lama tidak pernah dipakai ulang (sesuai `docs/Rancangan_Ata_teknis.md` bagian 2.3).
-   - `format_version` tetap `1` agar pembaca proto lama tidak rusak saat mengurai paket normal.
-2. **Di `GET /v1/sync/downlink` (`crates/ata-server/src/downlink.rs` & `handler.rs`):**
-   - Tambahkan query parameter opsional `epoch` (hex/UUID 16 byte) dan `resync` (opsional, untuk menandai permintaan bagian dari unduh ulang).
-   - **Bila HP mengirim `epoch` (aplikasi versi baru):**
-     - Jika `epoch == restore_epoch_server` dan `cursor <= last_seq_server`: jawab normal `200 OK` dengan Protobuf `DownlinkEnvelope` (termasuk field `restore_epoch = 8`).
-     - Jika `epoch != restore_epoch_server` atau `cursor > last_seq_server`: jawab `409 Conflict` dengan JSON kecil terstruktur `{ "code": "RESYNC_REQUIRED", "restore_epoch": "<uuid>", "reason": "EPOCH_CHANGED" | "CURSOR_AHEAD" }`.
-       - Catatan: HP baru langsung memulai/mengulang alur staging dari `cursor = 0` untuk `restore_epoch` tersebut (dan selama permintaan `cursor=0&epoch=<uuid_baru>&resync=1`, server mengirim halaman seperti biasa beserta `restore_epoch` di dalam paket yang di-hash!).
-   - **Bila HP tidak mengirim `epoch` (aplikasi versi lama):**
-     - Jika `cursor <= last_seq_server`: server **tetap melayani** `200 OK` seperti biasa (agar aplikasi lama tidak tiba-tiba mati di jam buka warung). Server mencatat log peringatan bahwa ada perangkat yang belum mengirim `epoch`.
-     - Jika `cursor > last_seq_server`: server mengembalikan `409 Conflict` dengan kode `UPDATE_REQUIRED` (dan pesan awam bahwa aplikasi perlu diperbarui). Aplikasi lama akan menampilkannya sebagai error unduh sementara (`NETWORK_ERROR`/`INVALID_PACKET`) dan **tidak** diam-diam menganggap `TidakAdaPerubahan`!
-   - **Catatan jujur tentang batas HP versi lama:** Apabila operator memulihkan server dari backup **dan** perubahan baru setelah restore sudah melewati `cursor` HP lama (`cursor <= last_seq_server`), HP lama yang tidak mengirim `epoch` tetap tidak bisa dideteksi hanya dari `cursor`. Oleh karena itu, **pembaruan aplikasi wajib** perlu dijadwalkan untuk semua HP kasir sebelum server sungguhan masuk produksi (`5.5`).
+- Di `GET /v1/sync/downlink`:
+  - `epoch` **wajib dikirim** (UUID 16 byte).
+  - `cursor_token` **wajib dikirim** bila `cursor > 0` (UUID 16 byte).
+  - Jika salah satu tidak dikirim atau tidak valid, server membalas HTTP **`409 Conflict`** dengan `{ "code": "UPDATE_REQUIRED" }` (jika parameter hilang) atau `400 Bad Request` (jika format rusak).
+- **Apakah anggapan ini berisiko?**
+  - **Risiko rendah dan tetap aman terhadap kehilangan data.**
+  - Jika ternyata ada 1 HP uji (misalnya HP pemilik sendiri) yang masih memakai APK lama:
+    - HP tersebut **hanya tidak bisa mengunduh** pembaruan barang/harga sampai APK diperbarui.
+    - **Tidak ada data HP yang hilang**, karena jalur kirim naik (`POST /v1/commands`) tidak ditolak oleh perubahan ini dan baris `command` lokal tidak pernah disentuh.
 
 ---
 
-### 5. Apakah perlu model TLA+?
+## 6. Model TLA+ (`3A`)
 
-**Ya, disarankan membuat model TLA+ kecil yang terpisah (`tla/UnduhRestore.tla`).**
+Dibuat model TLA+ kecil terpisah **`tla/UnduhRestore.tla`** + **`tla/UnduhRestore.cfg`** pada **PR 1** (tidak memperbesar `tla/Sinkronisasi.tla` yang memodelkan arah naik).
 
-Alasannya:
-- `tla/Sinkronisasi.tla` yang sudah ada memodelkan **arah naik** (kasir → hub → pusat, 4 perintah, `SafePrune`, `durable_seq`). Menambahkan logika arah turun + restore + staging ke dalam file itu akan memperbesar ruang keadaan dan memperlambat pengecekan model arah naik yang sudah rapi.
-- Celah `BUG-0057` adalah contoh nyata bug **waktu & urutan** (*interleaving* antara backup, restore, perubahan baru pasca-restore, unduh ulang yang terputus di tengah, dan transaksi jualan lokal). Bug jenis ini sangat cocok dibuktikan dengan model TLA+ kecil.
-
-**Apa yang akan diperiksa di `tla/UnduhRestore.tla`?**
-- Variabel kecil: `serverEpoch`, `serverSeq`, `backup`, `clientEpoch`, `clientCursor`, `stagingEpoch`, `stagingCursor`, `clientCatalog`, `localSales`, `outbox`, `epochRotated`.
-- Invarian keselamatan:
-  1. `NoSilentMiss`: jika HP berada dalam kondisi "sinkron dengan server" (tidak sedang `resync`) dan `clientEpoch == serverEpoch`, maka tidak ada perubahan pasca-restore yang terlewat.
-  2. `AtomicCatalog`: katalog aktif di HP tidak pernah berisi setengah dari epoch lama dan setengah dari epoch baru.
-  3. `SalesAndOutboxSafe`: proses unduh ulang atau restore server **tidak pernah** menghapus/mengurangi `localSales` maupun `outbox`.
-  4. `SafeFallbackWhenForgotEpoch`: ketika `epochRotated = FALSE` **dan** `clientCursor > serverSeq`, server tetap memicu unduh ulang.
-- Uji batas asumsi (diharapkan gagal sebagai bukti jujur):
-  - `epochRotated = FALSE` + perubahan baru melewati `clientCursor` → menunjukkan secara eksak bahwa `NoSilentMiss` terlanggar jika operator lupa memutar penanda **dan** `last_seq` sudah menyalip.
+Yang dibuktikan:
+1. `NoSilentMiss`: bila HP tidak sedang `resync` dan `clientEpoch == serverEpoch` serta `clientToken` cocok dengan server, tidak ada perubahan pasca-restore yang terlewat.
+2. `AtomicCatalog`: katalog aktif tidak pernah tercampur setengah epoch lama dan setengah epoch baru.
+3. `SalesAndOutboxSafe`: proses unduh ulang atau restore tidak pernah menghapus/mengurangi penjualan lokal maupun antrean kirim.
+4. `TokenCatchesForgotEpoch`: ketika operator lupa memutar `restore_epoch` (`epochRotated = FALSE`) **dan** perubahan baru melewati `clientCursor`, ketidakcocokan `change_token` tetap memicu unduh ulang.
 
 ---
 
-### 6. Daftar tes dan pembagian PR
+## 7. Daftar Tes & Pembagian PR
 
-#### Pembagian PR (kecil, bertahap, tanpa melanggar kontrak)
+### Pembagian PR (tanpa menambah crate Rust baru; `Cargo.lock` tidak berubah)
 1. **PR 1 — Keputusan & Model Formal (tanpa ubah kode aplikasi):**
-   - `docs/adr/ADR-0033-penanda-restore-epoch.md` (mencatat keputusan pemilik atas RFC-0017).
-   - `tla/UnduhRestore.tla` dan `tla/UnduhRestore.cfg` (jika pemilik menyetujui pembuatan model TLA+).
-   - Draf prosedur pemulihan server (runbook awal: selalu hasilkan UUID `ATA_RESTORE_EPOCH` baru sebelum menyalakan server).
-2. **PR 2 — Protokol & Skema Database (migrasi baru saja, migrasi lama tidak disentuh):**
-   - Tambah field `bytes restore_epoch = 8;` pada `DownlinkPacket` di `crates/ata-core/proto/unduh.proto`.
-   - Migrasi server baru `server/migrations/0010_sync_restore_epoch.sql` (tabel `sync_restore_epoch` untuk mencatat penanda aktif & riwayat pergantian saat startup; tanpa mengubah `0001–0009`).
-   - Migrasi lokal baru `crates/ata-core/migrations/0008_restore_epoch_dan_staging.sql` (kolom `server_restore_epoch`, `resync_target_epoch`, `resync_cursor` di `device_state`, serta 5 tabel `sync_staging_*`; tanpa mengubah `0001–0007`).
-   - Pembacaan `ATA_RESTORE_EPOCH` dan *startup guard* di `ata-server`.
+   - `docs/adr/ADR-0033-penanda-restore-epoch-dan-change-token.md`
+   - `tla/UnduhRestore.tla` dan `tla/UnduhRestore.cfg`
+   - Draf runbook pemulihan server (rotasi `ATA_RESTORE_EPOCH` + catatan penanganan `FK_PRODUCT_NOT_FOUND` & perangkat hilang).
+2. **PR 2 — Proto, Skema Server, Skema Lokal, dan Startup Guard:**
+   - Tambah field opsional `bytes restore_epoch = 8;` dan `bytes last_change_token = 9;` pada `DownlinkPacket` di `crates/ata-core/proto/unduh.proto`.
+   - Migrasi server baru `server/migrations/0010_sync_restore_epoch.sql`: tabel `sync_restore_epoch` + kolom `change_token uuid NOT NULL DEFAULT gen_random_uuid()` pada `sync_change_log` (migrasi `0001–0009` tidak diubah).
+   - Migrasi lokal baru `crates/ata-core/migrations/0008_restore_epoch_dan_staging.sql`: kolom `server_restore_epoch`, `sync_cursor_token`, `resync_target_epoch`, `resync_cursor`, `resync_cursor_token` di `device_state` + 5 tabel `sync_staging_*` (migrasi `0001–0007` tidak diubah).
+   - Pembacaan `ATA_RESTORE_EPOCH` dan cek `system_identifier` saat startup di `ata-server`.
 3. **PR 3 — Server `GET /v1/sync/downlink`:**
-   - Query param opsional `epoch` dan `resync` di `crates/ata-server/src/downlink.rs` & `handler.rs`.
-   - Validasi `epoch != server_epoch` dan *fallback* `cursor > last_seq` → `409 Conflict` (`RESYNC_REQUIRED` untuk klien baru, `UPDATE_REQUIRED` untuk klien lama tanpa `epoch`).
-   - Sertakan `restore_epoch` di setiap `DownlinkPacket` (`crates/ata-server/src/store.rs`).
-   - **Belum** mengubah perilaku aplikasi Android.
-4. **PR 4 — `ata-core` (Staging, Atomic Swap, Lanjut Saat Putus) & Pesan UI:**
-   - Logika `staging` dan penukaran atomik *mark-and-sweep* di `crates/ata-core/src/sinkron_turun.rs`.
-   - Pembaruan pekerja unduh latar di `crates/ata-core/src/ui.rs` (termasuk reset staging bila `restore_epoch` berubah lagi di tengah jalan, serta banner status awam sesuai `ADR-0031`).
-   - Pembaruan adaptor Android untuk meneruskan query `epoch` dan membaca `409 RESYNC_REQUIRED` / `UPDATE_REQUIRED`.
+   - Wajibkan query param `epoch` (dan `cursor_token` bila `cursor > 0`); tanpa itu → `409 UPDATE_REQUIRED`.
+   - Cek `epoch != server_epoch`, `cursor > last_seq`, atau `cursor_token != token_baris_server` → `409 RESYNC_REQUIRED` (JSON terstruktur).
+   - Sertakan `restore_epoch` dan `last_change_token` di setiap `DownlinkPacket`.
+4. **PR 4 — `ata-core` (Staging, Atomic Swap `4B`, Lanjut Saat Putus) & Banner UI (`1A`):**
+   - Implementasi staging & *atomic swap* (`product` hanya `active = 0`, tidak pernah `DELETE`) di `crates/ata-core/src/sinkron_turun.rs`.
+   - Pembaruan pekerja unduh latar di `crates/ata-core/src/ui.rs` + banner peringatan awam (`ADR-0031`).
+   - Adaptor Android meneruskan `epoch` & `cursor_token` serta membaca `409 RESYNC_REQUIRED` / `UPDATE_REQUIRED`.
 5. **PR 5 — Penilaian Adversarial & Penutupan `BUG-0057`:**
-   - Pembaruan `docs/BUG.md` (`BUG-0057` → Ditutup / catatan yang masih ditunda ke `5.5` seperti uji restore server sungguhan).
-   - Verifikasi `./gate.sh penuh` + `pg-tests` hijau di CI.
+   - Perbarui `docs/BUG.md` dan pastikan `./gate.sh penuh` + `pg-tests` hijau di CI.
 
-*Catatan dependensi:* Tidak ada crate/library Rust baru yang diusulkan (`Cargo.lock` tidak berubah).
-
-#### Daftar tes wajib (mencakup 6 area adversarial `ADR-0018`)
-1. **Keamanan:**
-   - Paket unduh ulang (`resync`) tetap **tidak mengandung** `unit_cost`, `avg_cost`, atau `opening_unit_cost` (`BUG-0007`).
-   - Nilai `failed_tries` dan `locked_until` pada `app_user` **tetap bertahan** sesudah *atomic swap*.
-   - Pengguna yang dicabut/hilang dari backup pusat berubah menjadi `active = 0` sehingga **tidak bisa login** lagi sesudah *atomic swap*.
-   - Startup server **menolak menyala** jika `ATA_RESTORE_EPOCH` kosong atau bukan UUID valid.
-   - `sync_restore_epoch` tidak membocorkan data lintas tenant.
-2. **Kondisi balap / paralel:**
-   - Restore kedua terjadi **di tengah** unduh ulang halaman 3 dari 6: staging lama dibuang bersih, unduh ulang dimulai lagi dari `cursor = 0` untuk epoch terbaru.
-   - Kasir menyimpan penjualan (`command` + `sale`) bersamaan dengan pekerja unduh latar menulis staging dan saat *atomic swap*: tidak ada *deadlock*, transaksi penjualan tidak hilang, `next_seq`/`head_hash`/`sent_seq`/`durable_seq` tidak berubah.
-   - Dua permintaan unduh ulang bersamaan dari pekerja latar tetap *single-flight*.
-3. **Masukan rusak / ekstrem:**
-   - `epoch` pada query HTTP bukan UUID valid → `400 Bad Request`.
-   - `restore_epoch` di dalam `DownlinkPacket` berubah di tengah halaman (beda dengan `resync_target_epoch`) → ditolak dan staging diulang bersih.
-   - Produk lama yang masih ada di `cart_line` (keranjang terbuka) saat hilang di backup pusat → disetel `active = 0`, tidak menyebabkan error Foreign Key saat *atomic swap*.
-   - Kasir lama yang masih dirujuk `cash_session` → disetel `active = 0`, tidak merusak riwayat tutup kasir.
-   - HP versi lama tanpa query `epoch`: jika `cursor <= last_seq` tetap dilayani `200 OK`; jika `cursor > last_seq` ditolak `409 UPDATE_REQUIRED` (tidak diam-diam sukses).
-4. **Isolasi tenant:**
-   - Unduh ulang tenant A tidak pernah menghapus, mengubah, atau membaca baris tenant B di `sync_change_log` maupun `sync_restore_epoch`.
-   - Paket dengan `tenant_id`/`store_id` salah saat mode staging ditolak dan tidak merusak staging maupun data aktif.
-5. **Batas memori & beban:**
-   - Unduh ulang dengan banyak halaman (`has_more = true` berulang melewati batas `MAKS_HALAMAN_PER_GELOMBANG_UNDUH = 50` halaman) tetap melanjutkan otomatis sampai tuntas tanpa melebihi batas 1 MiB per paket.
-   - Putus koneksi / *kill* paksa di tengah staging dan tepat sebelum `COMMIT` *atomic swap*: data aktif tetap utuh, `resync_cursor` melanjutkan dari halaman terakhir yang tersimpan.
-6. **Hal yang belum teruji (dicatat jujur sampai tugas `5.5`):**
-   - Latihan pemulihan server PostgreSQL sungguhan (restore snapshot VM/backup di hosting produksi) dan verifikasi skrip rotasi `ATA_RESTORE_EPOCH`.
-   - Uji fisik pada HP Android asli saat koneksi terputus-putus di tengah unduh ulang.
+### Daftar tes wajib (6 area adversarial `ADR-0018`)
+1. **Keamanan:** anti-bocor `unit_cost`/`avg_cost` saat resync (`BUG-0007`); `failed_tries`/`locked_until` bertahan sesudah *atomic swap*; pengguna hilang menjadi `active = 0` dan gagal login; server menolak startup bila `ATA_RESTORE_EPOCH` kosong/rusak; `sync_restore_epoch` tidak bocor lintas tenant.
+2. **Kondisi balap / paralel:** restore kedua terjadi di tengah staging halaman 3 dari 6 (staging diulang bersih dari 0); kasir jualan (`command` + `sale`) bersamaan dengan penulisan staging dan *atomic swap* (tanpa deadlock, rantai hash tidak berubah); dua permintaan unduh ulang tetap *single-flight*.
+3. **Masukan rusak / ekstrem:** `epoch` atau `cursor_token` bukan UUID valid → `400`; `epoch` atau `cursor_token` hilang → `409 UPDATE_REQUIRED`; `cursor_token` tidak cocok walau `ATA_RESTORE_EPOCH` **sengaja tidak diganti** → tetap `409 RESYNC_REQUIRED`; produk lama di `cart_line` tetap `active = 0` (tidak pernah di-`DELETE`); kasir lama di `cash_session` tetap `active = 0`.
+4. **Isolasi tenant:** unduh ulang tenant A tidak pernah membaca atau memengaruhi `sync_change_log` / `sync_restore_epoch` tenant B.
+5. **Batas memori & beban:** unduh ulang > 50 halaman tetap berlanjut otomatis sampai tuntas (batas 1 MiB per paket); *kill* paksa di tengah staging dan tepat sebelum `COMMIT` *atomic swap* menjaga katalog aktif tetap utuh.
+6. **Belum teruji (wajib diuji saat tugas `5.5`):** latihan restore PostgreSQL sungguhan di server produksi, pemulihan produk/perangkat hilang untuk antrean `Quarantined`/`DeviceRejected`, serta uji HP Android asli di jaringan putus-nyambung.
 
 ---
 
-## Pilihan yang Perlu Diputuskan Pemilik Sebelum Kode Ditulis
+## Satu Pilihan Tersisa untuk Pemilik (dari Poin a)
 
-1. **Kebijakan jualan saat unduh ulang berlangsung (untuk HP yang sudah pernah selesai unduh awal, `initial_sync_done == 1`):**
-   - **A (Saran):** Tetap boleh berjualan memakai katalog terakhir + banner peringatan awam *"Sedang menyegarkan data barang dari pusat Ata. Beberapa harga mungkin berubah."*
-   - **B:** Tahan penjualan sampai unduh ulang selesai penuh (seperti `initial_sync_done == 0`).
-2. **Sinyal dari server saat `epoch` berbeda atau `cursor > last_seq`:**
-   - **A (Saran):** HTTP `409 Conflict` dengan body JSON kecil (`RESYNC_REQUIRED` untuk klien baru yang mengirim `epoch`, `UPDATE_REQUIRED` untuk klien lama tanpa `epoch`).
-   - **B:** Tetap HTTP `200 OK` dengan amplop Protobuf khusus berisi flag `resync_required`. *(Lebih rumit untuk klien lama karena tetap terlihat seperti `200 OK`.)*
-3. **Pembuatan model TLA+ `tla/UnduhRestore.tla`:**
-   - **A (Saran):** Ya, buat model kecil `tla/UnduhRestore.tla` di PR 1 sebelum mengubah kode `ata-server` dan `ata-core`.
-   - **B:** Lewati model TLA+ untuk `BUG-0057` dan langsung andalkan tes otomatis Rust + PostgreSQL.
-4. **Penanganan produk lama yang sudah tidak ada di backup pusat tetapi masih ada di `cart_line` (keranjang terbuka):**
-   - **A (Saran):** Disetel `active = 0` (soft-disable) agar keranjang tidak rusak secara FK; barang tidak muncul lagi di pencarian jual baru. Produk yang tidak dirujuk `cart_line` boleh dihapus dari `product`.
-   - **B:** Selalu `active = 0` untuk semua produk yang tidak ada di staging (tidak pernah `DELETE FROM product` sama sekali; lebih sederhana dan aman untuk audit lokal, ukuran tabel hanya bertambah sangat lambat).
-5. **Cara menyimpan `ATA_RESTORE_EPOCH` di luar database:**
-   - **A (Saran):** Variabel lingkungan `ATA_RESTORE_EPOCH` (UUID v4) yang di-set oleh skrip deploy/restore di luar backup database, **ditambah** cek `system_identifier` PostgreSQL saat startup jika diizinkan.
-   - **B:** File state khusus di disk server (di luar folder backup PG), dirotasi oleh skrip restore.
+Penanganan antrean macet akibat `FK_PRODUCT_NOT_FOUND` pasca-restore:
+- **a1 (Saran):** Biarkan `quarantined_command` menahan perintah, lalu pulihkan/tambahkan kembali `product_id` yang hilang (sebagai `active = 0` jika memang sudah tidak dijual) lewat alat pemulihan tim Ata agar jurnal & FK tetap murni.
+- **a2:** Server otomatis membuat produk *placeholder* nonaktif bertanda `"Perlu ditinjau"` saat `FK_PRODUCT_NOT_FOUND` terjadi agar antrean tidak macet.
+
+*(Catatan: untuk perangkat yang hilang sesudah restore, disarankan lewat prosedur/alat pemulihan tim Ata yang memulihkan baris `device_id` lama sebelum melanjutkan kirim ulang.)*
