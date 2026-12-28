@@ -4,8 +4,19 @@
 
 use std::fmt;
 use std::path::Path;
+use std::sync::Mutex;
 
 use rusqlite::Connection;
+
+/// Penjaga inisialisasi awal SQLCipher (`BUG-0058`).
+///
+/// Pada log CI run `52194549631`, beberapa thread yang memanggil `PRAGMA key`
+/// secara serentak pada detik pertama proses sempat memicu error
+/// `sqlcipherCodecAttach: sqlcipher not initialized`. Penjaga ini memastikan
+/// hanya satu thread pertama yang menjalankan inisialisasi awal `PRAGMA key`
+/// dan pembacaan pertama `sqlite_master`; sesudah selesai, thread lain langsung
+/// berjalan paralel tanpa tertahan.
+static SQLCIPHER_SUDAH_SIAP: Mutex<bool> = Mutex::new(false);
 
 /// Versi skema terbaru yang didukung oleh versi `ata-core` ini.
 pub const VERSI_SKEMA_TERBARU: u32 = 7;
@@ -161,15 +172,30 @@ fn siapkan_dan_migrasi(
     pakai_wal: bool,
 ) -> Result<Database, DbError> {
     // 1. Kunci enkripsi mentah 32 byte harus disetel sebelum membaca atau menulis apa pun.
-    let pragma_kunci = format!("PRAGMA key = \"x'{}'\";", kunci.ke_hex());
-    conn.execute_batch(&pragma_kunci)
-        .map_err(DbError::KunciSalahAtauBukanDb)?;
-
     // 2. Pastikan file benar-benar bisa didekripsi dengan kunci yang diberikan.
-    conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
-        r.get::<_, i64>(0)
-    })
-    .map_err(DbError::KunciSalahAtauBukanDb)?;
+    //    Pada panggilan pertama di proses ini, lindungi dengan mutex agar SQLCipher
+    //    selesai diinisialisasi sebelum thread lain ikut memanggil `PRAGMA key` (`BUG-0058`).
+    let pragma_kunci = format!("PRAGMA key = \"x'{}'\";", kunci.ke_hex());
+    let mut sudah_siap = SQLCIPHER_SUDAH_SIAP
+        .lock()
+        .map_err(|_| DbError::MigrasiTidakValid("kunci inisialisasi SQLCipher rusak".to_owned()))?;
+    if !*sudah_siap {
+        conn.execute_batch(&pragma_kunci)
+            .map_err(DbError::KunciSalahAtauBukanDb)?;
+        conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .map_err(DbError::KunciSalahAtauBukanDb)?;
+        *sudah_siap = true;
+    } else {
+        drop(sudah_siap);
+        conn.execute_batch(&pragma_kunci)
+            .map_err(DbError::KunciSalahAtauBukanDb)?;
+        conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .map_err(DbError::KunciSalahAtauBukanDb)?;
+    }
 
     // 3. Pengaturan wajib sesuai docs/Rancangan_Ata_teknis.md bagian 3.
     conn.execute_batch("PRAGMA foreign_keys = ON;")

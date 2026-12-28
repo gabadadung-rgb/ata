@@ -487,6 +487,31 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Keputusan pemilik:** Disetujui untuk diperbaiki langsung pada PR #39.
 - **Status:** Ditutup, diuji pemilik di HP asli.
 
+## BUG-0057: Cursor unduh HP lebih besar dari server sesudah restore membuat perubahan harga/barang terlewat diam-diam
+- **Gejala:** Ketika server dipulihkan dari backup yang lebih lama daripada unduhan terakhir di HP, nomor urut perubahan (`sync_tenant_cursor.last_seq`) di server ikut mundur (misalnya dari `10` ke `5`). Saat pemilik mengubah harga atau menambah barang baru setelah restore, perubahan baru itu mendapat nomor `6, 7, ...`. Ketika HP meminta data dengan `cursor = 10`, server hanya mencari baris dengan `change_seq > 10` sehingga mengembalikan daftar kosong (`changes = []`, `next_cursor = 10`, `has_more = false`). HP menganggapnya `TidakAdaPerubahan` (sukses) sehingga perubahan harga, barang baru, pengguna baru, atau pencabutan peran pada nomor `6..10` **terlewat diam-diam** (dan HP juga tidak tahu bahwa data nomor `6..10` yang sudah ada di HP mungkin tidak lagi sama dengan server).
+- **Lokasi:** `crates/ata-server/src/store.rs` (`ambil_paket_unduh`, baris 2981–3094, query `WHERE tenant_id = $1 AND change_seq > $3`) dan `crates/ata-core/src/sinkron_turun.rs` (`terapkan_paket_unduh`, baris 341–354).
+- **Dampak:** **Tinggi** (setelah server dipulihkan dari backup lama, HP kasir bisa terus memakai harga/barang lama atau tidak menerima pencabutan akses pengguna tanpa peringatan apa pun).
+- **Pilihan perbaikan:**
+  - **(A) Deteksi otomatis dan unduh ulang dari awal (cursor `0`):** Server memeriksa `sync_tenant_cursor.last_seq` milik tenant. Jika `cursor` yang diminta HP **lebih besar** dari `last_seq` server, server mengirim tanda khusus (atau error terstruktur `CURSOR_AHEAD`) supaya HP sadar server baru dipulihkan dari backup, lalu HP otomatis mengulang unduhan dari awal (`cursor = 0`) dan menyamakan data induknya.
+  - **(B) Gunakan penanda generasi/epoch database (`restore_epoch`) + unduh ulang dari awal:** Server menyimpan ID unik/nomor generasi backup di database (dibandingkan dengan yang disimpan di HP). Setiap kali server dipulihkan atau diganti dari backup lain, ID/nomor generasi berubah sehingga HP pasti tahu harus mengunduh ulang dari awal — **bahkan** jika server sudah terlanjur punya perubahan baru yang nomornya melewati cursor HP.
+  - **(C) Penanda manual oleh operator:** Saat memulihkan server dari backup, operator menjalankan alat yang memaksa semua HP mengunduh ulang data induk (paling sederhana, tetapi rawan lupa dijalankan).
+- **Keputusan pemilik:** Dipilih **(B)** (`restore_epoch` / ID generasi database) dan akan diperbaiki di PR tersendiri sesudah RFC disetujui, **sebelum PR 2** tugas `4.3`.
+- **Status:** Terbuka (tingkat risiko **Tinggi**; ditemukan saat penyusunan rencana tugas `4.3`).
+
+## BUG-0058: Kondisi balap inisialisasi SQLCipher saat beberapa thread membuka DB bersamaan (`sqlcipher not initialized`)
+- **Gejala:** Pada log CI GitHub Actions run `52194549631` (job `161401833531`, commit `cc5d5c6`), 5 tes di `uji_gangguan_pg.rs` berjalan paralel dan satu tes (`skenario_5_perintah_rusak_hash_meleset_ditahan_kasir_tetap_jualan`) gagal saat membuka DB memori dengan pesan:
+  `ERROR CORE sqlcipherCodecAttach: sqlcipher not initialized 1`
+  dan error `PRAGMA key`: `"kunci database salah atau file rusak: An error occurred with PRAGMA key or rekey..."`.
+  Pada run `52194555384` (job `161401851441`, commit yang sama), seluruh 5 tes lolos (`ok. 5 passed; 0 failed`).
+- **Lokasi:** `crates/ata-core/src/db.rs` (`buka_db_memori`, baris 153–156, dan `siapkan_dan_migrasi`, baris 158–172 — belum ada penjaga inisialisasi satu kali sebelum `PRAGMA key`).
+- **Dampak:** **Sedang** (pada HP normal biasanya hanya ada 1 DB dibuka saat mulai, tetapi bisa muncul bila dua komponen/DB dibuka serentak — misalnya saat pindah mode latihan ↔ mode toko atau di tes paralel).
+- **Pilihan perbaikan:**
+  - **(A, disarankan)** Lindungi pemanggilan `PRAGMA key` / inisialisasi SQLCipher pertama kali di `ata-core/src/db.rs` dengan kunci satu kali (`std::sync::Mutex` atau `OnceLock` untuk `sqlite3_initialize` / koneksi pertama) agar dua thread tidak pernah beradu saat SQLCipher baru menyala.
+  - **(B)** Sementara jalankan `uji_gangguan_pg` dengan `--test-threads=1` di `ci.yml` (hanya menutupi gejala di CI, **tidak** memperbaiki kondisi balap di kode `ata-core`).
+- **Perbaikan:** Menambahkan penjaga satu kali `SQLCIPHER_SUDAH_SIAP: Mutex<bool>` di `crates/ata-core/src/db.rs` pada pemanggilan `PRAGMA key` dan pembacaan pertama `sqlite_master` di `siapkan_dan_migrasi`, serta tes `crates/ata-core/tests/bug_0058_sqlcipher_init.rs` (30 proses baru × 16 thread serentak). Catatan: secara lokal, sebelum perbaikan pun tes 30 + 100 proses baru lolos 0/130 gagal (kondisi balap tidak muncul di VM lokal ini), sedangkan di CI pernah muncul pada run `52194549631`.
+- **Keputusan pemilik:** Dipilih **(A)**, diperbaiki di PR #42 dengan commit terpisah tanpa `--test-threads=1`.
+- **Status:** Diperbaiki, belum terbukti (gagal tidak bisa dimunculkan ulang); dipantau di CI. Bila muncul lagi, buka kembali.
+
 ---
 
 ## Catatan keputusan lain (dibiarkan)
