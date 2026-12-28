@@ -117,14 +117,10 @@ pub async fn periksa_dan_sinkronkan_restore_epoch(
         .await
         .map_err(|e| ErrorRestoreEpoch::Database(format!("gagal mengambil koneksi pool: {e}")))?;
 
-    let tx = client
-        .transaction()
-        .await
-        .map_err(|e| ErrorRestoreEpoch::Database(format!("gagal memulai transaksi: {e}")))?;
-
-    // Coba baca system_identifier sebagai pengaman tambahan jika dipulihkan ke cluster baru.
-    // Bila peran DB tidak diberi izin membaca pg_control_system(), lewati dengan peringatan.
-    let (sys_id_sekarang, peringatan) = match tx
+    // Coba baca system_identifier di LUAR transaksi sebagai pengaman tambahan jika dipulihkan
+    // ke cluster baru. Jika dijalankan di dalam transaksi lalu ditolak (42501), PostgreSQL
+    // menandai seluruh transaksi menjadi "aborted" (25P02) sehingga query berikutnya ikut gagal.
+    let (sys_id_sekarang, peringatan) = match client
         .query_one("SELECT system_identifier FROM pg_control_system()", &[])
         .await
     {
@@ -149,6 +145,11 @@ pub async fn periksa_dan_sinkronkan_restore_epoch(
             )));
         }
     };
+
+    let tx = client
+        .transaction()
+        .await
+        .map_err(|e| ErrorRestoreEpoch::Database(format!("gagal memulai transaksi: {e}")))?;
 
     let baris = tx
         .query_opt(

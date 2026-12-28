@@ -287,3 +287,97 @@ async fn startup_guard_menolak_db_hasil_restore_sebelum_migrasi_0010() {
         "startup guard wajib menolak menyala saat DB belum punya tabel sync_restore_epoch (sebelum migrasi 0010)"
     );
 }
+
+fn ganti_nama_db_url(url: &str, db_baru: &str) -> String {
+    let (tanpa_query, query) = match url.split_once('?') {
+        Some((awal, q)) => (awal, Some(q)),
+        None => (url, None),
+    };
+    let pos_slash = tanpa_query
+        .rfind('/')
+        .expect("URL PostgreSQL harus memuat nama database setelah '/'");
+    let mut hasil = format!("{}/{db_baru}", &tanpa_query[..pos_slash]);
+    if let Some(q) = query {
+        hasil.push('?');
+        hasil.push_str(q);
+    }
+    hasil
+}
+
+#[tokio::test]
+async fn startup_guard_tetap_berhasil_saat_pg_control_system_dicabut() {
+    let (admin_url, app_url) = ambil_url_test();
+    let admin_pool = buat_pool(admin_url.clone());
+    let db_uji = "ata_no_sysid_test";
+
+    // Siapkan database uji terpisah agar REVOKE tidak memengaruhi tes lain di DB utama.
+    let admin = admin_pool.get().await.unwrap();
+    admin
+        .execute(
+            &format!("DROP DATABASE IF EXISTS {db_uji} WITH (FORCE)"),
+            &[],
+        )
+        .await
+        .unwrap();
+    admin
+        .execute(&format!("CREATE DATABASE {db_uji}"), &[])
+        .await
+        .unwrap();
+
+    let admin_iso_pool = buat_pool(ganti_nama_db_url(&admin_url, db_uji));
+    let app_iso_pool = buat_pool(ganti_nama_db_url(&app_url, db_uji));
+
+    let admin_iso = admin_iso_pool.get().await.unwrap();
+    admin_iso
+        .execute(
+            "CREATE TABLE sync_restore_epoch (
+                one                  smallint PRIMARY KEY CHECK (one = 1),
+                restore_epoch        uuid NOT NULL,
+                pg_system_identifier bigint,
+                updated_at           timestamptz NOT NULL DEFAULT now()
+            )",
+            &[],
+        )
+        .await
+        .unwrap();
+    admin_iso
+        .execute(
+            "GRANT SELECT, INSERT, UPDATE ON TABLE sync_restore_epoch TO ata_app",
+            &[],
+        )
+        .await
+        .unwrap();
+    admin_iso
+        .execute(
+            "REVOKE EXECUTE ON FUNCTION pg_catalog.pg_control_system() FROM PUBLIC",
+            &[],
+        )
+        .await
+        .unwrap();
+    drop(admin_iso);
+    drop(admin_iso_pool);
+
+    let epoch = baca_restore_epoch(Some("550e8400-e29b-41d4-a716-446655440000")).unwrap();
+    let hasil = periksa_dan_sinkronkan_restore_epoch(&app_iso_pool, epoch).await;
+
+    // Bersihkan pool dan database uji sebelum assert.
+    drop(app_iso_pool);
+    admin
+        .execute(
+            &format!("DROP DATABASE IF EXISTS {db_uji} WITH (FORCE)"),
+            &[],
+        )
+        .await
+        .unwrap();
+
+    let ok = hasil.unwrap_or_else(|e| {
+        panic!("startup guard harus tetap berhasil saat pg_control_system() ditolak (42501), tetapi gagal: {e}")
+    });
+    assert_eq!(ok.epoch_aktif, epoch);
+    assert!(ok.diperbarui);
+    assert_eq!(ok.pg_system_identifier, None);
+    assert!(
+        ok.peringatan.is_some(),
+        "peringatan wajib dicatat saat pg_control_system() dilewati"
+    );
+}
