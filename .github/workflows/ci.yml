@@ -303,3 +303,17 @@ jobs:
             exit 1
           fi
           echo "OK: uji negatif menemukan pelanggaran NoSilentMiss seperti yang diharapkan."
+
+      - name: Jalankan TLC uji negatif (RequireEpochAtZero = TRUE, wajib menemukan kebuntuan HP baru)
+        run: |
+          set -euo pipefail
+          set +e
+          OUTPUT="$(java -XX:+UseParallelGC -cp /tmp/tla2tools.jar tlc2.TLC -deadlock -workers auto -config tla/UnduhRestoreEpochWajib.cfg tla/UnduhRestore.tla 2>&1)"
+          STATUS=$?
+          set -e
+          echo "$OUTPUT"
+          if [[ "$STATUS" -ne 13 ]] || ! grep -q "Temporal property EventuallyInitialSync was violated" <<< "$OUTPUT"; then
+            echo "GAGAL: uji negatif diharapkan gagal dengan exit 13 dan pelanggaran EventuallyInitialSync (dapat exit ${STATUS})." >&2
+            exit 1
+          fi
+          echo "OK: uji negatif menemukan kebuntuan HP baru (EventuallyInitialSync) seperti yang diharapkan."

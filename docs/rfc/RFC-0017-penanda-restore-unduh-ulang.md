@@ -152,14 +152,17 @@ Saya memeriksa `server/migrations/0001_skema_inti.sql`, `crates/ata-server/src/s
 
 ---
 
-## 5. Penyederhanaan: Tanpa Dukungan Aplikasi Versi Lama (Poin c)
+## 5. Penyederhanaan: Tanpa Dukungan Aplikasi Versi Lama (Poin c, dikoreksi `ADR-0034`)
 
-Karena belum ada toko yang memakai aplikasi, **dukungan kompatibilitas mundur (`200 OK` untuk HP tanpa `epoch`) dihapus** agar server lebih sederhana dan tidak ada celah terlewat diam-diam.
+Karena belum ada toko yang memakai aplikasi, **dukungan kompatibilitas mundur (`200 OK` untuk HP dengan `cursor > 0` tanpa `epoch`) dihapus** agar server lebih sederhana dan tidak ada celah terlewat diam-diam.
+
+> **Koreksi `ADR-0034`:** Karena balasan pendaftaran perangkat (`POST /v1/devices/enroll`) tidak memuat `restore_epoch`, HP baru belum mengetahui `epoch` saat unduh pertama. Aturan di bawah mencegah kebuntuan HP baru tanpa melemahkan perlindungan `BUG-0057`.
 
 - Di `GET /v1/sync/downlink`:
-  - `epoch` **wajib dikirim** (UUID 16 byte).
-  - `cursor_token` **wajib dikirim** bila `cursor > 0` (UUID 16 byte).
-  - Jika salah satu tidak dikirim atau tidak valid, server membalas HTTP **`409 Conflict`** dengan `{ "code": "UPDATE_REQUIRED" }` (jika parameter hilang) atau `400 Bad Request` (jika format rusak).
+  - **`cursor = 0` dan `epoch` kosong:** **diizinkan.** Server membalas `200 OK` dan menyertakan `DownlinkPacket.restore_epoch` (epoch aktif server) agar HP baru dapat mempelajarinya. `cursor_token` tidak diperlukan saat `cursor = 0` (bila tetap dikirim dengan format rusak → `400 Bad Request`).
+  - **`cursor = 0` dan `epoch` terisi tetapi tidak cocok (`epoch != server_epoch`):** server membalas HTTP **`409 Conflict`** dengan `{ "code": "RESYNC_REQUIRED", "server_epoch": "...", "detail": "..." }` (seragam dengan `NeedResync` pada `tla/UnduhRestore.tla`).
+  - **`cursor > 0`:** `epoch` **dan** `cursor_token` **wajib dikirim** (UUID 16 byte). Jika salah satu hilang → HTTP **`409 Conflict`** dengan `{ "code": "UPDATE_REQUIRED", "detail": "..." }`. Jika format rusak → `400 Bad Request`.
+  - **HP (PR 4) yang punya `cursor > 0` tetapi belum menyimpan `epoch`:** langsung memulai unduh ulang aman (staging) dari `cursor = 0` tanpa mengirim `epoch`, tidak menunggu `UPDATE_REQUIRED`.
 - **Apakah anggapan ini berisiko?**
   - **Risiko rendah dan tetap aman terhadap kehilangan data.**
   - Jika ternyata ada 1 HP uji (misalnya HP pemilik sendiri) yang masih memakai APK lama:
@@ -168,15 +171,19 @@ Karena belum ada toko yang memakai aplikasi, **dukungan kompatibilitas mundur (`
 
 ---
 
-## 6. Model TLA+ (`3A`)
+## 6. Model TLA+ (`3A`, diperbarui `ADR-0034`)
 
-Dibuat model TLA+ kecil terpisah **`tla/UnduhRestore.tla`** + **`tla/UnduhRestore.cfg`** pada **PR 1** (tidak memperbesar `tla/Sinkronisasi.tla` yang memodelkan arah naik).
+Dibuat model TLA+ kecil terpisah **`tla/UnduhRestore.tla`** + **`tla/UnduhRestore.cfg`** (tidak memperbesar `tla/Sinkronisasi.tla` yang memodelkan arah naik). HP baru dimulai **tanpa `epoch`** (`clientEpoch = 0`).
 
 Yang dibuktikan:
 1. `NoSilentMiss`: bila HP tidak sedang `resync` dan `clientEpoch == serverEpoch` serta `clientToken` cocok dengan server, tidak ada perubahan pasca-restore yang terlewat.
 2. `AtomicCatalog`: katalog aktif tidak pernah tercampur setengah epoch lama dan setengah epoch baru.
 3. `SalesAndOutboxSafe`: proses unduh ulang atau restore tidak pernah menghapus/mengurangi penjualan lokal maupun antrean kirim.
 4. `TokenCatchesForgotEpoch`: ketika operator lupa memutar `restore_epoch` (`epochRotated = FALSE`) **dan** perubahan baru melewati `clientCursor`, ketidakcocokan `change_token` tetap memicu unduh ulang.
+5. `EventuallyInitialSync` (*liveness* / kemajuan, `<>initialSyncDone`): HP baru yang mulai tanpa `epoch` wajib akhirnya menyelesaikan unduh pertama.
+   - Uji negatif **`tla/UnduhRestoreEpochWajib.cfg`** (`RequireEpochAtZero = TRUE`, aturan lama): TLC **menemukan kebuntuan** (`EXIT=13`).
+   - Uji negatif **`tla/UnduhRestoreTanpaToken.cfg`** (`CheckToken = FALSE`): TLC **menemukan pelanggaran `NoSilentMiss`** (`EXIT=12`).
+   - Uji aturan baru **`tla/UnduhRestore.cfg`** (`RequireEpochAtZero = FALSE`, `CheckToken = TRUE`): TLC **lolos** (`EXIT=0`).
 
 ---
 
@@ -192,21 +199,24 @@ Yang dibuktikan:
    - Migrasi server baru `server/migrations/0010_sync_restore_epoch.sql`: tabel `sync_restore_epoch` + kolom `change_token uuid NOT NULL DEFAULT gen_random_uuid()` pada `sync_change_log` (migrasi `0001–0009` tidak diubah).
    - Migrasi lokal baru `crates/ata-core/migrations/0008_restore_epoch_dan_staging.sql`: kolom `server_restore_epoch`, `sync_cursor_token`, `resync_target_epoch`, `resync_cursor`, `resync_cursor_token` di `device_state` + 5 tabel `sync_staging_*` (migrasi `0001–0007` tidak diubah).
    - Pembacaan `ATA_RESTORE_EPOCH` dan cek `system_identifier` saat startup di `ata-server`.
-3. **PR 3 — Server `GET /v1/sync/downlink`:**
-   - Wajibkan query param `epoch` (dan `cursor_token` bila `cursor > 0`); tanpa itu → `409 UPDATE_REQUIRED`.
-   - Cek `epoch != server_epoch`, `cursor > last_seq`, atau `cursor_token != token_baris_server` → `409 RESYNC_REQUIRED` (JSON terstruktur).
+3. **PR 3 — Server `GET /v1/sync/downlink` (mengikuti `ADR-0034`):**
+   - `cursor = 0` tanpa `epoch` → `200 OK` + kembalikan `restore_epoch` aktif.
+   - `cursor = 0` dengan `epoch != server_epoch` → `409 Conflict` (`{ "code": "RESYNC_REQUIRED", "server_epoch": "..." }`).
+   - `cursor > 0`: wajibkan `epoch` dan `cursor_token`; tanpa itu → `409 Conflict` (`{ "code": "UPDATE_REQUIRED" }`).
+   - Cek `epoch != server_epoch`, `cursor > last_seq`, atau `cursor_token != token_baris_server` → `409 Conflict` (`{ "code": "RESYNC_REQUIRED", "server_epoch": "..." }`).
    - Sertakan `restore_epoch` dan `last_change_token` di setiap `DownlinkPacket`.
 4. **PR 4 — `ata-core` (Staging, Atomic Swap `4B`, Lanjut Saat Putus) & Banner UI (`1A`):**
    - Implementasi staging & *atomic swap* (`product` hanya `active = 0`, tidak pernah `DELETE`) di `crates/ata-core/src/sinkron_turun.rs`.
+   - HP dengan `cursor > 0` tetapi `server_restore_epoch IS NULL` langsung memulai unduh ulang dari `cursor = 0`.
    - Pembaruan pekerja unduh latar di `crates/ata-core/src/ui.rs` + banner peringatan awam (`ADR-0031`).
-   - Adaptor Android meneruskan `epoch` & `cursor_token` serta membaca `409 RESYNC_REQUIRED` / `UPDATE_REQUIRED`.
+   - Adaptor Android meneruskan `epoch` (bila ada) & `cursor_token` serta membaca `409 RESYNC_REQUIRED` / `UPDATE_REQUIRED`.
 5. **PR 5 — Penilaian Adversarial & Penutupan `BUG-0057`:**
    - Perbarui `docs/BUG.md` dan pastikan `./gate.sh penuh` + `pg-tests` hijau di CI.
 
 ### Daftar tes wajib (6 area adversarial `ADR-0018`)
 1. **Keamanan:** anti-bocor `unit_cost`/`avg_cost` saat resync (`BUG-0007`); `failed_tries`/`locked_until` bertahan sesudah *atomic swap*; pengguna hilang menjadi `active = 0` dan gagal login; server menolak startup bila `ATA_RESTORE_EPOCH` kosong/rusak; `sync_restore_epoch` tidak bocor lintas tenant.
 2. **Kondisi balap / paralel:** restore kedua terjadi di tengah staging halaman 3 dari 6 (staging diulang bersih dari 0); kasir jualan (`command` + `sale`) bersamaan dengan penulisan staging dan *atomic swap* (tanpa deadlock, rantai hash tidak berubah); dua permintaan unduh ulang tetap *single-flight*.
-3. **Masukan rusak / ekstrem:** `epoch` atau `cursor_token` bukan UUID valid → `400`; `epoch` atau `cursor_token` hilang → `409 UPDATE_REQUIRED`; `cursor_token` tidak cocok walau `ATA_RESTORE_EPOCH` **sengaja tidak diganti** → tetap `409 RESYNC_REQUIRED`; produk lama di `cart_line` tetap `active = 0` (tidak pernah di-`DELETE`); kasir lama di `cash_session` tetap `active = 0`.
+3. **Masukan rusak / ekstrem:** HP baru (`cursor = 0`, tanpa `epoch`) bisa menyelesaikan unduh pertama dan menerima `restore_epoch`; `cursor = 0` dengan `epoch` lama → `409 RESYNC_REQUIRED`; `epoch` atau `cursor_token` bukan UUID valid → `400`; `cursor > 0` tanpa `epoch` atau `cursor_token` → `409 UPDATE_REQUIRED`; `cursor_token` tidak cocok walau `ATA_RESTORE_EPOCH` **sengaja tidak diganti** → tetap `409 RESYNC_REQUIRED`; produk lama di `cart_line` tetap `active = 0` (tidak pernah di-`DELETE`); kasir lama di `cash_session` tetap `active = 0`.
 4. **Isolasi tenant:** unduh ulang tenant A tidak pernah membaca atau memengaruhi `sync_change_log` / `sync_restore_epoch` tenant B.
 5. **Batas memori & beban:** unduh ulang > 50 halaman tetap berlanjut otomatis sampai tuntas (batas 1 MiB per paket); *kill* paksa di tengah staging dan tepat sebelum `COMMIT` *atomic swap* menjaga katalog aktif tetap utuh.
 6. **Belum teruji (wajib diuji saat tugas `5.5`):** latihan restore PostgreSQL sungguhan di server produksi, pemulihan produk/perangkat hilang untuk antrean `Quarantined`/`DeviceRejected`, serta uji HP Android asli di jaringan putus-nyambung.
