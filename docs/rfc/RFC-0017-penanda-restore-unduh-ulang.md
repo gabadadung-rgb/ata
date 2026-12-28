@@ -1,6 +1,6 @@
 # RFC-0017: Penanda Restore Server (`restore_epoch`), Tanda Acak Baris Log, dan Unduh Ulang Aman (`BUG-0057`)
 
-- **Status:** Revisi 3 (seluruh pilihan `1A, 2A, 3A, 4B, 5A, a1` sudah dikunci pemilik; menunggu persetujuan final sebelum merge; **belum** ada kode aplikasi di PR ini)
+- **Status:** Disetujui (seluruh pilihan `1A, 2A, 3A, 4B, 5A, a1` dikunci pemilik; di-merge lewat PR #43, CI `main` hijau pada run `52240071892`; tugas `4.3` belum dicentang)
 - **Tanggal:** 2026-12-28
 - **Keputusan pemilik yang sudah dikunci:**
   - **1A:** Saat unduh ulang berlangsung pada HP yang sudah pernah selesai unduh awal (`initial_sync_done == 1`), kasir **tetap boleh berjualan** memakai katalog terakhir dengan banner peringatan bahasa awam.
