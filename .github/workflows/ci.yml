@@ -317,3 +317,22 @@ jobs:
             exit 1
           fi
           echo "OK: uji negatif menemukan kebuntuan HP baru (EventuallyInitialSync) seperti yang diharapkan."
+
+      - name: Jalankan TLC pada Sinkronisasi.tla (SafePrune = TRUE, wajib lolos)
+        run: |
+          set -euo pipefail
+          java -XX:+UseParallelGC -cp /tmp/tla2tools.jar tlc2.TLC -deadlock -workers auto -config tla/Sinkronisasi.cfg tla/Sinkronisasi.tla
+
+      - name: Jalankan TLC uji negatif Sinkronisasi.tla (SafePrune = FALSE, wajib menemukan pelanggaran NoLoss)
+        run: |
+          set -euo pipefail
+          set +e
+          OUTPUT="$(java -XX:+UseParallelGC -cp /tmp/tla2tools.jar tlc2.TLC -deadlock -workers auto -config tla/SinkronisasiTanpaSafePrune.cfg tla/Sinkronisasi.tla 2>&1)"
+          STATUS=$?
+          set -e
+          echo "$OUTPUT"
+          if [[ "$STATUS" -ne 12 ]] || ! grep -q "Invariant NoLoss is violated" <<< "$OUTPUT"; then
+            echo "GAGAL: uji negatif diharapkan gagal dengan exit 12 dan pelanggaran NoLoss (dapat exit ${STATUS})." >&2
+            exit 1
+          fi
+          echo "OK: uji negatif menemukan pelanggaran NoLoss seperti yang diharapkan."
