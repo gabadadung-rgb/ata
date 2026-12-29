@@ -1,6 +1,6 @@
 # RFC-0020: Spesifikasi Kode Akun Baku (COA) dan Aturan Jurnal Fase 4B
 
-- **Status:** Usulan (belum disetujui; **jangan dikodekan**)
+- **Status:** **Disetujui** (2026-12-29 oleh pemilik proyek; tetap menunggu tinjauan akuntan di `4B.6`)
 - **Tanggal:** 2026-12-29
 - **Terkait:** `docs/rfc/RFC-0019-kebutuhan-sembako.md` (bagian 7 dan 8), `docs/Rancangan_Ata_akuntansi.md`, `docs/ROADMAP.md` (`4B.1`–`4B.6`), `crates/ata-core/src/uang.rs`
 
@@ -42,6 +42,7 @@ Mengikuti kolom `account.kind` pada `docs/Rancangan_Ata_akuntansi.md` bagian 6: 
 |---|---|---|
 | `2110` | Utang Pemasok | Pembelian barang milik sendiri dengan status `Tempo (Belum Bayar)` |
 | `2120` | Utang Titipan | Kewajiban setor ke penitip sebesar `harga_setor` atas barang titipan terjual, hilang opname, atau diambil *prive* |
+| `2130` | Kliring Transaksi Agen Tertunda | Penampung sementara uang yang diterima dari pelanggan untuk transaksi agen berstatus `tertunda` sampai berubah menjadi `berhasil` atau `gagal + uang kembali` |
 
 ### 3000 — Ekuitas / Modal (`equity`)
 | Kode | Nama akun | Kegunaan |
@@ -55,6 +56,7 @@ Mengikuti kolom `account.kind` pada `docs/Rancangan_Ata_akuntansi.md` bagian 6: 
 |---|---|---|
 | `4110` | Penjualan | Pendapatan kotor penjualan barang milik sendiri |
 | `4120` | Potongan Penjualan | Akun pengurang pendapatan (*contra-revenue*) untuk diskon/pembulatan nota. **Pada transaksi campuran, seluruh potongan tetap masuk sini (ditanggung toko) dan tidak mengurangi `2120 Utang Titipan`.** |
+| `4130` | Retur Penjualan | Akun pengurang pendapatan (*contra-revenue*, saldo normal Debit) khusus retur barang `SALE_RETURN = 8` |
 | `4210` | Pendapatan Komisi Titipan | Margin bersih barang titipan (`harga_jual - harga_setor`) |
 | `4220` | Pendapatan Jasa Agen | Margin/biaya admin bersih layanan agen (bukan dana pokok) |
 | `4910` | Penyesuaian Opname Lebih | Selisih lebih hasil hitung fisik stok milik sendiri |
@@ -110,19 +112,22 @@ Mengikuti kolom `account.kind` pada `docs/Rancangan_Ata_akuntansi.md` bagian 6: 
 | `stock_loss_own` | Opname kurang / rusak / kedaluwarsa (milik sendiri) | `5230` | `1310` | Wajib alasan |
 | `stock_gain_own` | Opname lebih (milik sendiri) | `1310` | `4910` | Wajib alasan |
 | `prive_goods_own` | *Prive* barang milik sendiri | `3130` | `1310` | Sebesar HPP rata-rata |
-| `stock_transform` | Ubah Bentuk (pecah karung, sortir telur) | `1310` (SKU hasil) + `5230` (bila susut) | `1310` (SKU asal) | Modal ikut pindah presisi (`i128`, setengah menjauhi nol); susut terpisah |
-| `sale_return` (`layak_jual`) | Retur barang layak jual (`SALE_RETURN = 8`) | `4110` *(atau `4130`)* & `1310` | (`1220` dulu bila kasbon asal belum lunas, lalu `1110`/`1120`) & `5110` | Pilihan: ganti uang, tukar barang, atau potong kasbon |
-| `sale_return` (`rusak`) | Retur barang rusak (`SALE_RETURN = 8`) | `4110` *(atau `4130`)* & `5230` | (`1220` dulu bila kasbon asal belum lunas, lalu `1110`/`1120`) & `5110` | Barang rusak tidak kembali ke stok jual *(titipan rusak: tanya pemilik)* |
-| `agent_status_update` | Ubah status transaksi agen (`tertunda` → `berhasil` / `gagal + uang kembali`) | *(Tunggu keputusan akun kliring)* | *(Tunggu keputusan akun kliring)* | Pendapatan jasa agen `4220` hanya diakui saat `berhasil`; bila gagal, dana pelanggan dikembalikan penuh |
+| `stock_transform` | Ubah Bentuk (pecah karung, sortir telur) | `1310` (SKU hasil) + `5230` (bila susut) | `1310` (SKU asal) | Sortir multi-hasil: modal dibagi menurut jumlah, pemilik boleh atur manual |
+| `sale_return` (`layak_jual`) | Retur barang layak jual (`SALE_RETURN = 8`) | `4130` & `1310` | (`1220` dulu bila kasbon asal belum lunas, lalu `1110`/`1120`) & `5110` | Pilihan: ganti uang, tukar barang, atau potong kasbon |
+| `sale_return` (`rusak`) | Retur barang rusak (`SALE_RETURN = 8`) | `4130` & `5230` | (`1220` dulu bila kasbon asal belum lunas, lalu `1110`/`1120`) & `5110` | Barang rusak tidak kembali ke stok jual; titipan rusak: penanggung rugi (`toko` / `penitip`) dipilih saat persetujuan retur |
+| `agent_tx_pending` | Transaksi agen status `tertunda` | `1110` / `1210` / `1220` | `2130` | Uang ditampung sementara di kliring; pendapatan belum diakui |
+| `agent_tx_succeeded` | Transaksi agen berubah ke `berhasil` | `2130` | `1130` & `4220` | Pendapatan Jasa Agen (`4220`) diakui saat `berhasil` |
+| `agent_tx_failed_refunded` | Transaksi agen berubah ke `gagal + uang kembali` | `2130` | `1110` / `1120` / `1220` | Saldo kliring dibalik dan uang pelanggan dikembalikan penuh |
 | `session_diff` | Selisih kas tutup shift | `5250` (kurang) / `1110` (lebih) | `1110` (kurang) / `5250` (lebih) | `docs/Rancangan_Ata_akuntansi.md` bagian 2 |
 
 > Terima barang titipan dan pengembalian sisa titipan **tidak menghasilkan jurnal** (hanya mutasi kuantitas stok titipan).
+> **Tanggal buku opname dua tahap:** dibukukan pada **tanggal rak dihitung**; bila periode tersebut sudah ditutup, mengikuti aturan **`ADR-0038`** (dibukukan di periode bulan berjalan yang terbuka dengan menyimpan `source_date` asli).
 
 ## Rumus Laporan Laba Rugi (dasar `4B.4`)
-- `Laba Kotor = (4110 + 4210 + 4220 - 4120) - 5110`
+- `Laba Kotor = (4110 + 4210 + 4220 - 4120 - 4130) - 5110`
 - `Laba Operasional = Laba Kotor - 5210 - 5220 - 5230 - 5240 - 5250 + 4910`
 - `Laba Bersih = Laba Operasional - 5910`
-- Akun `1110`, `1120`, `1130`, `1210`, `1220`, `1230`, `1310`, `2110`, `2120`, `3110`, `3120`, `3130` tidak masuk Laba Rugi (tampil di Posisi Keuangan / ringkasan kas & ekuitas).
+- Akun `1110`, `1120`, `1130`, `1210`, `1220`, `1230`, `1310`, `2110`, `2120`, `2130`, `3110`, `3120`, `3130` tidak masuk Laba Rugi (tampil di Posisi Keuangan / ringkasan kas & ekuitas).
 
 ## Kasus Harga Beli Terlambat (dengan Contoh Angka)
 
@@ -211,11 +216,13 @@ Karena satu perintah pembatalan atau koreksi bisa membalik lebih dari satu jurna
 | *(tidak ada jurnal)* | — | `QUEUE_ITEM_CANCEL = 22` saat perintah lama **belum sempat dijurnal** | Tidak membuat jurnal | Server menandai perintah lama dibatalkan; antrean lokal tetap utuh sampai `durable_seq` |
 | `queue_cancel_reversal` | `original_entry_id` | `QUEUE_ITEM_CANCEL = 22` saat perintah lama **sudah sempat dijurnal** | Jurnal pembalik penuh atas `original_entry_id` (`reverses_id = original_entry_id`) | Semua efek stok/utang/HPP terkait ikut dibalik secara atomik |
 
-## Pertanyaan terbuka sebelum menjadi ADR
-1. Apakah `4120 Potongan Penjualan` memakai `kind = 'revenue'` (saldo normal Debit) atau dipecah kolom di laporan?
+## Keputusan pemilik yang sudah masuk (2026-12-29)
+- **Ubah Bentuk multi-hasil (sortir):** modal dibagi **menurut jumlah**, dan **pemilik boleh mengatur manual**.
+- **Retur `SALE_RETURN = 8`:** memakai akun **`4130 Retur Penjualan`**; untuk **barang titipan rusak**, penanggung rugi (`toko` atau `penitip`) **dipilih saat persetujuan retur**.
+- **Transaksi agen status `tertunda`:** uang dicatat ke **akun kliring sementara (`2130 Kliring Transaksi Agen Tertunda`)**; pendapatan (`4220 Pendapatan Jasa Agen`) **diakui saat `berhasil`**.
+- **Opname dua tahap:** dibukukan pada **tanggal rak dihitung**; bila periode tersebut sudah ditutup, mengikuti aturan **`ADR-0038`** (periode bulan berjalan yang terbuka dengan menyimpan `source_date` asli).
+
+## Pertanyaan terbuka untuk tinjauan akuntan (`4B.6`)
+1. Apakah `4120 Potongan Penjualan` dan `4130 Retur Penjualan` memakai `kind = 'revenue'` (saldo normal Debit) atau dipecah kolom di laporan?
 2. Apakah `5250 Selisih Kas` selalu masuk `Laba Operasional` (atau terpisah di bawahnya)?
 3. Konfirmasi akhir akuntan (`4B.6`) untuk pemetaan akun dan perlakuan pajak (PPN tetap ditunda di MVP).
-4. **Ubah Bentuk multi-hasil (mis. sortir telur ke >1 kualitas):** bagaimana cara membagi modal asal ke tiap SKU hasil (proporsi jumlah, proporsi harga jual, atau ditetapkan pemilik)?
-5. **Retur `SALE_RETURN = 8` — akun & titipan rusak:** apakah retur memakai `4110` langsung atau akun baru `4130 Retur Penjualan`? Dan jika **barang titipan** diretur dalam kondisi **`rusak`**, kerugian ditanggung penitip atau toko?
-6. **Transaksi agen berstatus `tertunda`:** apakah uang yang diterima dicatat ke akun kliring/titipan sementara sampai `berhasil`, atau jurnal baru dibuat saat status berubah ke `berhasil` / `gagal + uang kembali`?
-7. **Opname dua tahap:** apakah tanggal buku jurnal penyesuaian opname memakai tanggal **rak dihitung** (sesuai usulan *snapshot*) atau tanggal **pemilik menyetujui** (bila berbeda hari/periode)?

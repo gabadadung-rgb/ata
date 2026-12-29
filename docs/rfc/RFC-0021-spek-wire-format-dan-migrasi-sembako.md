@@ -1,6 +1,6 @@
 # RFC-0021: Spesifikasi Format Kiriman (*Wire Format*) dan Rancangan Migrasi Kebutuhan Sembako
 
-- **Status:** Usulan (belum disetujui; **jangan dikodekan**)
+- **Status:** **Disetujui** (2026-12-29 oleh pemilik proyek)
 - **Tanggal:** 2026-12-29
 - **Terkait:** `docs/rfc/RFC-0019-kebutuhan-sembako.md`, `crates/ata-core/proto/perintah.proto`, `crates/ata-core/proto/unduh.proto`, `server/migrations/0001_skema_inti.sql` s.d. `0011_karantina_dan_penyelesaian_review.sql`, `crates/ata-core/migrations/0001_skema_awal.sql` s.d. `0008_restore_epoch_dan_staging.sql`, `docs/BUG.md` (`BUG-0007`, `BUG-0015`)
 
@@ -96,7 +96,7 @@ Di `unduh.proto:47-57`, `DownlinkChange.entity` (`oneof`) sudah memakai nomor `3
 - `12 = CustomerChange` (ID pelanggan, golongan, batas utang, sisa utang, **mode jatuh tempo `none`/`recurring`/`per_debt`**, jadwal rutin, **`has_overdue_debt`** — minim data pribadi)
 - `13 = EmployeeChange` (daftar karyawan untuk gaji/kasbon)
 - `14 = AgentAccountChange` (kantong saldo agen & status aktif/nonaktif modul agen)
-- `15 = StoreSettingChange` (mode PIN kasbon ketat/batas, aktif/nonaktif metode bayar, **batas pengingat kedaluwarsa bawaan `30` hari [usulan]**, **pengaturan cetak struk: `otomatis` / `tanya` [bawaan] / `bila_diminta`**)
+- `15 = StoreSettingChange` (mode PIN kasbon ketat/batas, aktif/nonaktif metode bayar, **batas pengingat kedaluwarsa bawaan `30` hari**, **batas susut wajar bawaan toko**, **pengaturan cetak struk: `otomatis` / `tanya` [bawaan] / `bila_diminta`**)
 - `16 = ServerEncKeyChange` (kunci publik enkripsi antrean server — **wajib bertanda tangan Ed25519**, lihat `RFC-0022`)
 - `17 = WholesaleGroupChange` (grup varian buatan pemilik beserta patokan jumlah grosir gabungan)
 - `18 = AgentTariffChange` (tabel tarif/biaya admin layanan agen buatan pemilik)
@@ -108,7 +108,8 @@ Field tambahan pada `ProductChange` (`unduh.proto:61-66`):
 - `7 = string backup_location` (lokasi cadangan/gudang)
 - `8 = bool track_expiry`
 - `9 = int64 min_stock_milli`
-- `10 = int32 expiry_alert_days` (pengingat kedaluwarsa per barang; bawaan `30` hari — usulan)
+- `10 = int32 expiry_alert_days` (pengingat kedaluwarsa per barang; bawaan `30` hari)
+- `11 = int32 max_shrink_bps` (opsional, batas susut wajar per barang; kosong = ikut bawaan toko)
 
 ## 3. Rancangan Migrasi Database Baru (Ringkasan)
 
@@ -122,19 +123,19 @@ Field tambahan pada `ProductChange` (`unduh.proto:61-66`):
   - Perluas `CHECK` anti-bocor pada `sync_change_log.payload` (`0006_sync_downlink.sql:44`) agar ikut melarang `'harga_setor'`, `'consignment_cost'`, `'supplier_cost'`.
   - Buat tabel kunci enkripsi server (`server_encryption_key`) dengan `key_id`, algoritma, kunci publik, masa berlaku, status aktif/rotasi.
 - **Migrasi `0014` (sebelumnya `0013`) — Master barang, satuan, grup grosir, lokasi rak, konsinyasi, & tarif agen:**
-  - Kolom baru di `product` (`ownership_kind`, `primary_location`, `backup_location`, `track_expiry`, `expiry_alert_days`, `min_stock_milli`).
+  - Kolom baru di `product` (`ownership_kind`, `primary_location`, `backup_location`, `track_expiry`, `expiry_alert_days`, `max_shrink_bps`, `min_stock_milli`).
   - Tabel baru: `product_unit` (mendukung **beberapa ukuran dus per barang** dengan label/barcode/harga masing-masing), `price_tier`, `product_tier_price`, `wholesale_group`, `wholesale_group_member`, `quick_item`, `consignor` (termasuk kolom jadwal setoran per penitip), `consignment_item_cost` (kolom sensitif `harga_setor`, RLS *fail-closed*, tidak pernah masuk `sync_change_log`), dan `agent_tariff` (tabel tarif agen pemilik).
 - **Migrasi `0015` (sebelumnya `0014`) — Transaksi, multipembayaran, *void*, retur, inventori, opname 2 tahap, & layanan agen:**
   - Perluas `CHECK` pada `payment.method` (`0001_skema_inti.sql:204`) untuk `'transfer'` dan `'kasbon'`.
   - Perluas `CHECK` pada `payment_event.status` (`0001_skema_inti.sql:227-228`) untuk `'unverified'` dan `'verified'`, tambah kolom `mdr_fee_rp`.
   - Perluas `CHECK` pada `stock_movement.reason` (`0001_skema_inti.sql:252-253`) untuk `'prive_barang'`, `'saldo_awal'`, `'terima_titipan'`, `'retur_titipan'`, `'hilang_titipan'`, `'ubah_bentuk_keluar'`, `'ubah_bentuk_masuk'`, `'ubah_bentuk_susut'`.
   - Tambah kolom di `sale_line` (`unit_id`, `conversion_milli`, `locked_subtotal_rp`, `original_unit_price`, `override_approved_by`, `wholesale_applied`, `wholesale_group_id`) dan di `sale` (`customer_id`, `rounding_discount_rp`, `void_cash_source`, `kasbon_due_date`, `overdue_override_owner_id`).
-  - Tabel baru (*append-only* dengan RLS *fail-closed*): `customer` (termasuk mode jatuh tempo `none`/`recurring`/`per_debt`), `receivable_ledger`, `employee`, `employee_advance_ledger`, `supplier_payable`, `consignment_payable_ledger`, `agent_account`, `agent_transaction`, `agent_tx_status_event` (`pending`/`succeeded`/`failed_refunded`), `sale_return` (`refund`/`exchange`/`offset_kasbon`, `sellable`/`damaged`), `stock_transform` (Ubah Bentuk), `opname_session`, `opname_count` (dengan snapshot stok saat rak dihitung — usulan), `opname_approval`, `stock_batch_expiry`, dan `encrypted_sensitive_payload` (arsip *ciphertext* asli).
+  - Tabel baru (*append-only* dengan RLS *fail-closed*): `customer` (termasuk mode jatuh tempo `none`/`recurring`/`per_debt`), `receivable_ledger`, `employee`, `employee_advance_ledger`, `supplier_payable`, `consignment_payable_ledger`, `agent_account`, `agent_transaction`, `agent_tx_status_event` (`pending`/`succeeded`/`failed_refunded`), `sale_return` (`refund`/`exchange`/`offset_kasbon`, `sellable`/`damaged`, `damaged_loss_bearer`: `toko`/`penitip` utk barang titipan rusak), `stock_transform` (Ubah Bentuk; kolom pembagian modal manual opsional utk sortir multi-hasil), `opname_session`, `opname_count` (dengan snapshot stok saat rak dihitung), `opname_approval` (tanggal buku = tanggal rak dihitung; periode tertutup ikut `ADR-0038`), `stock_batch_expiry`, dan `encrypted_sensitive_payload` (arsip *ciphertext* asli).
 
 ### 3.2 Lokal SQLite/SQLCipher di HP (`ata-core`, mulai `0009_...`)
 - Tambah `cart_discount` pada tabel lokal `sale` (menutup kekurangan yang tercatat di `docs/BUG.md`).
 - Tambah kolom satuan, konversi, `locked_subtotal_rp`, `original_unit_price`, `wholesale_applied`, dan `wholesale_group_id` pada `sale_line` lokal.
-- Tambah tabel lokal aman-kasir: `product_unit`, `price_tier`, `product_tier_price`, `wholesale_group`, `wholesale_group_member`, `quick_item`, `customer_summary` (dengan mode jatuh tempo & tanda menunggak), `employee_summary`, `agent_account`, `agent_tariff`, `agent_tx_status_event`, `consignor_schedule` (tanpa `harga_setor`), `opname_draft` (tanpa menampilkan angka sistem — usulan), `store_setting` (termasuk pengaturan cetak struk bawaan `tanya`), `server_enc_public_key`, dan `pending_sensitive_note` (hanya *ciphertext* + metadata non-rahasia).
+- Tambah tabel lokal aman-kasir: `product_unit`, `price_tier`, `product_tier_price`, `wholesale_group`, `wholesale_group_member`, `quick_item`, `customer_summary` (dengan mode jatuh tempo & tanda menunggak), `employee_summary`, `agent_account`, `agent_tariff`, `agent_tx_status_event`, `consignor_schedule` (tanpa `harga_setor`), `opname_draft` (tanpa menampilkan angka sistem), `store_setting` (termasuk pengaturan cetak struk bawaan `tanya` dan batas susut bawaan toko), `server_enc_public_key`, dan `pending_sensitive_note` (hanya *ciphertext* + metadata non-rahasia).
 
 ### 1.6 Rincian `SALE_VOID = 9` (masuk MVP)
 - `CommandType`: memakai nomor **`9` (`COMMAND_TYPE_SALE_VOID`)** yang sudah dicadangkan di `crates/ata-core/proto/perintah.proto:21`.
@@ -170,9 +171,9 @@ Di `perintah.proto:109-115`, `CashMoveBody` saat ini berakhir di field `5` (`rea
 | `20` | `AGENT_TX` | `agent_tx_id`, `session_id`, `agent_account_id`, `tx_kind` (`tarik_tunai` / `transfer_topup` / `isi_saldo` / `tarik_saldo`), `cash_amount_rp`, `agent_balance_delta_rp`, `fee_rp`, `tariff_id` (opsional, dari tabel tarif pemilik), `tariff_override_approved_by` (wajib bila kasir ubah tarif), `initial_status` (`pending` / `succeeded`), `payment_method` (untuk transfer/top-up), `customer_id` (opsional bila kasbon), `reference_no` (opsional), `note` |
 | `21` | `AGENT_VOID` | `void_tx_id`, `ref_agent_tx_id`, `ref_business_date`, `session_id`, `approved_by` (UUID **supervisor**), `reason`, `refund_cash_source` (**wajib** bila lintas shift) |
 | `22` | `QUEUE_ITEM_CANCEL` | `cancel_id`, `ref_command_id` (perintah antrean sebelumnya yang dibatalkan), `reason`, `approved_by` (UUID pelaku/pemilik atau supervisor sesuai jenis perintah asal) |
-| `26` | `STOCK_TRANSFORM` | Fitur **"Ubah Bentuk"** (pecah karung, sortir telur): `transform_id`, `store_id`, `source_product_id`, `source_qty_milli`, `outputs[]` (`product_id`, `qty_milli`), `shrink_qty_milli`, `approved_by` *(usulan: wajib pemilik bila susut di atas batas wajar)*, `note` |
-| `27` | `OPNAME_COUNT` | Hitung fisik opname oleh karyawan (belum mengubah stok): `opname_id`, `store_id`, `rack_code` (opsional, untuk opname per rak — usulan), `counted_at`, `lines[]` (`product_id`, `counted_qty_milli`, `snapshot_system_qty_milli` disimpan server/internal tanpa ditampilkan ke layar — usulan), `counted_by`, `note` |
-| `28` | `OPNAME_APPROVE` | Persetujuan pemilik atas hasil opname (baru menerbitkan mutasi stok & jurnal): `approval_id`, `opname_id`, `decision` (`approve` / `reject_recount`), `approved_by` (wajib pemilik), `note` |
+| `26` | `STOCK_TRANSFORM` | Fitur **"Ubah Bentuk"** (pecah karung, sortir telur): `transform_id`, `store_id`, `source_product_id`, `source_qty_milli`, `outputs[]` (`product_id`, `qty_milli`, `manual_cost_rp` opsional utk sortir multi-hasil; bawaan dibagi menurut jumlah), `shrink_qty_milli`, `approved_by` (wajib pemilik bila susut di atas batas wajar bawaan toko / per barang), `note` |
+| `27` | `OPNAME_COUNT` | Hitung fisik opname oleh karyawan (belum mengubah stok): `opname_id`, `store_id`, `rack_code` (opsional, untuk opname per rak), `counted_at`, `lines[]` (`product_id`, `counted_qty_milli`, `snapshot_system_qty_milli` disimpan internal tanpa ditampilkan ke layar), `counted_by`, `note` |
+| `28` | `OPNAME_APPROVE` | Persetujuan pemilik atas hasil opname (baru menerbitkan mutasi stok & jurnal; tanggal buku = tanggal rak dihitung, bila periode tertutup ikut `ADR-0038`): `approval_id`, `opname_id`, `decision` (`approve` / `reject_recount`), `approved_by` (wajib pemilik), `note` |
 | `29` | `AGENT_TX_STATUS` | Perubahan status *append-only* transaksi agen: `event_id`, `ref_agent_tx_id`, `new_status` (`succeeded` / `failed_refunded`), `refund_cash_source` (wajib bila `failed_refunded`), `note` |
 
 ### 1.9 Cara Mengirim `harga_setor` Terenkripsi

@@ -1,6 +1,6 @@
 # RFC-0022: Spesifikasi Sesi Pemilik, `device_seq` Satu Rantai (A1), dan Enkripsi Antrean Offline
 
-- **Status:** Usulan (belum disetujui; **jangan dikodekan**)
+- **Status:** **Disetujui** (2026-12-29 oleh pemilik proyek)
 - **Tanggal:** 2026-12-29
 - **Terkait:** `docs/rfc/RFC-0019-kebutuhan-sembako.md` (bagian 5, 5d, 6, 8.4), `docs/Rancangan_Ata_revisi.md` (bagian 6, 13.1, 13.3), `docs/Rancangan_Ata_teknis.md` (bagian 2), `crates/ata-server/Cargo.toml`, `crates/ata-ffi/Cargo.toml`, `crates/ata-core/Cargo.toml`
 
@@ -8,7 +8,7 @@
 - **Urutan `device_seq`:** diputuskan memakai **A1 (satu rantai per perangkat)**.
 - **Pembatalan antrean offline:** **tidak menghapus** catatan antrean sebelum `durable_seq`; pembatalan selalu berupa **perintah baru** (`QUEUE_ITEM_CANCEL` / `COST_CORRECT`).
 - **Bukti otorisasi offline:** diputuskan memakai **O1** (verifikasi PIN Argon2id lokal + tanda tangan Ed25519 perangkat; rantai hash BLAKE3 bukan tanda tangan; **tidak membuktikan identitas orangnya**).
-- **Library kriptografi *envelope encryption*:** **DIPUTUSKAN (`ADR-0042`)** — cukup **`aws-lc-rs 1.20.0`** (Opsi 2, tanpa pustaka AEAD baru). Sudah **lolos uji bangun Android `aarch64-linux-android`** (API 24, NDK `28.2.13676358`, `21.00s`, `.so` `2.4M` / `2.1M` *stripped*) di `/tmp/uji-aws-lc-rs-android`. *(Status RFC-0022 secara keseluruhan tetap **Usulan** sampai pemilik meninjau.)*
+- **Library kriptografi *envelope encryption*:** **DIPUTUSKAN (`ADR-0042`)** — cukup **`aws-lc-rs 1.20.0`** (Opsi 2, tanpa pustaka AEAD baru). Sudah **lolos uji bangun Android `aarch64-linux-android`**, baik berdiri sendiri (`2.4M` / `2.1M` *stripped*) maupun **digabung dengan SQLCipher (`vendored-openssl`) di `ata-ffi`** tanpa bentrok simbol (`11M` / `8.6M` *stripped*).
 
 ---
 
@@ -111,11 +111,13 @@ Sumber primer yang diperiksa langsung (docs.rs untuk **`aws-lc-rs 1.20.0`**):
 - **Cakupan API yang dibangun:** `kem::ML_KEM_768`, `agreement::X25519`, `hkdf::HKDF_SHA256`, `aead::AES_256_GCM`, dan `aead::CHACHA20_POLY1305` (`aws-lc-rs = "=1.20.0"`, `aws-lc-sys v0.48.0`).
 - **Hasil:** **LULUS** (exit code `0`) dalam **`21.00s`** (real `21.028s`).
 - **Ukuran `.so`:** **`2.4M`** (sebelum strip) / **`2.1M`** (sesudah `llvm-strip`). Simbol `uji_kripto_ok` terverifikasi lewat `llvm-nm -D`; dependensi dinamis hanya `libdl.so` dan `libc.so`.
+- **Uji bangun gabungan `aws-lc-rs` + SQLCipher di `ata-ffi` (salinan repo sementara `/tmp/uji-ata-ffi-aws-lc`, sudah dihapus):**
+  - `aws-lc-rs = "=1.20.0"` (`aws-lc-sys v0.48.0`) + `rusqlite = "=0.44.0"` (`bundled-sqlcipher-vendored-openssl`, `openssl-src 400.1.0+4.1.0`, `sqlcipher-src 421.0.0`), `libprotoc 3.21.12`, fungsi `#[uniffi::export] pub fn uji_gabung_aws_lc_rs_sqlcipher() -> i32`.
+  - **Hasil:** **LULUS tanpa bentrok simbol** (link akhir `2.97s`, `libata_ffi.so` **`11M`** / **`8.6M`** *stripped*, simbol UniFFI ekspor terverifikasi, `NEEDED`: `libdl.so`, `liblog.so`, `libm.so`, `libc.so`).
 - **Belum diuji (wajib pada `4P.2` / `5.6`):**
   1. Uji jalan (enkapsulasi/dekapsulasi/AEAD) di HP atau emulator Android asli.
-  2. Kemungkinan bentrok simbol saat digabung dengan **OpenSSL vendored SQLCipher** (`ADR-0009`) di `ata-ffi`.
-  3. Target 32-bit `armv7-linux-androideabi` (bila diperlukan).
-  4. Pengukuran waktu enkripsi per catatan pada HP termurah terhadap target `< 20 ms`.
+  2. Target 32-bit `armv7-linux-androideabi` (bila diperlukan).
+  3. Pengukuran waktu enkripsi per catatan pada HP termurah terhadap target `< 20 ms`.
 
 ---
 
@@ -176,7 +178,7 @@ Saat `SALE_VOID = 9` atau `AGENT_VOID = 21` tiba di server:
 ### Batas perlindungan saat offline (jujur)
 - **Pencabutan akses terlambat:** jika akses supervisor sudah dicabut di server tetapi HP masih offline, PIN supervisor masih bisa lolos sampai HP tersambung dan mengunduh pembaruan `role_assignment`/`app_user` (sesuai `Rancangan_Ata_revisi.md` bagian 8).
 - **Risiko PIN pendek:** jika HP dicuri dan enkripsi lokal berhasil ditembus, PIN pendek lebih mudah ditebak secara offline; karena itu database lokal wajib tetap memakai SQLCipher.
-- **Tahanan kasbon menunggak:** *(Usulan — menunggu tinjauan pemilik)* **PIN supervisor tidak bisa membuka tahanan kasbon menunggak** — wajib **PIN pemilik**. Bila HP sedang offline dan status tunggakan terbaru belum terunduh dari server, layar menampilkan peringatan jujur.
+- **Tahanan kasbon menunggak:** **PIN supervisor tidak bisa membuka tahanan kasbon menunggak** (disetujui pemilik) — wajib **PIN pemilik**. Bila HP sedang offline dan status tunggakan terbaru belum terunduh dari server, layar menampilkan peringatan jujur.
 
 ---
 

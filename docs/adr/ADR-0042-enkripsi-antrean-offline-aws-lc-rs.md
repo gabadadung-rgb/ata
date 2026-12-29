@@ -36,17 +36,26 @@ Pemilik menetapkan **Opsi 2**: cukup memakai `aws-lc-rs` tanpa menambah pustaka 
   - Simbol ekspor terverifikasi lewat `llvm-nm -D`: `00000000000c38e8 T uji_kripto_ok`.
   - Dependensi dinamis (`llvm-readelf -d`): hanya `libdl.so` dan `libc.so`.
 
+### Uji bangun gabungan `aws-lc-rs` + SQLCipher di `ata-ffi` (salinan repo sementara)
+- **Lokasi uji:** `/tmp/uji-ata-ffi-aws-lc` (salinan repo sementara di luar repo utama; sudah dihapus setelah uji selesai).
+- **Konfigurasi uji:** `aws-lc-rs = { version = "=1.20.0", default-features = false, features = ["aws-lc-sys"] }` (`aws-lc-sys v0.48.0`) digabung di `crates/ata-ffi` bersama `rusqlite = "=0.44.0"` (`bundled-sqlcipher-vendored-openssl`, `openssl-src 400.1.0+4.1.0`, `sqlcipher-src 421.0.0`). Fungsi `#[uniffi::export] pub fn uji_gabung_aws_lc_rs_sqlcipher() -> i32` memanggil `ML_KEM_768`, `X25519`, `HKDF_SHA256`, `AES_256_GCM`, dan `CHACHA20_POLY1305`.
+- **Toolchain:** `rustc 1.100.0`, `cargo 1.100.0`, `libprotoc 3.21.12`, target `aarch64-linux-android` (`arm64-v8a`, `android-24`), Android NDK `28.2.13676358` (r28c).
+- **Perintah:** `cargo build --manifest-path /tmp/uji-ata-ffi-aws-lc/Cargo.toml -p ata-ffi --lib --release --target aarch64-linux-android`.
+- **Hasil:** **LULUS tanpa bentrok simbol** (exit code `0`; tahap link akhir `2.97s`).
+  - Ukuran `libata_ffi.so`: **`11M`** (sebelum strip) / **`8.6M`** (sesudah `llvm-strip`).
+  - Simbol ekspor UniFFI terverifikasi (`llvm-nm -D`): `uniffi_ata_ffi_checksum_func_uji_gabung_aws_lc_rs_sqlcipher` dan `uniffi_ata_ffi_fn_func_uji_gabung_aws_lc_rs_sqlcipher`.
+  - Dependensi dinamis (`llvm-readelf -d`): `libdl.so`, `liblog.so`, `libm.so`, `libc.so`.
+
 ## Alasan
 
 - Tidak menambah dependensi kriptografi baru ke `Cargo.lock` sehingga beban perawatan dan audit `cargo-deny` lebih kecil.
-- `aws-lc-rs 1.20.0` sudah ada di `Cargo.lock` dan terbukti membangun bersih untuk `aarch64-linux-android` (API 24) dengan NDK r28c.
+- `aws-lc-rs 1.20.0` sudah ada di `Cargo.lock` dan terbukti membangun serta menaut bersih untuk `aarch64-linux-android` (API 24) dengan NDK r28c, baik sendiri maupun digabung dengan OpenSSL vendored SQLCipher di `ata-ffi`.
 
 ## Akibat dan Hal yang Belum Diuji
 
 - **Belum diuji** (wajib diperiksa pada `4P.2` / `5.6`):
   1. Menjalankan fungsi enkripsi/dekripsi di **HP atau emulator Android asli** (baru diuji bangun & link).
-  2. Kemungkinan **bentrok simbol** saat `aws-lc-sys` digabung dalam satu pustaka `.so` bersama **OpenSSL vendored SQLCipher** (`ADR-0009`) di `ata-ffi`.
-  3. Target 32-bit `armv7-linux-androideabi` (jika kelak dibutuhkan).
-  4. Pengukuran waktu enkripsi per catatan pada HP termurah terhadap target simpan `< 20 ms` (`Rancangan_Ata_revisi.md` bagian 3).
-  5. Tinjauan keamanan ahli kriptografi atas penggunaan `AES_256_GCM` / `CHACHA20_POLY1305` (nonce 96-bit) dengan kunci turunan sekali pakai per catatan.
-- `RFC-0022` sendiri **tetap berstatus `Usulan`** sampai pemilik meninjau dan menyetujui revisi dokumen secara keseluruhan.
+  2. Target 32-bit `armv7-linux-androideabi` (jika kelak dibutuhkan).
+  3. Pengukuran waktu enkripsi per catatan pada HP termurah terhadap target simpan `< 20 ms` (`Rancangan_Ata_revisi.md` bagian 3).
+  4. Tinjauan keamanan ahli kriptografi atas penggunaan `AES_256_GCM` / `CHACHA20_POLY1305` (nonce 96-bit) dengan kunci turunan sekali pakai per catatan.
+- `RFC-0019` s.d. `RFC-0022` telah **Disetujui** pemilik pada 2026-12-29 sesudah uji bangun gabungan ini lulus.
