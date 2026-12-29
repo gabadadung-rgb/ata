@@ -7,7 +7,8 @@
 ## Ringkasan status keputusan
 - **Urutan `device_seq`:** diputuskan memakai **A1 (satu rantai per perangkat)**.
 - **Pembatalan antrean offline:** **tidak menghapus** catatan antrean sebelum `durable_seq`; pembatalan selalu berupa **perintah baru** (`QUEUE_ITEM_CANCEL` / `COST_CORRECT`).
-- **Library kriptografi *envelope encryption*:** **BELUM diputuskan** (menunggu pilihan pemilik dan uji kompilasi Android).
+- **Bukti otorisasi offline:** diputuskan memakai **O1** (verifikasi PIN Argon2id lokal + tanda tangan Ed25519 perangkat; rantai hash BLAKE3 bukan tanda tangan; **tidak membuktikan identitas orangnya**).
+- **Library kriptografi *envelope encryption*:** **BELUM diputuskan** (menunggu uji kompilasi Android; di VM saat ini **Android NDK** dan target Rust **`aarch64-linux-android`** belum terpasang).
 
 ---
 
@@ -184,5 +185,5 @@ Saat `SALE_VOID = 9` atau `AGENT_VOID = 21` tiba di server:
 ---
 
 ## Keputusan yang masih diminta dari pemilik
-1. Setelah uji kompilasi Android (kapan Anda izinkan dijalankan), apakah ingin memprioritaskan **Opsi 1** (patuh penuh peta kripto 13.1), **Opsi 2** (hemat library dengan AEAD dari `aws-lc-rs`, ubah peta kripto lewat ADR), atau **Opsi 3** (Rust murni)?
-2. Untuk bukti otorisasi offline input sensitif pemilik, apakah setuju memakai **O1** (lebih sederhana) atau **O2** (kunci per pengguna)?
+1. Izin memasang **Android NDK** dan target Rust **`aarch64-linux-android`** (atau menjalankan uji kompilasi di komputer lain yang sudah punya NDK) untuk menguji kompilasi `aws-lc-rs 1.20.0` di folder sementara di luar repo.
+2. Setelah uji kompilasi Android selesai, pilih **Opsi 1** (patuh penuh peta kripto 13.1), **Opsi 2** (hemat library dengan AEAD dari `aws-lc-rs`, ubah peta kripto lewat ADR), atau **Opsi 3** (Rust murni).

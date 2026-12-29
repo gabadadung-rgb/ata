@@ -169,19 +169,27 @@ Di `perintah.proto:109-115`, `CashMoveBody` saat ini berakhir di field `5` (`rea
   2. Saat melengkapi atau mengubah `harga_setor` barang titipan: lewat `COST_CORRECT = 17` dengan `cost_kind = consignment_setor`.
 - Server menyimpan *ciphertext* dan nilai hasil dekripsi hanya di tabel internal `consignment_item_cost` (RLS *fail-closed*). `harga_setor` **tidak pernah** dikirim kembali ke HP kasir (diblokir `CHECK` di `sync_change_log`).
 
-### 1.10 Data Induk: Offline vs Online Saja (Belum Diputuskan — Pilihan & Saran)
+### 1.10 Data Induk: Keputusan Offline vs Online Saja
 
-Perubahan data induk (tambah/ubah barang, harga jual, pelanggan, batas utang, dan penitip) berisiko bentrok bila dilakukan di lebih dari satu HP saat offline. Berikut pilihan yang perlu diputuskan pemilik:
+| Aksi data induk | Keputusan pemilik | Catatan |
+|---|---|---|
+| **Tambah barang baru** | **Bisa offline** | Masuk antrean HP lewat `PRODUCT_CREATE = 23` |
+| **Tambah pelanggan baru** | **Bisa offline** | Masuk antrean HP lewat `CUSTOMER_CREATE = 24` |
+| **Tambah penitip baru** | **Bisa offline** | Masuk antrean HP lewat `CONSIGNOR_CREATE = 25` |
+| **Ubah barang** | **Online saja** | Hanya dari layar pemilik saat online |
+| **Ubah penitip** | **Online saja** | Hanya dari layar pemilik saat online |
+| **Ubah harga jual resmi** | **Online saja** | Harga tawar per baris transaksi tetap bisa offline lewat izin baris (`SaleLine`) |
+| **Ubah batas utang pelanggan** | **Online saja** | Hanya dari layar pemilik saat online |
 
-| Data induk | Pilihan A: **Harus bisa offline** (masuk antrean HP) | Pilihan B: **Online saja** (hanya lewat layar pemilik saat online) | Saran sementara |
+### 1.11 Rincian Perintah Tambah Data Induk Offline (`23–25`)
+
+| No | `CommandType` | Isi utama body (usulan) | Validasi & penanganan konflik di server |
 |---|---|---|---|
-| **Tambah/ubah barang** | Barang baru langsung bisa dijual di HP saat mati lampu/internet. Risiko: duplikat SKU/barcode bila ada 2 HP offline. | Tidak ada duplikat SKU/barcode lintas HP; tapi warung tidak bisa menjual barang baru sampai internet menyala. | **Pilihan A** untuk MVP 1 kasir (atau *draf sementara* lokal sampai online), dengan validasi konflik SKU/barcode saat sinkron. |
-| **Ubah harga jual** | Pemilik bisa ganti harga saat offline (cocok dengan `price_override` lokal). Risiko: selisih harga antar-HP bila lebih dari 1 kasir. | Harga pusat tetap satu sumber kebenaran; tidak ada konflik harga. | **Pilihan B** untuk harga resmi pusat; harga tawar-menawar per transaksi tetap bisa offline lewat izin baris (`SaleLine`). |
-| **Tambah pelanggan** | Pelanggan baru bisa langsung didaftarkan saat antre tanpa internet. Risiko: nomor HP/nama duplikat. | Data pelanggan lebih bersih tanpa duplikat; tapi kasbon pelanggan baru tertahan saat offline. | **Pilihan A** (cukup ID unik UUIDv7 + nama singkat; data sensitif dilengkapi saat online). |
-| **Ubah batas utang pelanggan** | Fleksibel saat darurat offline. Risiko: batas utang bisa dinaikkan berkali-kali tanpa kontrol pusat jika multi-HP. | Kontrol risiko utang lebih kuat dan satu sumber kebenaran di server. | **Pilihan B (online saja)** — saat offline darurat, gunakan alur persetujuan PIN pemilik/mode batas yang sudah ada. |
-| **Tambah/ubah penitip (konsinyasi)** | Bisa terima barang dari penitip baru saat sales datang meski internet putus. Risiko: penitip ganda. | Data penitip rapi dan konsisten untuk rekap `Utang Titipan`. | **Pilihan A** untuk terima cepat di warung (1 kasir), atau **Pilihan B** jika pemilik setuju penitip baru didaftarkan dulu saat online. |
+| `23` | `PRODUCT_CREATE` | `product_id` (UUIDv7), `sku`, `name`, `ownership_kind` (`milik_sendiri` / `titipan`), `base_unit_id`, `base_unit_name`, `barcodes[]`, `primary_location` (opsional), `backup_location` (opsional), `track_expiry` (bool), `min_stock_milli` (opsional), `initial_price_rp` (opsional, bukan harga beli), `offline_auth_proof` | Tidak pernah memuat `harga_beli`/`harga_setor` (dikirim terpisah via `STOCK_RECEIVE = 12` / `STOCK_ADJUST = 15`). Jika `sku` atau `barcode` bentrok saat sinkron, barang tetap dibuat/ditautkan sementara atau diberi tanda periksa pemilik agar transaksi penjualan yang sudah merujuk `product_id` baru tidak hilang. |
+| `24` | `CUSTOMER_CREATE` | `customer_id` (UUIDv7), `display_name`, `tier_code` (bawaan `eceran`), `offline_auth_proof` | Data pribadi tambahan disimpan terpisah (tidak ikut hash penjualan). Pelanggan baru offline tidak otomatis mendapat batas utang bebas — batas utang tetap diatur **online saja**. |
+| `25` | `CONSIGNOR_CREATE` | `consignor_id` (UUIDv7), `name`, `contact_note` (opsional), `offline_auth_proof` | Jika nama penitip mirip/ganda saat sinkron, server menandai untuk digabung/ditinjau pemilik saat online tanpa memutus referensi barang titipan yang sudah diterima. |
 
-> *Status:* tabel di atas **bukan keputusan akhir**. Pemilik diminta memilih per baris sebelum `CommandType` baru untuk data induk ditambahkan.
+> *Catatan:* pengubahan data yang berstatus **online saja** (ubah barang, ubah penitip, ubah harga jual resmi, ubah batas utang) **tidak** dibuatkan `CommandType` offline dan ditolak jika dikirim lewat antrean perangkat tanpa sesi pemilik online.
 
 ## Urutan rilis aman
 1. Terapkan migrasi server `0012+` dan perbarui binary server (wajib tetap menerima `format_version = 1` dan `CommandType` lama).

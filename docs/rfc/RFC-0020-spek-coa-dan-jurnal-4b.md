@@ -180,18 +180,19 @@ Tabel `journal_entry` memiliki batasan `UNIQUE (tenant_id, source_type, source_i
 
 ### Catatan Batal Transaksi (`SALE_VOID = 9` dan `AGENT_VOID = 21`)
 - Pembatalan penjualan memakai **`SALE_VOID = 9`**, dan pembatalan transaksi agen memakai **`AGENT_VOID = 21`**. Keduanya cukup dengan **persetujuan supervisor** (`approved_by`) dan alasan wajib.
-- **`SALE_VOID = 9` membalik seluruh jurnal terkait penjualan asal:** bukan hanya `sale` / `sale_cogs` / `sale_consignment`, tetapi juga **semua jurnal `cost_adjust` yang sebelumnya pernah diterbitkan untuk penjualan tersebut**.
+- **Hanya jurnal yang masih aktif:** `SALE_VOID = 9` (dan `AGENT_VOID = 21`) **hanya membalik jurnal yang masih aktif** — yaitu jurnal yang belum pernah dibalik oleh `journal_entry` lain (`NOT EXISTS (SELECT 1 FROM journal_entry r WHERE r.tenant_id = j.tenant_id AND r.reverses_id = j.entry_id)`).
+- Cakupan jurnal aktif yang dibalik oleh `SALE_VOID = 9`: `sale`, `sale_cogs`, `sale_consignment`, seluruh `cost_adjust` yang masih aktif, **termasuk seluruh `cost_correct` terkait yang masih aktif**. Jurnal yang sebelumnya sudah dibalik (misalnya oleh `cost_correct_reversal`) **tidak** dibalik ulang.
 - Untuk **batal lintas shift**, sumber kas pengembalian **wajib** dipilih dan dicatat (`1110 Kas Laci` shift aktif atau `1120 Kas Toko / Bank`), tanpa mengubah tutup kasir shift lama.
 
 ### Aturan `source_type` dan `source_id` Jurnal Pembalik (Unik per Jurnal Asal)
-Karena satu perintah pembatalan atau koreksi bisa membalik lebih dari satu jurnal asal (misalnya `sale` + `sale_cogs` + beberapa `cost_adjust`), setiap jurnal pembalik **wajib** memakai **`source_id = original_entry_id`** (ID jurnal asal yang dibalik) dan mengisi **`reverses_id = original_entry_id`**:
+Karena satu perintah pembatalan atau koreksi bisa membalik lebih dari satu jurnal asal yang masih aktif (misalnya `sale` + `sale_cogs` + `cost_adjust` / `cost_correct` aktif), setiap jurnal pembalik **wajib** memakai **`source_id = original_entry_id`** (ID jurnal asal yang dibalik) dan mengisi **`reverses_id = original_entry_id`**:
 
 | Kejadian pembalik | `source_type` jurnal pembalik | `source_id` | `reverses_id` | Alasan |
 |---|---|---|---|---|
-| Batal penjualan (`SALE_VOID = 9`) | `sale_void_reversal` | `original_entry_id` | `original_entry_id` | Tiap jurnal asal (`sale`, `sale_cogs`, `sale_consignment`, tiap `cost_adjust`) punya baris pembalik sendiri yang unik; *retry* tidak pernah menggandakan |
-| Batal transaksi agen (`AGENT_VOID = 21`) | `agent_void_reversal` | `original_entry_id` | `original_entry_id` | Unik per jurnal agen asal dan idempoten saat *retry* |
-| Batal antrean yang sudah dijurnal (`QUEUE_ITEM_CANCEL = 22`) | `queue_cancel_reversal` | `original_entry_id` | `original_entry_id` | Unik per jurnal yang dibatalkan dan idempoten saat *retry* |
-| Koreksi harga yang sudah dijurnal (`COST_CORRECT = 17`) | `cost_correct_reversal` | `original_entry_id` | `original_entry_id` | Unik per jurnal lama yang diganti dan idempoten saat *retry* |
+| Batal penjualan (`SALE_VOID = 9`) | `sale_void_reversal` | `original_entry_id` | `original_entry_id` | Tiap jurnal asal **yang masih aktif** (`sale`, `sale_cogs`, `sale_consignment`, `cost_adjust`, `cost_correct`) punya baris pembalik sendiri yang unik; *retry* tidak pernah menggandakan |
+| Batal transaksi agen (`AGENT_VOID = 21`) | `agent_void_reversal` | `original_entry_id` | `original_entry_id` | Unik per jurnal agen asal yang masih aktif dan idempoten saat *retry* |
+| Batal antrean yang sudah dijurnal (`QUEUE_ITEM_CANCEL = 22`) | `queue_cancel_reversal` | `original_entry_id` | `original_entry_id` | Unik per jurnal aktif yang dibatalkan dan idempoten saat *retry* |
+| Koreksi harga yang sudah dijurnal (`COST_CORRECT = 17`) | `cost_correct_reversal` | `original_entry_id` | `original_entry_id` | Unik per jurnal lama aktif yang diganti dan idempoten saat *retry* |
 
 > Catatan: satu jurnal asal hanya boleh dibalik paling banyak **satu kali** (dijaga `UNIQUE (tenant_id, reverses_id)` di `docs/Rancangan_Ata_akuntansi.md` bagian 6).
 
