@@ -618,7 +618,9 @@ async fn bug0014_sale_dan_cash_move_sesi_perangkat_lain_sudah_tutup_dan_rollback
     // Lewati karantina seq=1 device_b via tombstone lalu coba CASH_MOVE ke sesi Device A.
     srv.admin
         .execute(
-            "UPDATE quarantined_command SET skipped_by = $4, skipped_at = now() \
+            "UPDATE quarantined_command SET skipped_by = $4, skipped_at = now(), \
+             executed_by_operator = 'ops-uji@ata', skip_reason = 'simulasi tombstone uji', \
+             approval_note = 'uji otomatis lokal' \
              WHERE tenant_id = $1 AND device_id = $2 AND device_seq = $3",
             &[&fx.tenant_id, &fx.device_b, &1i64, &fx.user_id],
         )
