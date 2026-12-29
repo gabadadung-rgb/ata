@@ -180,17 +180,31 @@ Tabel `journal_entry` memiliki batasan `UNIQUE (tenant_id, source_type, source_i
 
 ### Catatan Batal Transaksi (`SALE_VOID = 9` dan `AGENT_VOID = 21`)
 - Pembatalan penjualan memakai **`SALE_VOID = 9`**, dan pembatalan transaksi agen memakai **`AGENT_VOID = 21`**. Keduanya cukup dengan **persetujuan supervisor** (`approved_by`) dan alasan wajib.
-- **`SALE_VOID = 9` membalik seluruh jurnal terkait penjualan asal:** bukan hanya `sale` / `sale_cogs` / `sale_consignment`, tetapi juga **semua jurnal `cost_adjust` yang sebelumnya pernah diterbitkan untuk penjualan tersebut** (masing-masing lewat jurnal pembalik dengan `reverses_id` menunjuk `entry_id` jurnal aslinya).
+- **`SALE_VOID = 9` membalik seluruh jurnal terkait penjualan asal:** bukan hanya `sale` / `sale_cogs` / `sale_consignment`, tetapi juga **semua jurnal `cost_adjust` yang sebelumnya pernah diterbitkan untuk penjualan tersebut**.
 - Untuk **batal lintas shift**, sumber kas pengembalian **wajib** dipilih dan dicatat (`1110 Kas Laci` shift aktif atau `1120 Kas Toko / Bank`), tanpa mengubah tutup kasir shift lama.
+
+### Aturan `source_type` dan `source_id` Jurnal Pembalik (Unik per Jurnal Asal)
+Karena satu perintah pembatalan atau koreksi bisa membalik lebih dari satu jurnal asal (misalnya `sale` + `sale_cogs` + beberapa `cost_adjust`), setiap jurnal pembalik **wajib** memakai **`source_id = original_entry_id`** (ID jurnal asal yang dibalik) dan mengisi **`reverses_id = original_entry_id`**:
+
+| Kejadian pembalik | `source_type` jurnal pembalik | `source_id` | `reverses_id` | Alasan |
+|---|---|---|---|---|
+| Batal penjualan (`SALE_VOID = 9`) | `sale_void_reversal` | `original_entry_id` | `original_entry_id` | Tiap jurnal asal (`sale`, `sale_cogs`, `sale_consignment`, tiap `cost_adjust`) punya baris pembalik sendiri yang unik; *retry* tidak pernah menggandakan |
+| Batal transaksi agen (`AGENT_VOID = 21`) | `agent_void_reversal` | `original_entry_id` | `original_entry_id` | Unik per jurnal agen asal dan idempoten saat *retry* |
+| Batal antrean yang sudah dijurnal (`QUEUE_ITEM_CANCEL = 22`) | `queue_cancel_reversal` | `original_entry_id` | `original_entry_id` | Unik per jurnal yang dibatalkan dan idempoten saat *retry* |
+| Koreksi harga yang sudah dijurnal (`COST_CORRECT = 17`) | `cost_correct_reversal` | `original_entry_id` | `original_entry_id` | Unik per jurnal lama yang diganti dan idempoten saat *retry* |
+
+> Catatan: satu jurnal asal hanya boleh dibalik paling banyak **satu kali** (dijaga `UNIQUE (tenant_id, reverses_id)` di `docs/Rancangan_Ata_akuntansi.md` bagian 6).
 
 ### Pemetaan Jurnal `COST_CORRECT = 17` dan `QUEUE_ITEM_CANCEL = 22`
 
-| `source_type` | Kondisi perintah lama | Debit / Kredit | Catatan |
-|---|---|---|---|
-| `cost_correct` | Harga beli baru **melengkapi** yang kosong (`"modal belum diisi"`) | Sama seperti penerimaan/HPP susulan (`1310`/`5110`/`3130`) | Memakai `source_id` deterministik per `trigger_command_id` |
-| `cost_correct` | Mengoreksi harga beli yang **sudah pernah dijurnal** | 1) Jurnal pembalik penuh atas jurnal lama (`reverses_id`) **atau** 2) jurnal selisih baru (`cost_adjust`) | Jurnal lama tidak pernah diubah; `posting_date` mengikuti periode terbuka |
-| `queue_item_cancel` | Perintah lama **belum sempat dijurnal** (dibatalkan sebelum diproses buku besar) | Tidak membuat jurnal | Server menandai perintah lama dibatalkan; antrean lokal tetap utuh sampai `durable_seq` |
-| `queue_item_cancel` | Perintah lama **sudah sempat dijurnal** sebelum `QUEUE_ITEM_CANCEL` tiba | Jurnal pembalik penuh atas `entry_id` lama (`reverses_id` = jurnal lama) | Semua efek stok/utang/HPP terkait ikut dibalik secara atomik; `source_id` memakai `command_id` dari `QUEUE_ITEM_CANCEL` |
+**Keputusan cara koreksi harga (`COST_CORRECT = 17`) — satu cara baku:** selalu memakai **jurnal pembalik penuh atas jurnal lama + jurnal baru bernilai benar** (tidak memakai metode selisih). Alasannya: jejak audit paling jelas, tidak rawan salah hitung saat harga dikoreksi lebih dari sekali, dan setiap angka baru mudah dicocokkan langsung dengan nota pemasok.
+
+| `source_type` | `source_id` | Kondisi perintah lama | Debit / Kredit | Catatan |
+|---|---|---|---|---|
+| `cost_correct` | UUID deterministik dari `(tenant_id, correction_id, product_id, line_no)` | Harga beli baru **melengkapi** yang kosong (`"modal belum diisi"`) | Jurnal penerimaan / HPP susulan sesuai nilai benar (`1310`/`5110`/`3130`) | Tidak ada jurnal lama yang dibalik |
+| `cost_correct_reversal` + `cost_correct` | Pembalik: `original_entry_id`; Baru: UUID deterministik dari `(tenant_id, correction_id, product_id, line_no)` | Mengoreksi harga beli yang **sudah pernah dijurnal** | 1) Balik penuh jurnal lama (`cost_correct_reversal`, `reverses_id = original_entry_id`), lalu 2) catat jurnal baru bernilai benar (`cost_correct`) | Jurnal lama tidak pernah diubah; `posting_date` mengikuti periode terbuka, `source_date` tetap tanggal asal |
+| *(tidak ada jurnal)* | — | `QUEUE_ITEM_CANCEL = 22` saat perintah lama **belum sempat dijurnal** | Tidak membuat jurnal | Server menandai perintah lama dibatalkan; antrean lokal tetap utuh sampai `durable_seq` |
+| `queue_cancel_reversal` | `original_entry_id` | `QUEUE_ITEM_CANCEL = 22` saat perintah lama **sudah sempat dijurnal** | Jurnal pembalik penuh atas `original_entry_id` (`reverses_id = original_entry_id`) | Semua efek stok/utang/HPP terkait ikut dibalik secara atomik |
 
 ## Pertanyaan terbuka sebelum menjadi ADR
 1. Apakah `4120 Potongan Penjualan` memakai `kind = 'revenue'` (saldo normal Debit) atau dipecah kolom di laporan?

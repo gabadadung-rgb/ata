@@ -131,9 +131,11 @@ Tujuan: membuktikan `aws-lc-rs 1.20.0` (dengan `kem::ML_KEM_768` dan `agreement:
   - label domain/versi (mis. `"ata.secret.aad.v1"`),
   - `tenant_id` (16 byte),
   - `device_id` (16 byte),
-  - `command_id` (16 byte), dan
-  - `enc_key_id` (16 byte).
-  Tujuannya agar *ciphertext* tidak dapat disalin atau dipindahkan ke tenant lain, perangkat lain, perintah lain, maupun kunci lain — bila satu byte saja berubah, dekripsi gagal.
+  - `command_id` (16 byte),
+  - `enc_key_id` (16 byte),
+  - `line_no` (4 byte little-endian, `uint32`), dan
+  - `product_id` (16 byte).
+  Tujuannya agar *ciphertext* tidak dapat disalin atau dipindahkan ke tenant lain, perangkat lain, perintah lain, kunci lain, baris lain, maupun barang lain — bila satu byte saja berubah, dekripsi gagal.
 - Saat rotasi kunci, server tetap menyimpan kunci privat lama dalam masa transisi agar antrean offline dari HP yang lama tidak terhubung tetap bisa didekripsi.
 - Setiap *ciphertext* wajib menyertakan `enc_key_id` dan `alg_suite` (`Rancangan_Ata_revisi.md` bagian 13.1 baris 642).
 - Pembersihan teks terbuka di memori: di Rust gunakan `zeroize::Zeroizing`; di UI Android (Kotlin), hindari menaruh `harga_beli` dalam `String` berumur panjang—kirim sebagai `ByteArray` sementara yang segera dinolkan setelah diteruskan ke `ata-core`.
@@ -141,7 +143,7 @@ Tujuan: membuktikan `aws-lc-rs 1.20.0` (dengan `kem::ML_KEM_768` dan `agreement:
 ### Pilihan bukti otorisasi offline (untuk input sensitif pemilik)
 | Pilihan | Cara kerja | Untung | Rugi |
 |---|---|---|---|
-| **O1. Verifikasi PIN Argon2id lokal + tanda tangan rantai perangkat** *(saran awal)* | Saat pemilik membuka layar pemilik di HP, PIN diverifikasi ke hash Argon2id lokal. Perintah mencatat `actor_user_id`, waktu, dan masuk rantai hash Ed25519 perangkat. | Sederhana, tidak perlu manajemen kunci privat tambahan per pengguna. | Jika HP dikuasai penuh, penyerang bisa memalsukan `actor_user_id` di rantai perangkat. |
+| **O1. Verifikasi PIN Argon2id lokal + tanda tangan Ed25519 perangkat** *(saran awal)* | Saat pemilik membuka layar pemilik di HP, PIN diverifikasi ke hash Argon2id lokal. Perintah sensitif mencatat `actor_user_id` dan waktu, lalu **ditandatangani oleh kunci Ed25519 perangkat**. *(Catatan tegas: rantai hash `prev_hash`/`hash` memakai **BLAKE3**, **bukan** tanda tangan kriptografis.)* | Sederhana, tidak perlu manajemen kunci privat tambahan per pengguna. | **Tidak membuktikan identitas orangnya** — hanya membuktikan perintah berasal dari HP terdaftar. Jika HP dikuasai penuh, penyerang bisa memalsukan `actor_user_id`. |
 | **O2. Kunci tanda tangan Ed25519 per pengguna** | Tiap pemilik/supervisor punya pasangan kunci Ed25519 sendiri yang dibungkus di SQLCipher dan dibuka oleh PIN saat login. | Bukti kriptografis terpisah antara *perangkat* dan *orang*. | Jauh lebih rumit: butuh distribusi kunci publik pengguna, rotasi, pemulihan saat lupa PIN/ganti HP. |
 
 ### Batas perlindungan yang jujur

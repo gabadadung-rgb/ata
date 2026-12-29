@@ -153,14 +153,35 @@ Di `perintah.proto:109-115`, `CashMoveBody` saat ini berakhir di field `5` (`rea
 | `12` | `STOCK_RECEIVE` | `receive_id`, `store_id`, `session_id` (opsional jika dari laci), `supplier_name`/`supplier_id` (opsional), `payment_status` (`lunas_laci` / `lunas_kas_toko` / `tempo`), `due_date` (opsional), `lines[]` (`product_id`, `unit_id`, `qty_milli`, `conversion_milli`, `expiry_date` opsional, `is_bonus_zero` bool, `encrypted_cost` opsional), `offline_auth_proof` |
 | `13` | `SUPPLIER_SETTLE` | `settle_id`, `ref_receive_id`, `amount_rp`, `funding_source` (`lunas_laci` / `lunas_kas_toko`), `session_id` (bila dari laci), `note` |
 | `14` | `STOCK_OPENING` | `opening_id`, `store_id`, `lines[]` (`product_id`, `qty_milli`, `encrypted_unit_cost` opsional / `"modal belum diisi"`), `offline_auth_proof` |
-| `15` | `STOCK_ADJUST` | `adjust_id`, `store_id`, `reason` (`opname` / `rusak` / `kedaluwarsa` / `prive_barang` / `terima_titipan` / `retur_titipan` / `hilang_titipan`), `lines[]` (`product_id`, `qty_delta_milli`, `expiry_date` opsional), `consignor_id` (opsional), `approved_by` (wajib untuk `prive_barang`/opname), `note` |
+| `15` | `STOCK_ADJUST` | `adjust_id`, `store_id`, `reason` (`opname` / `rusak` / `kedaluwarsa` / `prive_barang` / `terima_titipan` / `retur_titipan` / `hilang_titipan`), `lines[]` (`product_id`, `qty_delta_milli`, `expiry_date` opsional, `encrypted_cost` opsional khusus `terima_titipan` untuk **`harga_setor`**), `consignor_id` (opsional), `approved_by` (wajib untuk `prive_barang`/opname), `note` |
 | `16` | `CONSIGNMENT_PAYOUT` | `payout_id`, `consignor_id`, `amount_rp`, `funding_source` (`lunas_laci` / `lunas_kas_toko`), `session_id` (bila dari laci), `note` |
-| `17` | `COST_CORRECT` | `correction_id`, `ref_command_id` (perintah penerimaan/saldo awal/titipan asal yang dilengkapi atau dikoreksi), `product_id`, `encrypted_cost` (`harga_beli` atau `harga_setor` baru), `reason`, `offline_auth_proof` |
+| `17` | `COST_CORRECT` | `correction_id`, `cost_kind` (`purchase_cost` untuk `harga_beli` atau `consignment_setor` untuk **`harga_setor`**), `ref_command_id` (perintah penerimaan/saldo awal/titipan asal yang dilengkapi atau dikoreksi), `product_id`, `line_no`, `encrypted_cost` (`EncryptedBlob` terenkripsi dengan AAD `RFC-0022`), `reason`, `offline_auth_proof` |
 | `18` | `RECEIVABLE_OPENING` | `opening_id`, `party_kind` (`customer` / `employee`), `party_id` (`customer_id` atau `employee_id`), `amount_rp`, `note` |
 | `19` | `RECEIVABLE_PAYMENT` | `payment_id`, `customer_id`, `session_id`, `payments[]` (`method`, `amount_rp`, `provider_ref` opsional), `note` (melunasi kasbon paling lama dulu / FIFO di server) |
 | `20` | `AGENT_TX` | `agent_tx_id`, `session_id`, `agent_account_id`, `tx_kind` (`tarik_tunai` / `transfer_topup` / `isi_saldo` / `tarik_saldo`), `cash_amount_rp`, `agent_balance_delta_rp`, `fee_rp`, `payment_method` (untuk transfer/top-up), `customer_id` (opsional bila kasbon), `reference_no` (opsional), `note` |
 | `21` | `AGENT_VOID` | `void_tx_id`, `ref_agent_tx_id`, `ref_business_date`, `session_id`, `approved_by` (UUID **supervisor**), `reason`, `refund_cash_source` (**wajib** bila lintas shift) |
 | `22` | `QUEUE_ITEM_CANCEL` | `cancel_id`, `ref_command_id` (perintah antrean sebelumnya yang dibatalkan), `reason`, `approved_by` (UUID pelaku/pemilik atau supervisor sesuai jenis perintah asal) |
+
+### 1.9 Cara Mengirim `harga_setor` Terenkripsi
+- `harga_setor` (barang titipan) memakai amplop `EncryptedBlob` yang **sama persis** dengan `harga_beli` (pertukaran kunci + AEAD + AAD memuat `tenant_id`, `device_id`, `command_id`, `enc_key_id`, **`line_no`**, dan **`product_id`** sesuai `RFC-0022`).
+- Ada dua jalur pengiriman:
+  1. Saat menerima barang titipan baru offline/online: lewat `STOCK_ADJUST = 15` (`reason = terima_titipan`) pada field `lines[].encrypted_cost`.
+  2. Saat melengkapi atau mengubah `harga_setor` barang titipan: lewat `COST_CORRECT = 17` dengan `cost_kind = consignment_setor`.
+- Server menyimpan *ciphertext* dan nilai hasil dekripsi hanya di tabel internal `consignment_item_cost` (RLS *fail-closed*). `harga_setor` **tidak pernah** dikirim kembali ke HP kasir (diblokir `CHECK` di `sync_change_log`).
+
+### 1.10 Data Induk: Offline vs Online Saja (Belum Diputuskan — Pilihan & Saran)
+
+Perubahan data induk (tambah/ubah barang, harga jual, pelanggan, batas utang, dan penitip) berisiko bentrok bila dilakukan di lebih dari satu HP saat offline. Berikut pilihan yang perlu diputuskan pemilik:
+
+| Data induk | Pilihan A: **Harus bisa offline** (masuk antrean HP) | Pilihan B: **Online saja** (hanya lewat layar pemilik saat online) | Saran sementara |
+|---|---|---|---|
+| **Tambah/ubah barang** | Barang baru langsung bisa dijual di HP saat mati lampu/internet. Risiko: duplikat SKU/barcode bila ada 2 HP offline. | Tidak ada duplikat SKU/barcode lintas HP; tapi warung tidak bisa menjual barang baru sampai internet menyala. | **Pilihan A** untuk MVP 1 kasir (atau *draf sementara* lokal sampai online), dengan validasi konflik SKU/barcode saat sinkron. |
+| **Ubah harga jual** | Pemilik bisa ganti harga saat offline (cocok dengan `price_override` lokal). Risiko: selisih harga antar-HP bila lebih dari 1 kasir. | Harga pusat tetap satu sumber kebenaran; tidak ada konflik harga. | **Pilihan B** untuk harga resmi pusat; harga tawar-menawar per transaksi tetap bisa offline lewat izin baris (`SaleLine`). |
+| **Tambah pelanggan** | Pelanggan baru bisa langsung didaftarkan saat antre tanpa internet. Risiko: nomor HP/nama duplikat. | Data pelanggan lebih bersih tanpa duplikat; tapi kasbon pelanggan baru tertahan saat offline. | **Pilihan A** (cukup ID unik UUIDv7 + nama singkat; data sensitif dilengkapi saat online). |
+| **Ubah batas utang pelanggan** | Fleksibel saat darurat offline. Risiko: batas utang bisa dinaikkan berkali-kali tanpa kontrol pusat jika multi-HP. | Kontrol risiko utang lebih kuat dan satu sumber kebenaran di server. | **Pilihan B (online saja)** — saat offline darurat, gunakan alur persetujuan PIN pemilik/mode batas yang sudah ada. |
+| **Tambah/ubah penitip (konsinyasi)** | Bisa terima barang dari penitip baru saat sales datang meski internet putus. Risiko: penitip ganda. | Data penitip rapi dan konsisten untuk rekap `Utang Titipan`. | **Pilihan A** untuk terima cepat di warung (1 kasir), atau **Pilihan B** jika pemilik setuju penitip baru didaftarkan dulu saat online. |
+
+> *Status:* tabel di atas **bukan keputusan akhir**. Pemilik diminta memilih per baris sebelum `CommandType` baru untuk data induk ditambahkan.
 
 ## Urutan rilis aman
 1. Terapkan migrasi server `0012+` dan perbarui binary server (wajib tetap menerima `format_version = 1` dan `CommandType` lama).
