@@ -1,7 +1,7 @@
 # ADR-0044: Distribusi Kunci Publik Enkripsi Server (`ServerEncKeyChange`), Tanda Tangan v2, *Trust Anchor* TLS, dan Penyimpanan File Kunci `0600`
 
 - **Tanggal:** 2026-12-29
-- **Status:** Usulan (menunggu tinjauan PR draf pemilik atas rincian teknis; lima keputusan pokok sudah ditetapkan pemilik pada 2026-12-29)
+- **Status:** Disetujui (2026-12-29)
 - **Disetujui oleh:** Pemilik proyek (5 keputusan pokok, 2026-12-29)
 - **Acuan:** `docs/rfc/RFC-0021-spek-wire-format-dan-migrasi-sembako.md`, `docs/rfc/RFC-0022-spek-sesi-pemilik-dan-enkripsi-offline.md`, `docs/adr/ADR-0042-enkripsi-antrean-offline-aws-lc-rs.md`, `docs/adr/ADR-0043-kunci-format-v2-pembulatan-device-seq-dan-migrasi.md`, `server/migrations/0014_kunci_enkripsi_dan_antibocor.sql`
 
