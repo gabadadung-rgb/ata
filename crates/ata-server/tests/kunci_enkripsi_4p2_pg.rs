@@ -1,0 +1,320 @@
+//! Tes integrasi PostgreSQL 19 untuk `4P.2` tahap 2 (`0014_kunci_enkripsi_dan_antibocor.sql`
+//! dan `ata_server::kunci_enkripsi`).
+//!
+//! Menguji memakai peran aplikasi non-admin (`ata_app`):
+//! - Isolasi RLS lintas tenant (tenant A tidak bisa baca/tulis kunci tenant B).
+//! - Tanpa `app.tenant_id`, akses SELECT dan INSERT gagal (*fail-closed*).
+//! - Kunci aktif kedua untuk tenant yang sama ditolak (`server_encryption_key_one_active`).
+//! - Transisi status tidak sah ditolak: `active -> purged`, `retired -> active`, `purged -> retired`.
+//! - Mengubah isi kunci publik dan `DELETE` ditolak.
+//! - Payload `sync_change_log` berisi `harga_setor` atau `private_key` (level atas) ditolak.
+//! - Fungsi `simpan_kunci_publik_aktif`, `pensiunkan_kunci_aktif`, dan `hapus_kunci_pensiun_aman`
+//!   berjalan di PostgreSQL 19 asli.
+//! - Bukti celah: key terlarang yang bersarang di dalam objek/array JSONB saat ini **lolos CHECK**
+//!   `sync_change_log_payload_check` (tidak diubah di PR ini sesuai arahan pemilik).
+
+use std::env;
+
+use ata_core::enkripsi_offline::{KunciPrivatServer, KunciPublikServerBertanda};
+use ata_server::kunci_enkripsi::{
+    hapus_kunci_pensiun_aman, pensiunkan_kunci_aktif, simpan_kunci_publik_aktif,
+    tandatangani_kunci_publik_ed25519,
+};
+use deadpool_postgres::{Config, Runtime};
+use tokio_postgres::{Client, NoTls};
+use uuid::Uuid;
+
+async fn konek_direct(var_env: &str) -> Result<Client, String> {
+    let url = env::var(var_env).map_err(|e| format!("env {var_env} wajib diset: {e}"))?;
+    let (client, conn) = tokio_postgres::connect(&url, NoTls)
+        .await
+        .map_err(|e| format!("gagal konek PostgreSQL uji: {e}"))?;
+    tokio::spawn(async move {
+        if let Err(err) = conn.await {
+            eprintln!("koneksi PG terputus: {err}");
+        }
+    });
+    Ok(client)
+}
+
+async fn konek_pool_app() -> Result<deadpool_postgres::Client, String> {
+    let url =
+        env::var("ATA_TEST_APP_URL").map_err(|e| format!("env ATA_TEST_APP_URL wajib: {e}"))?;
+    let mut cfg = Config::new();
+    cfg.url = Some(url);
+    let pool = cfg
+        .create_pool(Some(Runtime::Tokio1), NoTls)
+        .map_err(|e| format!("gagal membuat pool ata_app: {e}"))?;
+    pool.get()
+        .await
+        .map_err(|e| format!("gagal ambil koneksi pool ata_app: {e}"))
+}
+
+async fn buat_tenant(admin: &Client, nama: &str) -> Result<Uuid, String> {
+    let tenant_id = Uuid::now_v7();
+    admin
+        .execute(
+            "INSERT INTO tenant (tenant_id, shard_id, name) VALUES ($1, 0, $2)",
+            &[&tenant_id, &nama],
+        )
+        .await
+        .map_err(|e| format!("gagal membuat tenant uji: {e}"))?;
+    Ok(tenant_id)
+}
+
+async fn set_tenant(client: &Client, tenant_id: Uuid) -> Result<(), String> {
+    client
+        .execute(
+            "SELECT set_config('app.tenant_id', $1, false)",
+            &[&tenant_id.to_string()],
+        )
+        .await
+        .map_err(|e| format!("gagal set app.tenant_id: {e}"))?;
+    Ok(())
+}
+
+fn buat_kunci_bertanda(seed_id: u8) -> Result<(Uuid, KunciPublikServerBertanda), String> {
+    let key_id_bytes = [seed_id; 16];
+    let (pub_k, _priv_k) =
+        KunciPrivatServer::buat_pasangan(key_id_bytes).map_err(|e| e.to_string())?;
+    let seed_sig = [seed_id.wrapping_add(10); 32];
+    let (bertanda, _vk) =
+        tandatangani_kunci_publik_ed25519(pub_k, &seed_sig).map_err(|e| e.to_string())?;
+    Ok((Uuid::from_bytes(key_id_bytes), bertanda))
+}
+
+#[tokio::test]
+async fn rls_lintas_tenant_dan_tanpa_tenant_id_gagal() -> Result<(), String> {
+    let admin = konek_direct("ATA_TEST_ADMIN_URL").await?;
+    let app = konek_pool_app().await?;
+    let app_b = konek_pool_app().await?;
+    let app_kosong = konek_pool_app().await?;
+
+    let tenant_a = buat_tenant(&admin, "Toko A Enc").await?;
+    let tenant_b = buat_tenant(&admin, "Toko B Enc").await?;
+    let (key_a, bertanda_a) = buat_kunci_bertanda(0xA1)?;
+
+    // Tanpa app.tenant_id -> SELECT dan INSERT wajib gagal (fail-closed).
+    assert!(
+        app_kosong
+            .query("SELECT enc_key_id FROM server_encryption_key", &[])
+            .await
+            .is_err(),
+        "SELECT tanpa app.tenant_id harus gagal"
+    );
+    assert!(
+        simpan_kunci_publik_aktif(&app_kosong, tenant_a, 1, &bertanda_a)
+            .await
+            .is_err(),
+        "INSERT tanpa app.tenant_id harus gagal"
+    );
+
+    // Tenant A menyimpan kunci miliknya.
+    set_tenant(&app, tenant_a).await?;
+    simpan_kunci_publik_aktif(&app, tenant_a, 1, &bertanda_a).await?;
+
+    // Tenant B tidak boleh melihat maupun menyisipkan kunci untuk tenant A.
+    set_tenant(&app_b, tenant_b).await?;
+    let terlihat_b = app_b
+        .query(
+            "SELECT enc_key_id FROM server_encryption_key WHERE enc_key_id = $1",
+            &[&key_a],
+        )
+        .await
+        .map_err(|e| format!("query B gagal: {e}"))?;
+    assert!(
+        terlihat_b.is_empty(),
+        "tenant B tidak boleh membaca kunci tenant A"
+    );
+
+    let (_, bertanda_palsu) = buat_kunci_bertanda(0xA2)?;
+    assert!(
+        simpan_kunci_publik_aktif(&app_b, tenant_a, 1, &bertanda_palsu)
+            .await
+            .is_err(),
+        "tenant B tidak boleh menulis kunci milik tenant A"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn satu_kunci_aktif_transisi_status_ubah_isi_dan_delete_ditolak() -> Result<(), String> {
+    let admin = konek_direct("ATA_TEST_ADMIN_URL").await?;
+    let app = konek_pool_app().await?;
+    let tenant = buat_tenant(&admin, "Toko Rotasi Enc").await?;
+    set_tenant(&app, tenant).await?;
+
+    let (key_1, bertanda_1) = buat_kunci_bertanda(0xB1)?;
+    let (key_2, bertanda_2) = buat_kunci_bertanda(0xB2)?;
+
+    simpan_kunci_publik_aktif(&app, tenant, 1, &bertanda_1).await?;
+
+    // Kunci aktif kedua untuk tenant yang sama wajib ditolak.
+    assert!(
+        simpan_kunci_publik_aktif(&app, tenant, 1, &bertanda_2)
+            .await
+            .is_err(),
+        "kunci aktif kedua untuk tenant yang sama harus ditolak"
+    );
+
+    // Transisi tidak sah: active -> purged ditolak.
+    assert!(
+        app.execute(
+            "UPDATE server_encryption_key SET status = 'purged', retired_at = now(), purged_at = now() \
+             WHERE tenant_id = $1 AND enc_key_id = $2",
+            &[&tenant, &key_1],
+        )
+        .await
+        .is_err(),
+        "transisi active -> purged harus ditolak"
+    );
+
+    // Mengubah isi kunci publik ditolak (column-level GRANT / trigger).
+    let x_baru = [0xEEu8; 32];
+    assert!(
+        app.execute(
+            "UPDATE server_encryption_key SET x25519_pub = $1 WHERE tenant_id = $2 AND enc_key_id = $3",
+            &[&x_baru.as_slice(), &tenant, &key_1],
+        )
+        .await
+        .is_err(),
+        "UPDATE kolom kunci publik harus ditolak"
+    );
+
+    // DELETE oleh ata_app ditolak.
+    assert!(
+        app.execute(
+            "DELETE FROM server_encryption_key WHERE tenant_id = $1 AND enc_key_id = $2",
+            &[&tenant, &key_1],
+        )
+        .await
+        .is_err(),
+        "DELETE pada server_encryption_key harus ditolak"
+    );
+
+    // Pensiunkan kunci 1 -> kunci 2 sekarang boleh aktif.
+    let pensiun = pensiunkan_kunci_aktif(&app, tenant, key_1).await?;
+    assert_eq!(pensiun, 1);
+    simpan_kunci_publik_aktif(&app, tenant, 2, &bertanda_2).await?;
+
+    // Transisi tidak sah: retired -> active ditolak.
+    assert!(
+        app.execute(
+            "UPDATE server_encryption_key SET status = 'active', retired_at = NULL \
+             WHERE tenant_id = $1 AND enc_key_id = $2",
+            &[&tenant, &key_1],
+        )
+        .await
+        .is_err(),
+        "transisi retired -> active harus ditolak"
+    );
+
+    // Guard hapus_kunci_pensiun_aman: masih ada HP belum rotasi -> ditolak.
+    assert!(
+        hapus_kunci_pensiun_aman(&app, tenant, key_1, 3)
+            .await
+            .is_err(),
+        "hapus_kunci_pensiun_aman harus gagal bila jumlah_hp_belum_rotasi > 0"
+    );
+
+    // Setelah semua HP sudah rotasi (0) -> retired -> purged berhasil.
+    let dipurge = hapus_kunci_pensiun_aman(&app, tenant, key_1, 0).await?;
+    assert_eq!(dipurge, 1);
+
+    // Transisi tidak sah: purged -> retired ditolak.
+    assert!(
+        app.execute(
+            "UPDATE server_encryption_key SET status = 'retired', purged_at = NULL \
+             WHERE tenant_id = $1 AND enc_key_id = $2",
+            &[&tenant, &key_1],
+        )
+        .await
+        .is_err(),
+        "transisi purged -> retired harus ditolak"
+    );
+
+    // Pastikan kunci 2 tetap active dan kunci 1 berstatus purged.
+    let status_1: String = app
+        .query_one(
+            "SELECT status FROM server_encryption_key WHERE tenant_id = $1 AND enc_key_id = $2",
+            &[&tenant, &key_1],
+        )
+        .await
+        .map_err(|e| format!("gagal baca status key_1: {e}"))?
+        .get(0);
+    let status_2: String = app
+        .query_one(
+            "SELECT status FROM server_encryption_key WHERE tenant_id = $1 AND enc_key_id = $2",
+            &[&tenant, &key_2],
+        )
+        .await
+        .map_err(|e| format!("gagal baca status key_2: {e}"))?
+        .get(0);
+    assert_eq!(status_1, "purged");
+    assert_eq!(status_2, "active");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn sync_change_log_tolak_key_terlarang_level_atas_dan_buktikan_celah_bersarang()
+-> Result<(), String> {
+    let admin = konek_direct("ATA_TEST_ADMIN_URL").await?;
+    let app = konek_pool_app().await?;
+    let tenant = buat_tenant(&admin, "Toko AntiBocor Enc").await?;
+    set_tenant(&app, tenant).await?;
+
+    // 1. Key terlarang level atas wajib DITOLAK oleh CHECK.
+    for (seq, payload) in [
+        (1_i64, serde_json::json!({"harga_setor": 12000})),
+        (2_i64, serde_json::json!({"private_key": "rahasia"})),
+    ] {
+        let res = app
+            .execute(
+                "INSERT INTO sync_change_log \
+                 (tenant_id, change_seq, entity_type, operation, entity_key, payload) \
+                 VALUES ($1, $2, 'server_enc_key', 'upsert', 'k1', $3)",
+                &[&tenant, &seq, &payload],
+            )
+            .await;
+        assert!(
+            res.is_err(),
+            "payload level atas {payload} seharusnya ditolak CHECK"
+        );
+    }
+
+    // 2. BUKTI CELAH: operator `?|` pada PostgreSQL hanya memeriksa key level atas.
+    //    Key terlarang yang bersarang di dalam objek maupun array saat ini LOLOS CHECK.
+    let nested_obj = serde_json::json!({"meta": {"harga_setor": 12000}});
+    let nested_arr = serde_json::json!({"items": [{"private_key": "rahasia"}]});
+
+    app.execute(
+        "INSERT INTO sync_change_log \
+         (tenant_id, change_seq, entity_type, operation, entity_key, payload) \
+         VALUES ($1, 10, 'server_enc_key', 'upsert', 'nested-obj', $2)",
+        &[&tenant, &nested_obj],
+    )
+    .await
+    .map_err(|e| format!("BUKTI: nested_obj tidak lagi lolos CHECK: {e}"))?;
+
+    app.execute(
+        "INSERT INTO sync_change_log \
+         (tenant_id, change_seq, entity_type, operation, entity_key, payload) \
+         VALUES ($1, 11, 'server_enc_key', 'upsert', 'nested-arr', $2)",
+        &[&tenant, &nested_arr],
+    )
+    .await
+    .map_err(|e| format!("BUKTI: nested_arr tidak lagi lolos CHECK: {e}"))?;
+
+    let jumlah_lolos: i64 = app
+        .query_one(
+            "SELECT count(*) FROM sync_change_log WHERE tenant_id = $1 AND change_seq IN (10, 11)",
+            &[&tenant],
+        )
+        .await
+        .map_err(|e| format!("gagal hitung bukti nested: {e}"))?
+        .get(0);
+    assert_eq!(jumlah_lolos, 2);
+
+    Ok(())
+}
