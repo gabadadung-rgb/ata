@@ -8,7 +8,7 @@
 - **Urutan `device_seq`:** diputuskan memakai **A1 (satu rantai per perangkat)**.
 - **Pembatalan antrean offline:** **tidak menghapus** catatan antrean sebelum `durable_seq`; pembatalan selalu berupa **perintah baru** (`QUEUE_ITEM_CANCEL` / `COST_CORRECT`).
 - **Bukti otorisasi offline:** diputuskan memakai **O1** (verifikasi PIN Argon2id lokal + tanda tangan Ed25519 perangkat; rantai hash BLAKE3 bukan tanda tangan; **tidak membuktikan identitas orangnya**).
-- **Library kriptografi *envelope encryption*:** **BELUM diputuskan** (menunggu uji kompilasi Android; di VM saat ini **Android NDK** dan target Rust **`aarch64-linux-android`** belum terpasang).
+- **Library kriptografi *envelope encryption*:** **DIPUTUSKAN (`ADR-0042`)** — cukup **`aws-lc-rs 1.20.0`** (Opsi 2, tanpa pustaka AEAD baru). Sudah **lolos uji bangun Android `aarch64-linux-android`** (API 24, NDK `28.2.13676358`, `21.00s`, `.so` `2.4M` / `2.1M` *stripped*) di `/tmp/uji-aws-lc-rs-android`. *(Status RFC-0022 secara keseluruhan tetap **Usulan** sampai pemilik meninjau.)*
 
 ---
 
@@ -90,11 +90,11 @@ Sumber primer yang diperiksa langsung (docs.rs untuk **`aws-lc-rs 1.20.0`**):
 - **Untung:** patuh 100% pada peta kripto `Rancangan_Ata_revisi.md` bagian 13.1 (baik `X25519+ML-KEM-768` maupun `AEGIS-256`/`XChaCha20-Poly1305`, nonce 192-bit yang sangat aman terhadap nonce acak pada `XChaCha20-Poly1305`).
 - **Rugi:** tetap menambah minimal satu library baru untuk AEAD, dan `aws-lc-rs` di Android tetap harus lolos uji kompilasi dulu.
 
-### Opsi 2 — **Menyimpang di AEAD saja** (hanya `aws-lc-rs 1.20.0` + `zeroize`)
+### Opsi 2 — **Dipilih pemilik (`ADR-0042`): menyimpang di AEAD saja** (hanya `aws-lc-rs 1.20.0` + `zeroize`)
 - Pertukaran kunci: `X25519` + `ML-KEM-768` memakai **`aws-lc-rs 1.20.0`**.
 - AEAD: memakai **`AES_256_GCM`** atau **`CHACHA20_POLY1305`** (keduanya tersedia di `aws-lc-rs`, nonce 96-bit). *Catatan: karena setiap catatan punya kunci simetris acak sekali pakai hasil HKDF, risiko benturan nonce 96-bit pada `AES_256_GCM`/`CHACHA20_POLY1305` dapat ditekan dengan memakai nonce acak atau tetap `0` hanya bila kunci **dijamin** unik per pesan (wajib ditinjau ahli kripto).*
 - **Untung:** **tidak menambah library baru sama sekali** ke `Cargo.lock`; lebih mudah dirawat dan diaudit.
-- **Rugi:** **menyimpang** dari `Rancangan_Ata_revisi.md` bagian 13.1 (yang menyebut `AEGIS-256`/`XChaCha20-Poly1305`), sehingga wajib ADR perubahan peta kripto bila dipilih. Tetap butuh uji kompilasi `aws-lc-rs` di Android.
+- **Rugi:** **menyimpang** dari `Rancangan_Ata_revisi.md` bagian 13.1 (yang menyebut `AEGIS-256`/`XChaCha20-Poly1305`), dicatat di `ADR-0042`.
 
 ### Opsi 3 — **Menyimpang penuh di HP (crate Rust murni semua)**
 - Pertukaran kunci: crate Rust murni untuk `X25519` + `ML-KEM-768` (mis. `x25519-dalek` + `ml-kem`).
@@ -104,23 +104,18 @@ Sumber primer yang diperiksa langsung (docs.rs untuk **`aws-lc-rs 1.20.0`**):
 
 ---
 
-## 6. Rencana Uji Kompilasi Android untuk `aws-lc-rs` (**Jangan Dijalankan Dulu**)
+## 6. Hasil Uji Bangun Android untuk `aws-lc-rs 1.20.0` (2026-12-29)
 
-Tujuan: membuktikan `aws-lc-rs 1.20.0` (dengan `kem::ML_KEM_768` dan `agreement::X25519`) bisa dikompilasi dan lolos tes untuk target Android sebelum opsi 1 atau 2 dipilih.
-
-1. **Prasyarat lingkungan (di luar repo atau di branch percobaan terpisah setelah disetujui):**
-   - Pastikan Android NDK dan target Rust Android (`aarch64-linux-android`, dan opsional `armv7-linux-androideabi`, `x86_64-linux-android` untuk emulator) sudah terpasang.
-   - Pastikan `cmake`, `clang`, dan alat build yang dibutuhkan `aws-lc-sys` tersedia di lingkungan build.
-2. **Percobaan build terisolasi (tanpa mengubah kode utama):**
-   - Tambahkan `aws-lc-rs = { version = "=1.20.0", default-features = false, features = ["aws-lc-sys"] }` hanya pada branch uji / proyek uji sementara.
-   - Uji `cargo check` / `cargo build --release --target aarch64-linux-android` (dan target 32-bit/emulator bila perlu).
-   - Catat apakah muncul error toolchain NDK, `bindgen`, ukuran binary `.so` yang bertambah, dan lama waktu kompilasi.
-3. **Uji runtime dasar di perangkat/emulator Android:**
-   - Buat pasangan kunci `ML_KEM_768` dan `X25519` di server, kirim kunci publik ke Android, lakukan enkapsulasi di Android, dekapsulasi ulang di server, pastikan *shared secret* sama persis.
-   - Ukur waktu enkripsi satu catatan di HP termurah (agar tidak mengganggu target simpan `< 20 ms` di `Rancangan_Ata_revisi.md` bagian 3).
-4. **Kriteria lulus/gagal:**
-   - **Lulus:** build bersih tanpa error NDK, ukuran `.so` wajar, dan tes silang Android ↔ server hijau. Lanjut memilih Opsi 1 atau Opsi 2.
-   - **Gagal:** catat penyebabnya dan laporkan ke pemilik untuk meninjau Opsi 3.
+- **Lokasi uji:** `/tmp/uji-aws-lc-rs-android` (folder sementara di luar repo utama; sudah dihapus setelah uji selesai).
+- **Toolchain:** `rustc 1.100.0`, `cargo 1.100.0`, target `aarch64-linux-android` (`arm64-v8a`, `android-24`), Android NDK `28.2.13676358` (r28c), `/usr/bin/cmake`.
+- **Cakupan API yang dibangun:** `kem::ML_KEM_768`, `agreement::X25519`, `hkdf::HKDF_SHA256`, `aead::AES_256_GCM`, dan `aead::CHACHA20_POLY1305` (`aws-lc-rs = "=1.20.0"`, `aws-lc-sys v0.48.0`).
+- **Hasil:** **LULUS** (exit code `0`) dalam **`21.00s`** (real `21.028s`).
+- **Ukuran `.so`:** **`2.4M`** (sebelum strip) / **`2.1M`** (sesudah `llvm-strip`). Simbol `uji_kripto_ok` terverifikasi lewat `llvm-nm -D`; dependensi dinamis hanya `libdl.so` dan `libc.so`.
+- **Belum diuji (wajib pada `4P.2` / `5.6`):**
+  1. Uji jalan (enkapsulasi/dekapsulasi/AEAD) di HP atau emulator Android asli.
+  2. Kemungkinan bentrok simbol saat digabung dengan **OpenSSL vendored SQLCipher** (`ADR-0009`) di `ata-ffi`.
+  3. Target 32-bit `armv7-linux-androideabi` (bila diperlukan).
+  4. Pengukuran waktu enkripsi per catatan pada HP termurah terhadap target `< 20 ms`.
 
 ---
 
@@ -181,9 +176,10 @@ Saat `SALE_VOID = 9` atau `AGENT_VOID = 21` tiba di server:
 ### Batas perlindungan saat offline (jujur)
 - **Pencabutan akses terlambat:** jika akses supervisor sudah dicabut di server tetapi HP masih offline, PIN supervisor masih bisa lolos sampai HP tersambung dan mengunduh pembaruan `role_assignment`/`app_user` (sesuai `Rancangan_Ata_revisi.md` bagian 8).
 - **Risiko PIN pendek:** jika HP dicuri dan enkripsi lokal berhasil ditembus, PIN pendek lebih mudah ditebak secara offline; karena itu database lokal wajib tetap memakai SQLCipher.
+- **Tahanan kasbon menunggak:** *(Usulan — menunggu tinjauan pemilik)* **PIN supervisor tidak bisa membuka tahanan kasbon menunggak** — wajib **PIN pemilik**. Bila HP sedang offline dan status tunggakan terbaru belum terunduh dari server, layar menampilkan peringatan jujur.
 
 ---
 
 ## Keputusan yang masih diminta dari pemilik
-1. Izin memasang **Android NDK** dan target Rust **`aarch64-linux-android`** (atau menjalankan uji kompilasi di komputer lain yang sudah punya NDK) untuk menguji kompilasi `aws-lc-rs 1.20.0` di folder sementara di luar repo.
-2. Setelah uji kompilasi Android selesai, pilih **Opsi 1** (patuh penuh peta kripto 13.1), **Opsi 2** (hemat library dengan AEAD dari `aws-lc-rs`, ubah peta kripto lewat ADR), atau **Opsi 3** (Rust murni).
+1. Meninjau usulan bahwa **PIN supervisor tidak bisa membuka tahanan kasbon menunggak** (wajib PIN pemilik).
+2. Meninjau dan menyetujui `RFC-0022` secara keseluruhan sebelum kode `4P.2` dimulai (keputusan enkripsi `aws-lc-rs 1.20.0` sendiri sudah dicatat di `ADR-0042`).

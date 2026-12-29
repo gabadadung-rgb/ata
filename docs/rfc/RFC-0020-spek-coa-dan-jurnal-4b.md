@@ -110,6 +110,10 @@ Mengikuti kolom `account.kind` pada `docs/Rancangan_Ata_akuntansi.md` bagian 6: 
 | `stock_loss_own` | Opname kurang / rusak / kedaluwarsa (milik sendiri) | `5230` | `1310` | Wajib alasan |
 | `stock_gain_own` | Opname lebih (milik sendiri) | `1310` | `4910` | Wajib alasan |
 | `prive_goods_own` | *Prive* barang milik sendiri | `3130` | `1310` | Sebesar HPP rata-rata |
+| `stock_transform` | Ubah Bentuk (pecah karung, sortir telur) | `1310` (SKU hasil) + `5230` (bila susut) | `1310` (SKU asal) | Modal ikut pindah presisi (`i128`, setengah menjauhi nol); susut terpisah |
+| `sale_return` (`layak_jual`) | Retur barang layak jual (`SALE_RETURN = 8`) | `4110` *(atau `4130`)* & `1310` | (`1220` dulu bila kasbon asal belum lunas, lalu `1110`/`1120`) & `5110` | Pilihan: ganti uang, tukar barang, atau potong kasbon |
+| `sale_return` (`rusak`) | Retur barang rusak (`SALE_RETURN = 8`) | `4110` *(atau `4130`)* & `5230` | (`1220` dulu bila kasbon asal belum lunas, lalu `1110`/`1120`) & `5110` | Barang rusak tidak kembali ke stok jual *(titipan rusak: tanya pemilik)* |
+| `agent_status_update` | Ubah status transaksi agen (`tertunda` → `berhasil` / `gagal + uang kembali`) | *(Tunggu keputusan akun kliring)* | *(Tunggu keputusan akun kliring)* | Pendapatan jasa agen `4220` hanya diakui saat `berhasil`; bila gagal, dana pelanggan dikembalikan penuh |
 | `session_diff` | Selisih kas tutup shift | `5250` (kurang) / `1110` (lebih) | `1110` (kurang) / `5250` (lebih) | `docs/Rancangan_Ata_akuntansi.md` bagian 2 |
 
 > Terima barang titipan dan pengembalian sisa titipan **tidak menghasilkan jurnal** (hanya mutasi kuantitas stok titipan).
@@ -211,3 +215,7 @@ Karena satu perintah pembatalan atau koreksi bisa membalik lebih dari satu jurna
 1. Apakah `4120 Potongan Penjualan` memakai `kind = 'revenue'` (saldo normal Debit) atau dipecah kolom di laporan?
 2. Apakah `5250 Selisih Kas` selalu masuk `Laba Operasional` (atau terpisah di bawahnya)?
 3. Konfirmasi akhir akuntan (`4B.6`) untuk pemetaan akun dan perlakuan pajak (PPN tetap ditunda di MVP).
+4. **Ubah Bentuk multi-hasil (mis. sortir telur ke >1 kualitas):** bagaimana cara membagi modal asal ke tiap SKU hasil (proporsi jumlah, proporsi harga jual, atau ditetapkan pemilik)?
+5. **Retur `SALE_RETURN = 8` — akun & titipan rusak:** apakah retur memakai `4110` langsung atau akun baru `4130 Retur Penjualan`? Dan jika **barang titipan** diretur dalam kondisi **`rusak`**, kerugian ditanggung penitip atau toko?
+6. **Transaksi agen berstatus `tertunda`:** apakah uang yang diterima dicatat ke akun kliring/titipan sementara sampai `berhasil`, atau jurnal baru dibuat saat status berubah ke `berhasil` / `gagal + uang kembali`?
+7. **Opname dua tahap:** apakah tanggal buku jurnal penyesuaian opname memakai tanggal **rak dihitung** (sesuai usulan *snapshot*) atau tanggal **pemilik menyetujui** (bila berbeda hari/periode)?
