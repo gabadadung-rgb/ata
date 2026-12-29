@@ -50,9 +50,17 @@ Keputusan arah pemilik:
 - **Penjualan tunai biasa:** selalu jalan bebas, kapan saja, tanpa menunggu internet maupun HP lain.
 - **Server online (HP tersambung ke server):** server menjadi **wasit tunggal** yang memeriksa batas kasbon, sisa jumlah retur, dan saldo agen sebelum disetujui otomatis (sesuai mode di `RFC-0019`: Mode Ketat tetap bawaan awal).
 - **Offline / tidak tersambung ke server:**
-  - **Kasbon, retur, dan saldo agen** wajib memakai **PIN pemilik** disertai peringatan jelas di layar: *"Tidak terhubung ke server. Data sisa utang/retur/saldo mungkin belum terbaru."*
+  - **Kasbon, retur, dan saldo agen** tidak dijalankan bebas tanpa izin. Usulan dua tingkat persetujuan offline:
+    1. **PIN pemilik** (tanpa batas tambahan dari sistem, tetap tercatat di log audit dan ditandai bila nanti bentrok di server).
+    2. **Usulan: PIN supervisor dengan batas nominal yang diatur pemilik** (misalnya maksimal Rp X per transaksi dan/atau per shift, dapat disetel `Rp 0` untuk mematikan hak supervisor offline). Bila nominal **di atas batas**, aplikasi tetap **wajib meminta PIN pemilik**.
+  - Layar selalu menampilkan peringatan jelas: *"Tidak terhubung ke server. Data sisa utang/retur/saldo mungkin belum terbaru."*
   - Tidak ada jatah offline otomatis di MVP.
   - Jika nanti saat data masuk ke server ternyata terjadi **bentrok** (misalnya kasbon menembus batas, saldo agen minus, atau retur dobel), server **tidak menghapus transaksi uang nyata** — server mencatat faktanya secara jujur dan membuat **peringatan/tugas periksa** bagi pemilik.
+  - **Risiko jujur PIN supervisor offline:**
+    - *Akumulasi lintas HP:* saat offline, dua HP berbeda bisa sama-sama memakai batas supervisor pada pelanggan/struk yang sama sehingga totalnya menembus batas nominal yang diinginkan pemilik.
+    - *Pencabutan terlambat:* jika pemilik mencabut hak supervisor atau menurunkan batas di server, perubahan baru berlaku setelah HP itu menerima pembaruan (langsung atau lewat estafet HP lain).
+    - *Kebocoran/tebak PIN:* PIN pendek yang sering diketik di layar kasir mudah dilihat orang lain; batas percobaan dan enkripsi database lokal tetap wajib (`Rancangan_Ata_revisi.md` bagian 8).
+    - *Mitigasi:* batas nominal supervisor disimpan terpisah dan hanya dapat diubah pemilik saat online; semua persetujuan supervisor offline wajib tercatat (`approved_by`) dan masuk daftar tinjauan pemilik setelah sinkron.
 
 ## 3. Jawaban 7 Pertanyaan Wajib (Disesuaikan dengan MVP Tanpa Raft)
 
@@ -111,15 +119,15 @@ Seluruh pilihan di bawah ini dibandingkan untuk kebutuhan MVP (**LAN router/hots
 
 ## 5. Gerbang Wajib Sebelum Skema Dikunci & ADR yang Dibutuhkan
 
-1. **Gerbang wajib:** sesuai arah pemilik, **`RFC-0023` disetujui + percobaan fisik 5–8 HP asli (`router mati`, `tanpa sinyal`, `layar mati`) wajib lulus terlebih dahulu sebelum skema stok, kasbon, dan retur dikunci.**
+1. **Gerbang wajib:** sesuai arah pemilik, **`RFC-0023` disetujui + percobaan fisik 5–8 HP asli** (memakai **purwarupa buangan di luar repo utama**, **data palsu**, dan **server tiruan penerima titipan**) **wajib lulus terlebih dahulu sebelum skema stok, kasbon, dan retur dikunci.**
 2. **ADR yang dibutuhkan setelah disetujui & uji `4M.1` lulus:**
    - ADR: **Keluarkan NATS, Raft/koordinator LAN, dan jatah offline dari MVP** (lokal dulu: LAN + Bluetooth + estafet).
    - ADR: **Format tanda tangan Ed25519 per perintah, estafet antar-HP di server, dan `store_device_roster`.**
    - ADR: **Pilihan API/library Bluetooth & Wi-Fi Android** (hasil perbandingan uji `4M.1`).
-   - ADR: **Aturan retur lintas HP, bentrok kasbon/saldo agen saat offline, dan peringatan pemilik.**
+   - ADR: **Aturan retur lintas HP, bentrok kasbon/saldo agen saat offline, dan batas nominal PIN supervisor offline.**
 
 ## 6. Pertanyaan Terbuka untuk Pemilik
 
-1. Apakah setuju **PIN pemilik** wajib untuk kasbon, retur, dan saldo agen saat HP tidak tersambung ke server (sesuai revisi ini)?
+1. Apakah setuju **PIN pemilik** (tanpa batas tambahan) atau juga mengaktifkan usulan **PIN supervisor berbatas nominal** (diatur pemilik, bawaan boleh `Rp 0` / mati) untuk kasbon, retur, dan saldo agen saat offline?
 2. Apakah HP percobaan `4M.1` boleh menggunakan **gabungan bawaan OS** (tanpa Google Play Services) dulu sebagai kandidat utama dibanding `Google Nearby Connections`?
 3. Apakah pemilik setuju **NATS, Raft, dan jatah offline** seluruhnya dicatat keluar dari MVP ke **Pengembangan** lewat ADR baru setelah tinjauan ini?

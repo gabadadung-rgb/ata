@@ -36,26 +36,31 @@ Berkas model baru (misalnya `tla/BanyakKasir.tla` dan `tla/BanyakKasir.cfg`) dib
 
 ## Bagian 2: Percobaan Fisik 5–8 HP Asli (Wajib Sebelum Skema Dikunci)
 
-> **Peringatan:** jangan menulis kode percobaan dan jangan menambah library Bluetooth/Wi-Fi ke repo utama sebelum rencana ini dan `RFC-0023` disetujui pemilik.
+> **Aturan isolasi `4M.1`:** percobaan wajib memakai **purwarupa buangan di luar repo utama** (folder/proyek terpisah yang tidak di-merge ke `ata`), seluruhnya dengan **data palsu** (bukan data toko asli), termasuk **server tiruan penerima titipan** untuk menguji penerimaan estafet dan balasan `durable_seq`. **Jangan** mengubah kode utama atau menambah library Bluetooth/Wi-Fi ke repo utama sebelum `RFC-0023` dan hasil uji ini disetujui pemilik.
 
 ### 2.1 Alat uji yang disiapkan
 - **5–8 HP Android asli** (campuran HP murah dan menengah, versi Android berbeda).
 - **1 router Wi-Fi toko biasa** (uji dengan internet, tanpa internet, dan **dimatikan/dicabut listrik**).
 - **1 HP cadangan sebagai hotspot portabel.**
-- **1 kartu seluler / sumber sinyal** hanya pada 1 HP untuk menguji peran **estafet ke server**.
-- **Catatan waktu (stopwatch/log timestamp)** di tiap HP.
+- **1 kartu seluler / sumber sinyal** hanya pada 1 HP untuk menguji peran **estafet ke server tiruan**.
+- **1 laptop/komputer lokal atau server uji sementara** yang menjalankan **server tiruan penerima titipan**.
+- **Catatan waktu dan persentase baterai** di tiap HP.
 
 ### 2.2 Skenario uji fisik wajib
 | No | Skenario | Langkah singkat | Yang diukur / dibuktikan |
 |---|---|---|---|
 | **U1** | **Saling menemukan otomatis (LAN + Bluetooth)** | Nyalakan 5–8 HP tanpa setelan IP atau memilih HP induk | Waktu saling menemukan lewat LAN dan lewat Bluetooth; uji juga cadangan QR |
-| **U2** | **Router mati / mati listrik** | Cabut listrik router selama 10 menit saat 5–8 HP tetap melakukan penjualan tunai | Apakah HP otomatis bertukar catatan lewat **Bluetooth** meski tanpa router dan tanpa internet |
-| **U3** | **Tanpa sinyal + 1 HP jadi kurir ke server** | Semua HP matikan data seluler kecuali 1 HP; buat transaksi di HP tanpa sinyal (termasuk data sensitif *ciphertext*) | Apakah catatan otomatis dititipkan ke HP bersinyal, diterima server dengan tanda tangan valid, *ciphertext* tidak terbaca di HP kurir, dan `durable_seq` kembali ke HP asal |
+| **U2** | **Router mati / mati listrik singkat** | Cabut listrik router selama 10 menit saat 5–8 HP tetap melakukan penjualan tunai | Apakah HP otomatis bertukar catatan lewat **Bluetooth** meski tanpa router dan tanpa internet |
+| **U3** | **Tanpa sinyal + 1 HP jadi kurir ke server tiruan** | Semua HP matikan data seluler kecuali 1 HP; buat transaksi data palsu di HP tanpa sinyal (termasuk bidang sensitif *ciphertext*) | Apakah catatan otomatis dititipkan ke HP bersinyal, diterima **server tiruan** dengan tanda tangan valid, *ciphertext* tidak terbaca di HP kurir, dan `durable_seq` kembali ke HP asal |
 | **U4** | **Layar mati (Doze Android)** | Matikan layar sebagian atau seluruh HP selama 10–30 menit | Apakah catatan tetap tersambung ulang tanpa macet saat layar menyala lagi; catat apakah butuh *foreground service* ringan atau cukup *foreground* |
 | **U5** | **Mode hotspot HP** | Hubungkan 5–8 HP ke 1 hotspot Android (tanpa router) | Apakah pertukaran catatan otomatis berjalan lewat hotspot (dan cek apakah ada *client isolation*) |
 | **U6** | **Uji isolasi klien (negatif)** | Nyalakan *AP/client isolation* di router | Apakah aplikasi mendeteksi dengan jujur tanpa macet dan otomatis memanfaatkan jalur Bluetooth |
-| **U7** | **Uji perbandingan kandidat library Android** | Bandingkan kandidat dari `RFC-0023` bagian 4 (bawaan OS `NSD + Bluetooth Classic/BLE` vs `Google Nearby Connections` jika diizinkan di proyek uji terpisah) | Keberhasilan sambung, kecepatan, konsumsi baterai, perilaku lintas merek HP murah, dan tanpa syarat Play Services bila diperlukan |
-| **U8** | **Target performa simpan tetap cepat** | Simpan transaksi tunai sambil sinkron LAN/Bluetooth berjalan di latar belakang | `simpan p99 < 20 ms`, `cari barcode p99 < 5 ms`, **0 gagal bayar** |
+| **U7** | **Uji perbandingan kandidat library Android** | Bandingkan kandidat dari `RFC-0023` bagian 4 (bawaan OS `NSD + Bluetooth Classic/BLE` vs `Google Nearby Connections` di proyek purwarupa buangan terpisah) | Keberhasilan sambung, kecepatan, konsumsi baterai, perilaku lintas merek HP murah, dan tanpa syarat Play Services bila diperlukan |
+| **U8** | **Target performa simpan tetap cepat** | Simpan transaksi tunai palsu sambil sinkron LAN/Bluetooth berjalan di latar belakang | `simpan p99 < 20 ms`, `cari barcode p99 < 5 ms`, **0 gagal bayar** |
+| **U9** | **Listrik padam beberapa jam** | Matikan router dan internet selama **2–4 jam** sambil mencatat transaksi berkala di 5–8 HP (mode Bluetooth), lalu nyalakan kembali | Apakah pertukaran Bluetooth tetap stabil selama berjam-jam, dan seluruh catatan menyatu utuh saat router/internet kembali |
+| **U10** | **Konsumsi baterai** | Catat persentase baterai semua HP di awal dan akhir sesi uji **2–4 jam** (layar campuran aktif/mati, LAN + Bluetooth aktif) | Persentase baterai terpakai per jam per HP (termasuk HP termurah) dibandingkan penggunaan normal |
+| **U11** | **HP mati mendadak saat sinkron** | Paksa tutup aplikasi (`force stop`), mode pesawat mendadak, atau *restart* pada HP pengirim **dan** HP penerima tepat saat sedang mengirim/menerima catatan estafet | Tidak ada database rusak, tidak ada catatan setengah jadi/hilang/ganda, antrean tetap utuh sampai `durable_seq`, dan sinkron otomatis lanjut saat aplikasi dibuka lagi |
+| **U12** | **Sambung Bluetooth tanpa *pairing* satu per satu** | Mulai dari HP yang **belum pernah dipasangkan** di Setelan Bluetooth Android; nyalakan purwarupa di 5–8 HP | Apakah HP saling menemukan dan bertukar catatan otomatis tanpa pengguna harus masuk Setelan Bluetooth untuk memasangkan (*pairing*) satu per satu |
 
 ---
 
@@ -64,19 +69,22 @@ Berkas model baru (misalnya `tla/BanyakKasir.tla` dan `tla/BanyakKasir.cfg`) dib
 Percobaan `4M.1` dinyatakan **LULUS** hanya jika **semua** syarat ini terpenuhi:
 1. **TLA+:** seluruh 6 sifat keselamatan pada Bagian 1.2 lolos TLC tanpa pelanggaran.
 2. **Penemuan otomatis (U1):** 5–8 HP saling menemukan otomatis tanpa setelan pengguna (**≤ 15 detik** lewat LAN normal; atau **≤ 30 detik** lewat Bluetooth saat router mati); cadangan QR berhasil **≤ 10 detik** per HP.
-3. **Router mati (U2):** penjualan tunai tetap berjalan **0 kegagalan**, dan catatan menyebar antar-HP lewat Bluetooth.
-4. **Estafet tanpa sinyal (U3):** catatan dari HP tanpa sinyal berhasil tiba di server lewat HP bersinyal tanpa ada data hilang, ganda, berubah, atau bocor (*ciphertext* utuh). Antrean HP asal hanya dibuang setelah menerima `durable_seq` dari server.
-5. **Layar mati & pemulihan (U4, U5, U6):** tidak ada macet/hang; setelah layar menyala atau jaringan pulih, seluruh HP menyatu identik (**jumlah dan total rupiah sama persis**) dalam **≤ 60 detik**.
-6. **Performa kasir (U8):** waktu simpan penjualan tunai tetap **p99 < 20 ms**.
-7. **Keputusan library (U7):** satu pilihan API/library Bluetooth & Wi-Fi Android dipilih berdasarkan bukti uji asli dan dicatat di **ADR baru**.
+3. **Router mati singkat & listrik padam beberapa jam (U2, U9):** penjualan tunai tetap **0 kegagalan**, catatan menyebar antar-HP lewat Bluetooth selama **2–4 jam** tanpa macet, dan seluruh HP menyatu identik (**jumlah dan total rupiah sama persis**) dalam **≤ 60 detik** setelah router/internet kembali menyala.
+4. **Estafet tanpa sinyal (U3):** catatan dari HP tanpa sinyal berhasil tiba di **server tiruan** lewat HP bersinyal tanpa data hilang, ganda, berubah, atau bocor (*ciphertext* utuh). Antrean HP asal hanya dibuang setelah menerima `durable_seq` dari server tiruan.
+5. **Layar mati & pemulihan (U4, U5, U6):** tidak ada macet/hang; setelah layar menyala atau jaringan pulih, seluruh HP menyatu identik dalam **≤ 60 detik**.
+6. **Konsumsi baterai (U10):** pemakaian baterai tambahan akibat LAN/Bluetooth latar **≤ 5% per jam** saat layar mati (dan terukur jujur per merek HP; jika melebihi batas pada HP termurah, mode hemat daya/interval wajib disesuaikan sebelum lulus).
+7. **HP mati mendadak saat sinkron (U11):** **0 database rusak**, **0 catatan hilang/ganda**, dan pengiriman otomatis pulih dalam **≤ 30 detik** setelah aplikasi dibuka kembali dan terhubung.
+8. **Bluetooth tanpa *pairing* manual (U12):** **minimal 5 HP asli** (target 8) berhasil saling menemukan dan bertukar catatan **tanpa memasangkan satu per satu di Setelan Bluetooth** (cukup memberi izin aplikasi sekali saat pertama kali dibuka).
+9. **Performa kasir (U8):** waktu simpan penjualan tunai tetap **p99 < 20 ms**.
+10. **Keputusan library (U7):** satu pilihan API/library Bluetooth & Wi-Fi Android dipilih berdasarkan bukti uji asli dan dicatat di **ADR baru**.
 
 ---
 
 ## Bagian 4: Rencana Mundur (*Fallback*) ke Hub Bila Gagal
 
-Jika uji 5–8 HP asli menunjukkan Bluetooth/LAN antar-HP terlalu tidak stabil pada mayoritas merek HP murah toko:
+Jika uji 5–8 HP asli menunjukkan Bluetooth/LAN antar-HP terlalu tidak stabil pada mayoritas merek HP murah toko (atau gagal U9–U12):
 1. **Hentikan sementara** jalur P2P penuh sebelum menghabiskan waktu memperbaiki perilaku acak lintas merek HP.
-2. **Catat hasil ukur jujur** (merek HP, versi Android, router, angka gagal) di ADR keputusan.
+2. **Catat hasil ukur jujur** (merek HP, versi Android, router, baterai, angka gagal) di ADR keputusan.
 3. **Aktifkan jalur mundur — Hub Lokal Opsional:**
    - Satu perangkat tetap di toko (mini-PC/STB Linux ringan atau HP khusus yang selalu terpasang di charger) menjadi titik temu LAN.
    - Format perintah (`command_id`, `device_seq`, hash, tanda tangan Ed25519, *ciphertext*) **tidak perlu dibongkar**.
