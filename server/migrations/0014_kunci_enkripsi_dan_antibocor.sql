@@ -17,7 +17,8 @@ ALTER TABLE sync_change_log
   ADD CONSTRAINT sync_change_log_entity_type_check
   CHECK (entity_type IN ('product', 'barcode', 'price', 'user', 'role', 'server_enc_key'));
 
--- 2) Perluas CHECK anti-bocor payload pada sync_change_log (BUG-0007 + harga_setor + kunci privat).
+-- 2) Perluas CHECK anti-bocor payload pada sync_change_log (BUG-0007 + harga_setor + kunci privat)
+--    di semua kedalaman objek maupun array (top-level dan bersarang).
 ALTER TABLE sync_change_log
   DROP CONSTRAINT IF EXISTS sync_change_log_payload_check;
 ALTER TABLE sync_change_log
@@ -36,6 +37,10 @@ ALTER TABLE sync_change_log
         'x25519_priv',
         'mlkem768_priv'
       ]
+    )
+    AND NOT jsonb_path_exists(
+      payload,
+      '$.**.keyvalue().key ? (@ == "unit_cost" || @ == "avg_cost" || @ == "opening_unit_cost" || @ == "harga_setor" || @ == "consignment_cost" || @ == "supplier_cost" || @ == "private_key" || @ == "x25519_priv" || @ == "mlkem768_priv")'
     )
   );
 

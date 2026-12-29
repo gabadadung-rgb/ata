@@ -113,7 +113,7 @@ async fn rls_lintas_tenant_dan_tanpa_tenant_id_gagal() -> Result<(), String> {
     set_tenant(&app, tenant_a).await?;
     simpan_kunci_publik_aktif(&app, tenant_a, 1, &bertanda_a).await?;
 
-    // Tenant B tidak boleh melihat maupun menyisipkan kunci untuk tenant A.
+    // Tenant B tidak boleh melihat kunci tenant A.
     set_tenant(&app_b, tenant_b).await?;
     let terlihat_b = app_b
         .query(
@@ -127,13 +127,35 @@ async fn rls_lintas_tenant_dan_tanpa_tenant_id_gagal() -> Result<(), String> {
         "tenant B tidak boleh membaca kunci tenant A"
     );
 
-    let (_, bertanda_palsu) = buat_kunci_bertanda(0xA2)?;
-    assert!(
-        simpan_kunci_publik_aktif(&app_b, tenant_a, 1, &bertanda_palsu)
-            .await
-            .is_err(),
-        "tenant B tidak boleh menulis kunci milik tenant A"
-    );
+    // Tenant B mencoba INSERT kunci untuk tenant C yang BELUM punya kunci aktif.
+    // Error wajib berasal dari RLS (SQLSTATE 42501), bukan dari unique index kunci aktif.
+    let tenant_c = buat_tenant(&admin, "Toko C Tanpa Kunci").await?;
+    let (key_c, bertanda_c) = buat_kunci_bertanda(0xA2)?;
+    let res_b_ke_c = app_b
+        .execute(
+            "INSERT INTO server_encryption_key \
+             (tenant_id, enc_key_id, alg_suite, x25519_pub, mlkem768_pub, signature_ed25519, status) \
+             VALUES ($1, $2, 1, $3, $4, $5, 'active')",
+            &[
+                &tenant_c,
+                &key_c,
+                &bertanda_c.kunci_publik.x25519_pub.as_slice(),
+                &bertanda_c.kunci_publik.mlkem768_pub.as_slice(),
+                &bertanda_c.tanda_tangan_ed25519.as_slice(),
+            ],
+        )
+        .await;
+    match res_b_ke_c {
+        Ok(_) => return Err("tenant B tidak boleh menulis kunci milik tenant C".to_string()),
+        Err(err) => {
+            let kode = err.code().map(|c| c.code());
+            assert_eq!(
+                kode,
+                Some("42501"),
+                "error wajib SQLSTATE 42501 (RLS), bukan error lain: {err}"
+            );
+        }
+    }
     Ok(())
 }
 
@@ -257,64 +279,78 @@ async fn satu_kunci_aktif_transisi_status_ubah_isi_dan_delete_ditolak() -> Resul
 }
 
 #[tokio::test]
-async fn sync_change_log_tolak_key_terlarang_level_atas_dan_buktikan_celah_bersarang()
+async fn sync_change_log_tolak_key_terlarang_semua_kedalaman_dan_terima_payload_sah()
 -> Result<(), String> {
     let admin = konek_direct("ATA_TEST_ADMIN_URL").await?;
     let app = konek_pool_app().await?;
     let tenant = buat_tenant(&admin, "Toko AntiBocor Enc").await?;
     set_tenant(&app, tenant).await?;
 
-    // 1. Key terlarang level atas wajib DITOLAK oleh CHECK.
-    for (seq, payload) in [
-        (1_i64, serde_json::json!({"harga_setor": 12000})),
-        (2_i64, serde_json::json!({"private_key": "rahasia"})),
-    ] {
-        let res = app
-            .execute(
-                "INSERT INTO sync_change_log \
-                 (tenant_id, change_seq, entity_type, operation, entity_key, payload) \
-                 VALUES ($1, $2, 'server_enc_key', 'upsert', 'k1', $3)",
-                &[&tenant, &seq, &payload],
-            )
-            .await;
-        assert!(
-            res.is_err(),
-            "payload level atas {payload} seharusnya ditolak CHECK"
-        );
+    let key_terlarang = [
+        "unit_cost",
+        "avg_cost",
+        "opening_unit_cost",
+        "harga_setor",
+        "consignment_cost",
+        "supplier_cost",
+        "private_key",
+        "x25519_priv",
+        "mlkem768_priv",
+    ];
+
+    let mut seq = 1_i64;
+    for key in key_terlarang {
+        let top_level = serde_json::json!({ key: 12000 });
+        let nested_obj = serde_json::json!({ "meta": { "dalam": { key: 12000 } } });
+        let nested_arr = serde_json::json!({ "items": [{ "sub": [{ key: "rahasia" }] }] });
+
+        for (jenis, payload) in [
+            ("top_level", top_level),
+            ("nested_obj", nested_obj),
+            ("nested_arr", nested_arr),
+        ] {
+            let res = app
+                .execute(
+                    "INSERT INTO sync_change_log \
+                     (tenant_id, change_seq, entity_type, operation, entity_key, payload) \
+                     VALUES ($1, $2, 'server_enc_key', 'upsert', 'k-tolak', $3)",
+                    &[&tenant, &seq, &payload],
+                )
+                .await;
+            assert!(
+                res.is_err(),
+                "payload {jenis} berisi key terlarang '{key}' seharusnya ditolak CHECK: {payload}"
+            );
+            seq += 1;
+        }
     }
 
-    // 2. BUKTI CELAH: operator `?|` pada PostgreSQL hanya memeriksa key level atas.
-    //    Key terlarang yang bersarang di dalam objek maupun array saat ini LOLOS CHECK.
-    let nested_obj = serde_json::json!({"meta": {"harga_setor": 12000}});
-    let nested_arr = serde_json::json!({"items": [{"private_key": "rahasia"}]});
-
+    // Payload sah (termasuk kata 'unit_cost' hanya sebagai nilai teks, bukan nama key) wajib diterima.
+    let payload_sah = serde_json::json!({
+        "enc_key_id": "k1",
+        "alg_suite": 1,
+        "meta": {
+            "note": "nilai teks unit_cost dan private_key bukan nama key"
+        }
+    });
     app.execute(
         "INSERT INTO sync_change_log \
          (tenant_id, change_seq, entity_type, operation, entity_key, payload) \
-         VALUES ($1, 10, 'server_enc_key', 'upsert', 'nested-obj', $2)",
-        &[&tenant, &nested_obj],
+         VALUES ($1, $2, 'server_enc_key', 'upsert', 'k-sah', $3)",
+        &[&tenant, &seq, &payload_sah],
     )
     .await
-    .map_err(|e| format!("BUKTI: nested_obj tidak lagi lolos CHECK: {e}"))?;
+    .map_err(|e| format!("payload sah seharusnya diterima CHECK: {e}"))?;
 
-    app.execute(
-        "INSERT INTO sync_change_log \
-         (tenant_id, change_seq, entity_type, operation, entity_key, payload) \
-         VALUES ($1, 11, 'server_enc_key', 'upsert', 'nested-arr', $2)",
-        &[&tenant, &nested_arr],
-    )
-    .await
-    .map_err(|e| format!("BUKTI: nested_arr tidak lagi lolos CHECK: {e}"))?;
-
-    let jumlah_lolos: i64 = app
+    let jumlah_masuk: i64 = app
         .query_one(
-            "SELECT count(*) FROM sync_change_log WHERE tenant_id = $1 AND change_seq IN (10, 11)",
+            "SELECT count(*) FROM sync_change_log WHERE tenant_id = $1",
             &[&tenant],
         )
         .await
-        .map_err(|e| format!("gagal hitung bukti nested: {e}"))?
+        .map_err(|e| format!("gagal hitung baris sync_change_log: {e}"))?
         .get(0);
-    assert_eq!(jumlah_lolos, 2);
+    assert_eq!(jumlah_masuk, 1);
 
     Ok(())
 }
