@@ -380,14 +380,14 @@ async fn ganti_kunci_tulis_delete_sebelum_upsert_dan_update_required_and() -> Re
     let tenant_tanpa_kunci = buat_tenant(&admin, "Toko Tanpa Kunci").await?;
     let store_a = Uuid::now_v7();
     let store_b = Uuid::now_v7();
-    for (t, s, nama) in [
-        (tenant_dengan_kunci, store_a, "Cabang A"),
-        (tenant_tanpa_kunci, store_b, "Cabang B"),
+    for (t, s, kode) in [
+        (tenant_dengan_kunci, store_a, "CA"),
+        (tenant_tanpa_kunci, store_b, "CB"),
     ] {
         admin
             .execute(
-                "INSERT INTO store (tenant_id, store_id, name, store_code) VALUES ($1, $2, $3, $4)",
-                &[&t, &s, &nama, &nama],
+                "INSERT INTO store (tenant_id, store_id, store_code, timezone) VALUES ($1, $2, $3, 'Asia/Jakarta')",
+                &[&t, &s, &kode],
             )
             .await
             .map_err(|e| format!("gagal membuat store uji: {e}"))?;
@@ -456,6 +456,7 @@ async fn ganti_kunci_tulis_delete_sebelum_upsert_dan_update_required_and() -> Re
     );
 
     // 4) Verifikasi urutan di sync_change_log: upsert(k1), delete(k1), upsert(k2).
+    set_tenant(&client, tenant_dengan_kunci).await?;
     let rows = client
         .query(
             "SELECT change_seq, entity_type, operation, entity_key \
