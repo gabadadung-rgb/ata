@@ -358,3 +358,312 @@ async fn sync_change_log_tolak_key_terlarang_semua_kedalaman_dan_terima_payload_
 
     Ok(())
 }
+
+#[tokio::test]
+async fn ganti_kunci_tulis_delete_sebelum_upsert_dan_update_required_and() -> Result<(), String> {
+    use ata_core::sinkron_turun::{SumberPaket, verifikasi_dan_urai_amplop};
+    use ata_server::downlink::{ErrorDownlink, TAG_SERVER_ENC_KEY};
+    use ata_server::kunci_enkripsi::{ganti_kunci_aktif_tx, simpan_dan_siarkan_kunci_aktif_tx};
+    use ata_server::store::StorePg;
+
+    let admin = konek_direct("ATA_TEST_ADMIN_URL").await?;
+    let url =
+        env::var("ATA_TEST_APP_URL").map_err(|e| format!("env ATA_TEST_APP_URL wajib: {e}"))?;
+    let mut cfg = Config::new();
+    cfg.url = Some(url);
+    let pool = cfg
+        .create_pool(Some(Runtime::Tokio1), NoTls)
+        .map_err(|e| format!("gagal membuat pool ata_app: {e}"))?;
+    let store = StorePg::baru(pool.clone());
+
+    let tenant_dengan_kunci = buat_tenant(&admin, "Toko Dengan Kunci").await?;
+    let tenant_tanpa_kunci = buat_tenant(&admin, "Toko Tanpa Kunci").await?;
+    let store_a = Uuid::now_v7();
+    let store_b = Uuid::now_v7();
+    for (t, s, kode) in [
+        (tenant_dengan_kunci, store_a, "CA"),
+        (tenant_tanpa_kunci, store_b, "CB"),
+    ] {
+        admin
+            .execute(
+                "INSERT INTO store (tenant_id, store_id, store_code, timezone) VALUES ($1, $2, $3, 'Asia/Jakarta')",
+                &[&t, &s, &kode],
+            )
+            .await
+            .map_err(|e| format!("gagal membuat store uji: {e}"))?;
+    }
+
+    // 1) Tenant BELUM punya server_enc_key: HP lama (max_entity_tag = None) tetap 200 OK.
+    let req_tanpa = ata_server::downlink::DownlinkRequestValid {
+        tenant_id: tenant_tanpa_kunci,
+        store_id: store_b,
+        cursor: 0,
+        limit: 10,
+        epoch: None,
+        cursor_token: None,
+        max_entity_tag: None,
+    };
+    let env_tanpa = store
+        .ambil_paket_unduh_req(&req_tanpa)
+        .await
+        .map_err(|e| format!("HP lama di tenant tanpa kunci harus lolos: {e}"))?;
+    let _pkt_tanpa = verifikasi_dan_urai_amplop(&env_tanpa, SumberPaket::Online, None)
+        .map_err(|e| e.to_string())?;
+
+    // 2) Pasang kunci aktif 1 + siarkan upsert dalam satu transaksi.
+    let (key_1, bertanda_1) = buat_kunci_bertanda(tenant_dengan_kunci, 1, 0xC1)?;
+    let (key_2, bertanda_2) = buat_kunci_bertanda(tenant_dengan_kunci, 2, 0xC2)?;
+    let mut client = pool
+        .get()
+        .await
+        .map_err(|e| format!("gagal ambil koneksi pool: {e}"))?;
+    let tx1 = client
+        .transaction()
+        .await
+        .map_err(|e| format!("gagal buka tx1: {e}"))?;
+    tx1.execute(
+        "SELECT set_config('app.tenant_id', $1, true)",
+        &[&tenant_dengan_kunci.to_string()],
+    )
+    .await
+    .map_err(|e| format!("gagal set tenant tx1: {e}"))?;
+    let seq_awal =
+        simpan_dan_siarkan_kunci_aktif_tx(&tx1, tenant_dengan_kunci, 1, &bertanda_1).await?;
+    tx1.commit()
+        .await
+        .map_err(|e| format!("gagal commit tx1: {e}"))?;
+
+    // 3) Ganti kunci aktif 1 -> 2 dalam SATU transaksi: wajib DELETE lama SEBELUM UPSERT baru.
+    let tx2 = client
+        .transaction()
+        .await
+        .map_err(|e| format!("gagal buka tx2: {e}"))?;
+    tx2.execute(
+        "SELECT set_config('app.tenant_id', $1, true)",
+        &[&tenant_dengan_kunci.to_string()],
+    )
+    .await
+    .map_err(|e| format!("gagal set tenant tx2: {e}"))?;
+    let (seq_delete, seq_upsert) =
+        ganti_kunci_aktif_tx(&tx2, tenant_dengan_kunci, key_1, 2, &bertanda_2).await?;
+    tx2.commit()
+        .await
+        .map_err(|e| format!("gagal commit tx2: {e}"))?;
+    assert!(seq_awal < seq_delete, "upsert awal harus sebelum delete");
+    assert!(
+        seq_delete < seq_upsert,
+        "delete kunci lama wajib ditulis SEBELUM upsert kunci baru"
+    );
+
+    // 4) Verifikasi urutan di sync_change_log: upsert(k1), delete(k1), upsert(k2).
+    set_tenant(&client, tenant_dengan_kunci).await?;
+    let rows = client
+        .query(
+            "SELECT change_seq, entity_type, operation, entity_key \
+             FROM sync_change_log \
+             WHERE tenant_id = $1 \
+             ORDER BY change_seq ASC",
+            &[&tenant_dengan_kunci],
+        )
+        .await
+        .map_err(|e| format!("gagal baca sync_change_log: {e}"))?;
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0].get::<_, String>("operation"), "upsert");
+    assert_eq!(rows[0].get::<_, String>("entity_key"), key_1.to_string());
+    assert_eq!(rows[1].get::<_, String>("operation"), "delete");
+    assert_eq!(rows[1].get::<_, String>("entity_key"), key_1.to_string());
+    assert_eq!(rows[2].get::<_, String>("operation"), "upsert");
+    assert_eq!(rows[2].get::<_, String>("entity_key"), key_2.to_string());
+
+    // 5) HP lama (max_entity_tag None atau < 16) di tenant yang SUDAH punya kunci -> 409 UPDATE_REQUIRED.
+    for tag_lama in [None, Some(7), Some(15)] {
+        let req_lama = ata_server::downlink::DownlinkRequestValid {
+            tenant_id: tenant_dengan_kunci,
+            store_id: store_a,
+            cursor: 0,
+            limit: 10,
+            epoch: None,
+            cursor_token: None,
+            max_entity_tag: tag_lama,
+        };
+        let err = store
+            .ambil_paket_unduh_req(&req_lama)
+            .await
+            .err()
+            .ok_or_else(|| format!("HP lama tag {tag_lama:?} harus ditolak UPDATE_REQUIRED"))?;
+        assert!(
+            matches!(err, ErrorDownlink::UpdateWajib(_)),
+            "diharapkan UpdateWajib untuk tag {tag_lama:?}, dapat {err:?}"
+        );
+    }
+
+    // 6) HP baru (max_entity_tag = 16) -> TIDAK kena 409 dan menerima 3 perubahan.
+    let req_baru = ata_server::downlink::DownlinkRequestValid {
+        tenant_id: tenant_dengan_kunci,
+        store_id: store_a,
+        cursor: 0,
+        limit: 10,
+        epoch: None,
+        cursor_token: None,
+        max_entity_tag: Some(TAG_SERVER_ENC_KEY),
+    };
+    let env_baru = store
+        .ambil_paket_unduh_req(&req_baru)
+        .await
+        .map_err(|e| format!("HP baru harus diterima tanpa 409: {e}"))?;
+    let pkt_baru = verifikasi_dan_urai_amplop(&env_baru, SumberPaket::Online, None)
+        .map_err(|e| e.to_string())?;
+    assert_eq!(pkt_baru.changes.len(), 3);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn enroll_dan_trust_anchor_mengembalikan_kunci_sama_tanpa_kunci_privat() -> Result<(), String>
+{
+    use std::sync::Arc;
+
+    use ata_server::downlink::ke_hex;
+    use ata_server::enroll::{DaftarPerangkatRequest, buat_kode_daftar_acak, pesan_bukti_kunci};
+    use ata_server::handler::buat_router;
+    use ata_server::kunci_file::{
+        muat_konfig_kunci_dari_env, simpan_kunci_privat_0600, simpan_seed_ed25519_0600,
+    };
+    use ata_server::store::StorePg;
+    use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
+    use tokio::net::TcpListener;
+
+    // 1) Siapkan berkas kunci 0600 di folder sementara dan muat lewat helper startup.
+    let dir = tempfile::tempdir().map_err(|e| format!("gagal buat tempdir: {e}"))?;
+    let seed_path = dir.path().join("ed25519.seed");
+    let keys_path = dir.path().join("enc_keys.bin");
+    let seed_server = [0xD3u8; 32];
+    simpan_seed_ed25519_0600(&seed_path, &seed_server)?;
+    let (_pub_k, priv_k) =
+        KunciPrivatServer::buat_pasangan([0xD4u8; 16]).map_err(|e| e.to_string())?;
+    let priv_x_hex = ke_hex(priv_k.ekspor_rahasia().x25519_priv());
+    simpan_kunci_privat_0600(&keys_path, &[priv_k])?;
+
+    let konfig = muat_konfig_kunci_dari_env(keys_path.to_str(), seed_path.to_str())?
+        .ok_or_else(|| "konfig kunci seharusnya Some".to_owned())?;
+    let expected_vk_hex = ke_hex(&konfig.verify_key_ed25519);
+    let seed_server_hex = ke_hex(&seed_server);
+
+    // 2) Siapkan tenant, store, user pemilik, dan kode pendaftaran di PG 19.
+    let admin = konek_direct("ATA_TEST_ADMIN_URL").await?;
+    let url =
+        env::var("ATA_TEST_APP_URL").map_err(|e| format!("env ATA_TEST_APP_URL wajib: {e}"))?;
+    let mut cfg = Config::new();
+    cfg.url = Some(url);
+    let pool = cfg
+        .create_pool(Some(Runtime::Tokio1), NoTls)
+        .map_err(|e| format!("gagal membuat pool ata_app: {e}"))?;
+
+    let tenant_id = buat_tenant(&admin, "Toko Trust Anchor").await?;
+    let store_id = Uuid::now_v7();
+    let owner_id = Uuid::now_v7();
+    admin
+        .execute(
+            "INSERT INTO store (tenant_id, store_id, store_code, timezone) VALUES ($1, $2, 'TA1', 'Asia/Jakarta')",
+            &[&tenant_id, &store_id],
+        )
+        .await
+        .map_err(|e| format!("gagal membuat store: {e}"))?;
+    admin
+        .execute(
+            "INSERT INTO app_user (tenant_id, user_id, name, active) VALUES ($1, $2, 'Owner TA', true)",
+            &[&tenant_id, &owner_id],
+        )
+        .await
+        .map_err(|e| format!("gagal membuat owner: {e}"))?;
+    admin
+        .execute(
+            "INSERT INTO role_assignment (tenant_id, user_id, role, store_id) VALUES ($1, $2, 'owner', NULL)",
+            &[&tenant_id, &owner_id],
+        )
+        .await
+        .map_err(|e| format!("gagal memberi peran owner: {e}"))?;
+
+    let (kode_teks, code_hash) = buat_kode_daftar_acak().map_err(|e| e.to_string())?;
+    admin
+        .execute(
+            "INSERT INTO device_enrollment_code \
+             (tenant_id, code_hash, store_id, device_code, created_by, expires_at) \
+             VALUES ($1, $2, $3, 'HP-TA1', $4, now() + interval '15 minutes')",
+            &[&tenant_id, &code_hash.as_slice(), &store_id, &owner_id],
+        )
+        .await
+        .map_err(|e| format!("gagal membuat kode daftar: {e}"))?;
+
+    // 3) Jalankan router Axum dengan trust anchor dari file kunci.
+    let store = Arc::new(StorePg::baru(pool).dengan_trust_anchor(konfig.verify_key_ed25519));
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|e| format!("gagal bind port uji: {e}"))?;
+    let addr = listener
+        .local_addr()
+        .map_err(|e| format!("gagal baca local_addr: {e}"))?;
+    let srv = tokio::spawn(async move {
+        let _ = axum::serve(listener, buat_router(store)).await;
+    });
+
+    // 4) Panggil POST /v1/devices/enroll dengan bukti tanda tangan Ed25519 perangkat.
+    let hp_seed = [0x55u8; 32];
+    let hp_kp = Ed25519KeyPair::from_seed_unchecked(&hp_seed)
+        .map_err(|_| "gagal membuat keypair perangkat uji".to_owned())?;
+    let mut hp_pub = [0u8; 32];
+    hp_pub.copy_from_slice(hp_kp.public_key().as_ref());
+    let pesan = pesan_bukti_kunci(tenant_id, &code_hash, &hp_pub);
+    let sig = hp_kp.sign(&pesan);
+
+    let http = reqwest::Client::new();
+    let resp_enroll = http
+        .post(format!("http://{addr}/v1/devices/enroll"))
+        .json(&DaftarPerangkatRequest {
+            tenant_id: tenant_id.to_string(),
+            enrollment_code: kode_teks,
+            public_key: ke_hex(&hp_pub),
+            proof_signature: ke_hex(sig.as_ref()),
+        })
+        .send()
+        .await
+        .map_err(|e| format!("gagal panggil enroll: {e}"))?;
+    assert_eq!(resp_enroll.status(), reqwest::StatusCode::CREATED);
+    let body_enroll = resp_enroll
+        .text()
+        .await
+        .map_err(|e| format!("gagal baca body enroll: {e}"))?;
+    assert!(!body_enroll.contains(&seed_server_hex));
+    assert!(!body_enroll.contains(&priv_x_hex));
+    let json_enroll: serde_json::Value =
+        serde_json::from_str(&body_enroll).map_err(|e| format!("JSON enroll rusak: {e}"))?;
+    let device_id = json_enroll["device_id"]
+        .as_str()
+        .ok_or_else(|| "device_id kosong di balasan enroll".to_owned())?;
+    let vk_enroll = json_enroll["verify_key_ed25519_hex"]
+        .as_str()
+        .ok_or_else(|| "verify_key_ed25519_hex kosong di balasan enroll".to_owned())?;
+    assert_eq!(vk_enroll, expected_vk_hex);
+
+    // 5) Panggil GET /v1/devices/trust-anchor -> wajib mengembalikan kunci publik yang SAMA.
+    let resp_ta = http
+        .get(format!(
+            "http://{addr}/v1/devices/trust-anchor?tenant_id={tenant_id}&device_id={device_id}"
+        ))
+        .send()
+        .await
+        .map_err(|e| format!("gagal panggil trust-anchor: {e}"))?;
+    assert_eq!(resp_ta.status(), reqwest::StatusCode::OK);
+    let body_ta = resp_ta
+        .text()
+        .await
+        .map_err(|e| format!("gagal baca body trust-anchor: {e}"))?;
+    assert!(!body_ta.contains(&seed_server_hex));
+    assert!(!body_ta.contains(&priv_x_hex));
+    let json_ta: serde_json::Value =
+        serde_json::from_str(&body_ta).map_err(|e| format!("JSON trust-anchor rusak: {e}"))?;
+    assert_eq!(json_ta["verify_key_ed25519_hex"].as_str(), Some(vk_enroll));
+
+    srv.abort();
+    Ok(())
+}

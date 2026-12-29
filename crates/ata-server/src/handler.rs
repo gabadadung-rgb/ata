@@ -21,12 +21,80 @@ pub fn buat_router(store: Arc<StorePg>) -> Router {
         .route("/v1/commands", post(terima_perintah))
         .route("/v1/devices/enroll", post(daftar_perangkat))
         .route("/v1/devices/status", get(status_perangkat))
+        .route("/v1/devices/trust-anchor", get(trust_anchor_perangkat))
         .route("/v1/sync/downlink", get(unduh_data_kasir))
         .with_state(store)
 }
 
 async fn healthz() -> impl IntoResponse {
     (StatusCode::OK, Json(json!({ "status": "ok" })))
+}
+
+/// Mengembalikan kunci verifikasi publik Ed25519 (32 byte, bukan kunci privat) untuk
+/// HP lama yang sudah terdaftar (`ADR-0044`).
+///
+/// Catatan jujur: autentikasi perangkat (mTLS / tanda tangan Ed25519 per permintaan HTTP)
+/// belum terpasang (`BUG-0002`, `BUG-0011`, `BUG-0026`) — wajib ditutup di tugas `5.4c`
+/// sebelum server bisa dijangkau dari luar lokal.
+async fn trust_anchor_perangkat(
+    State(store): State<Arc<StorePg>>,
+    Query(query): Query<StatusPerangkatQuery>,
+) -> Response {
+    let Ok(tenant_id) = Uuid::parse_str(query.tenant_id.trim()) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "INVALID_REQUEST", "detail": "tenant_id tidak valid" })),
+        )
+            .into_response();
+    };
+    let Ok(device_id) = Uuid::parse_str(query.device_id.trim()) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "INVALID_REQUEST", "detail": "device_id tidak valid" })),
+        )
+            .into_response();
+    };
+    let Some(verify_key) = store.trust_anchor_ed25519() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "error": "TRUST_ANCHOR_NOT_CONFIGURED" })),
+        )
+            .into_response();
+    };
+
+    match store.status_perangkat(tenant_id, device_id).await {
+        Ok(Some(_)) => (
+            StatusCode::OK,
+            Json(json!({
+                "tenant_id": tenant_id.to_string(),
+                "verify_key_ed25519_hex": crate::downlink::ke_hex(&verify_key),
+            })),
+        )
+            .into_response(),
+        Ok(None) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "DEVICE_NOT_FOUND" })),
+        )
+            .into_response(),
+        Err(ErrorStore::MasukanTidakValid(pesan)) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "INVALID_REQUEST", "detail": pesan })),
+        )
+            .into_response(),
+        Err(ErrorStore::Sementara(pesan)) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "error": "TEMPORARY_UNAVAILABLE", "detail": pesan })),
+        )
+            .into_response(),
+        Err(ErrorStore::Database(pesan)) => {
+            eprintln!("kesalahan database pada /v1/devices/trust-anchor: {pesan}");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "DATABASE_ERROR" })),
+            )
+                .into_response()
+        }
+    }
 }
 
 async fn status_perangkat(
@@ -98,17 +166,7 @@ async fn unduh_data_kasir(
         }
     };
 
-    match store
-        .ambil_paket_unduh(
-            req.tenant_id,
-            req.store_id,
-            req.cursor,
-            req.limit,
-            req.epoch,
-            req.cursor_token,
-        )
-        .await
-    {
+    match store.ambil_paket_unduh_req(&req).await {
         Ok(amplop) => {
             let body = amplop.encode_to_vec();
             (

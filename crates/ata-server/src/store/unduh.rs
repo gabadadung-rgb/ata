@@ -323,6 +323,31 @@ impl StorePg {
         epoch: Option<Uuid>,
         cursor_token: Option<Uuid>,
     ) -> Result<DownlinkEnvelope, ErrorDownlink> {
+        let req = crate::downlink::DownlinkRequestValid {
+            tenant_id,
+            store_id,
+            cursor,
+            limit,
+            epoch,
+            cursor_token,
+            max_entity_tag: None,
+        };
+        self.ambil_paket_unduh_req(&req).await
+    }
+
+    /// Sama seperti [`Self::ambil_paket_unduh`], namun menerima [`DownlinkRequestValid`]
+    /// lengkap termasuk `max_entity_tag` untuk guard `409 UPDATE_REQUIRED` (`ADR-0044`).
+    pub async fn ambil_paket_unduh_req(
+        &self,
+        req: &crate::downlink::DownlinkRequestValid,
+    ) -> Result<DownlinkEnvelope, ErrorDownlink> {
+        let tenant_id = req.tenant_id;
+        let store_id = req.store_id;
+        let cursor = req.cursor;
+        let limit = req.limit;
+        let epoch = req.epoch;
+        let cursor_token = req.cursor_token;
+        let max_entity_tag = req.max_entity_tag;
         if cursor < 0 {
             return Err(ErrorDownlink::MasukanTidakValid(
                 "cursor tidak boleh negatif".to_owned(),
@@ -363,6 +388,32 @@ impl StorePg {
         )
         .await
         .map_err(|e| ErrorDownlink::Database(format!("gagal mengatur app.tenant_id: {e}")))?;
+
+        // 0) Guard kompatibilitas HP lama (RFC-0021 2.1, ADR-0044):
+        //    Balas 409 UPDATE_REQUIRED HANYA jika (max_entity_tag kosong atau < 16)
+        //    DAN tenant sudah memiliki minimal satu baris entity_type = 'server_enc_key'.
+        if max_entity_tag.is_none_or(|t| t < crate::downlink::TAG_SERVER_ENC_KEY) {
+            let ada_row = tx
+                .query_one(
+                    "SELECT EXISTS ( \
+                       SELECT 1 FROM sync_change_log \
+                       WHERE tenant_id = $1 AND entity_type = 'server_enc_key' \
+                     ) AS ada",
+                    &[&tenant_id],
+                )
+                .await
+                .map_err(|e| {
+                    ErrorDownlink::Database(format!("gagal memeriksa baris server_enc_key: {e}"))
+                })?;
+            let ada_kunci: bool = ada_row
+                .try_get("ada")
+                .map_err(|e| ErrorDownlink::Database(format!("kolom ada tidak terbaca: {e}")))?;
+            if ada_kunci {
+                return Err(ErrorDownlink::UpdateWajib(
+                    "aplikasi perlu diperbarui untuk mendukung ServerEncKeyChange (max_entity_tag >= 16)",
+                ));
+            }
+        }
 
         // 1) Baca penanda generasi server aktif (tabel global satu baris, tanpa data tenant).
         let epoch_row = tx

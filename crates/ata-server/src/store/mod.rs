@@ -90,12 +90,30 @@ impl std::error::Error for ErrorDaftar {}
 #[derive(Clone)]
 pub struct StorePg {
     pool: Pool,
+    trust_anchor_ed25519: Option<[u8; 32]>,
 }
 
 impl StorePg {
     #[must_use]
     pub fn baru(pool: Pool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            trust_anchor_ed25519: None,
+        }
+    }
+
+    /// Memasang kunci verifikasi publik Ed25519 (32 byte, bukan kunci privat) untuk
+    /// endpoint `GET /v1/devices/trust-anchor` (`ADR-0044`).
+    #[must_use]
+    pub fn dengan_trust_anchor(mut self, verify_key_ed25519: [u8; 32]) -> Self {
+        self.trust_anchor_ed25519 = Some(verify_key_ed25519);
+        self
+    }
+
+    /// Mengembalikan kunci verifikasi publik Ed25519 (32 byte) bila sudah dikonfigurasi.
+    #[must_use]
+    pub const fn trust_anchor_ed25519(&self) -> Option<[u8; 32]> {
+        self.trust_anchor_ed25519
     }
 
     pub(crate) fn pool(&self) -> &Pool {
