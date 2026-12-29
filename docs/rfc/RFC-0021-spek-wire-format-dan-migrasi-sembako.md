@@ -121,9 +121,19 @@ message ServerEncKeyChange {
 **Kompatibilitas HP lama & jaminan uplink tidak terblokir:**
 - Pada `crates/ata-core/src/sinkron_turun.rs`, HP versi lama yang belum mengenal tag `16` akan mengabaikan field tersebut (`entity = None`) lalu mengembalikan `ErrorUnduh::PaketTidakKonsisten("entity perubahan kosong")` dan macet.
 - HP versi baru **wajib menandai dukungannya** saat memanggil `GET /v1/sync/downlink` dengan query parameter `max_entity_tag=16` (angka dapat dinaikkan kelak saat entity baru ditambahkan).
-- Jika di `sync_change_log` tenant terdapat baris `entity_type = 'server_enc_key'` (atau HP tidak mengirim `max_entity_tag >= 16` saat tenant memakai kunci enkripsi), server membalas **`409 Conflict`** dengan `{"code": "UPDATE_REQUIRED"}` pada endpoint `GET /v1/sync/downlink` saja.
-- **Kirim penjualan (`POST /v1/commands` / uplink) WAJIB tetap berjalan normal dan tidak boleh ikut diblokir** oleh `UPDATE_REQUIRED` arah turun. Kasir tetap bisa berjualan dan mengirim antrean penjualan yang sudah ada.
+- **Syarat tepat `409 Conflict` (`{"code": "UPDATE_REQUIRED"}`):** server membalas `409 UPDATE_REQUIRED` pada `GET /v1/sync/downlink` **hanya jika KEDUA syarat terpenuhi**:
+  1. query parameter `max_entity_tag` **tidak ada atau `< 16`**, **DAN**
+  2. tenant tersebut **sudah memiliki minimal satu baris `entity_type = 'server_enc_key'` di `sync_change_log`**.
+  - HP baru yang mengirim `max_entity_tag >= 16` **tidak pernah** terkena `409 UPDATE_REQUIRED` dari aturan ini.
+  - HP lama di tenant yang **belum** punya baris `server_enc_key` juga tetap berjalan normal.
+- **Kirim penjualan (`POST /v1/commands` / uplink) WAJIB tetap berjalan normal dan tidak boleh ikut diblokir** oleh `UPDATE_REQUIRED` arah turun.
+  - **Bukti di kode HP saat ini:** di `crates/ata-core/src/ui/mod.rs:231-250`, pekerja kirim (`ata-sync-worker`) dan pekerja unduh (`ata-downlink-worker`) berjalan di **dua thread terpisah** dengan koordinator terpisah (`koord`/`cv` vs `koord_unduh`/`cv_unduh`). Saat menerima `ErrorUnduhJaringan::UpdateRequired(_)`, `crates/ata-core/src/ui/pekerja_unduh.rs:256-258` hanya mengembalikan `Err("UPDATE_REQUIRED")` dan mencatatnya ke kolom error unduhan (`downlink_update_required` hanya dipakai tampilan UI di `crates/ata-core/src/ui/tampilan.rs:87`). Seluruh panggilan jaringan dilakukan di luar kunci mutex DB (`pekerja_unduh.rs:227`), sehingga kegagalan downlink tidak menahan antrean uplink.
 - **Migrasi server `0015`** (pelacakan status unduh kunci per perangkat untuk menghitung `jumlah_hp_belum_rotasi` otomatis) **ditunda** ke tahap berikutnya.
+
+**Tes wajib tambahan untuk `ServerEncKeyChange`:**
+1. HP baru mengirim `max_entity_tag=16` pada tenant yang sudah punya `server_enc_key` → **tidak** kena `409` dan menerima kunci.
+2. HP lama tanpa `max_entity_tag` (atau `max_entity_tag < 16`) pada tenant yang sudah punya `server_enc_key` → kena `409 UPDATE_REQUIRED` di `/v1/sync/downlink`, sementara pada tenant yang belum punya `server_enc_key` tetap `200 OK`.
+3. **Uplink tetap terkirim saat downlink membalas `409 UPDATE_REQUIRED`** (antrean `POST /v1/commands` tetap mengalir sampai tersimpan di server).
 
 Field tambahan pada `ProductChange` (`unduh.proto:61-66`):
 - `5 = string ownership_kind` (`milik_sendiri` atau `titipan`; **tanpa `harga_setor`**)
