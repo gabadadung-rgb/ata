@@ -97,10 +97,33 @@ Di `unduh.proto:47-57`, `DownlinkChange.entity` (`oneof`) sudah memakai nomor `3
 - `13 = EmployeeChange` (daftar karyawan untuk gaji/kasbon)
 - `14 = AgentAccountChange` (kantong saldo agen & status aktif/nonaktif modul agen)
 - `15 = StoreSettingChange` (mode PIN kasbon ketat/batas, aktif/nonaktif metode bayar, **batas pengingat kedaluwarsa bawaan `30` hari**, **batas susut wajar bawaan toko**, **pengaturan cetak struk: `otomatis` / `tanya` [bawaan] / `bila_diminta`**)
-- `16 = ServerEncKeyChange` (kunci publik enkripsi antrean server — **wajib bertanda tangan Ed25519**, lihat `RFC-0022`)
+- `16 = ServerEncKeyChange` (kunci publik enkripsi antrean server — **wajib bertanda tangan Ed25519 v2**, tanpa field `status`, lihat subbagian 2.1 dan `RFC-0022`)
 - `17 = WholesaleGroupChange` (grup varian buatan pemilik beserta patokan jumlah grosir gabungan)
 - `18 = AgentTariffChange` (tabel tarif/biaya admin layanan agen buatan pemilik)
 - `19 = ConsignorScheduleChange` (jadwal setoran titipan per penitip & pengingat — **tanpa `harga_setor`**)
+
+### 2.1 Rincian `ServerEncKeyChange` (Keputusan pemilik 2026-12-29, `ADR-0044`)
+Sesuai keputusan pemilik, `ServerEncKeyChange` **tidak memakai field `status`**. Perubahan status memakai `DownlinkChange.operation`:
+- `CHANGE_OP_UPSERT` (`1`): memasang kunci publik enkripsi aktif untuk dipakai pada enkripsi baru.
+- `CHANGE_OP_DELETE` (`2`): menandai kunci tersebut sudah dipensiunkan/tidak boleh dipakai lagi untuk enkripsi baru (data yang sudah terenkripsi sebelumnya tetap menunggu dekripsi di server selama kunci pensiun disimpan).
+
+```protobuf
+message ServerEncKeyChange {
+  bytes enc_key_id = 1;          // 16 byte UUID kunci enkripsi server
+  uint32 alg_suite = 2;          // 1 = AES_256_GCM, 2 = CHACHA20_POLY1305
+  bytes x25519_pub = 3;          // 32 byte kunci publik X25519
+  bytes mlkem768_pub = 4;        // kunci publik ML-KEM-768
+  bytes signature_ed25519 = 5;   // 64 byte tanda tangan Ed25519 v2 (lihat RFC-0022)
+}
+```
+> `tenant_id` tidak diulang di dalam `ServerEncKeyChange` karena sudah ada di `DownlinkPacket.tenant_id` dan diverifikasi sebelum diterapkan.
+
+**Kompatibilitas HP lama & jaminan uplink tidak terblokir:**
+- Pada `crates/ata-core/src/sinkron_turun.rs`, HP versi lama yang belum mengenal tag `16` akan mengabaikan field tersebut (`entity = None`) lalu mengembalikan `ErrorUnduh::PaketTidakKonsisten("entity perubahan kosong")` dan macet.
+- HP versi baru **wajib menandai dukungannya** saat memanggil `GET /v1/sync/downlink` dengan query parameter `max_entity_tag=16` (angka dapat dinaikkan kelak saat entity baru ditambahkan).
+- Jika di `sync_change_log` tenant terdapat baris `entity_type = 'server_enc_key'` (atau HP tidak mengirim `max_entity_tag >= 16` saat tenant memakai kunci enkripsi), server membalas **`409 Conflict`** dengan `{"code": "UPDATE_REQUIRED"}` pada endpoint `GET /v1/sync/downlink` saja.
+- **Kirim penjualan (`POST /v1/commands` / uplink) WAJIB tetap berjalan normal dan tidak boleh ikut diblokir** oleh `UPDATE_REQUIRED` arah turun. Kasir tetap bisa berjualan dan mengirim antrean penjualan yang sudah ada.
+- **Migrasi server `0015`** (pelacakan status unduh kunci per perangkat untuk menghitung `jumlah_hp_belum_rotasi` otomatis) **ditunda** ke tahap berikutnya.
 
 Field tambahan pada `ProductChange` (`unduh.proto:61-66`):
 - `5 = string ownership_kind` (`milik_sendiri` atau `titipan`; **tanpa `harga_setor`**)
@@ -135,7 +158,7 @@ Field tambahan pada `ProductChange` (`unduh.proto:61-66`):
 ### 3.2 Lokal SQLite/SQLCipher di HP (`ata-core`, mulai `0009_...`)
 - Tambah `cart_discount` pada tabel lokal `sale` (menutup kekurangan yang tercatat di `docs/BUG.md`).
 - Tambah kolom satuan, konversi, `locked_subtotal_rp`, `original_unit_price`, `wholesale_applied`, dan `wholesale_group_id` pada `sale_line` lokal.
-- Tambah tabel lokal aman-kasir: `product_unit`, `price_tier`, `product_tier_price`, `wholesale_group`, `wholesale_group_member`, `quick_item`, `customer_summary` (dengan mode jatuh tempo & tanda menunggak), `employee_summary`, `agent_account`, `agent_tariff`, `agent_tx_status_event`, `consignor_schedule` (tanpa `harga_setor`), `opname_draft` (tanpa menampilkan angka sistem), `store_setting` (termasuk pengaturan cetak struk bawaan `tanya` dan batas susut bawaan toko), `server_enc_public_key`, dan `pending_sensitive_note` (hanya *ciphertext* + metadata non-rahasia).
+- Tambah tabel lokal aman-kasir: `product_unit`, `price_tier`, `product_tier_price`, `wholesale_group`, `wholesale_group_member`, `quick_item`, `customer_summary` (dengan mode jatuh tempo & tanda menunggak), `employee_summary`, `agent_account`, `agent_tariff`, `agent_tx_status_event`, `consignor_schedule` (tanpa `harga_setor`), `opname_draft` (tanpa menampilkan angka sistem), `store_setting` (termasuk pengaturan cetak struk bawaan `tanya` dan batas susut bawaan toko), `server_enc_public_key` (beserta `sync_staging_server_enc_key` untuk resync), `server_enc_verify_key` (*trust anchor* Ed25519 dari TLS enroll/bootstrap, **tidak boleh ditimpa downlink**), dan `pending_sensitive_note` (hanya *ciphertext* + metadata non-rahasia).
 
 ### 1.6 Rincian `SALE_VOID = 9` (masuk MVP)
 - `CommandType`: memakai nomor **`9` (`COMMAND_TYPE_SALE_VOID`)** yang sudah dicadangkan di `crates/ata-core/proto/perintah.proto:21`.
