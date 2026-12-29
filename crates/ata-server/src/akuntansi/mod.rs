@@ -13,10 +13,15 @@ use uuid::Uuid;
 
 pub mod coa;
 pub mod jurnal;
+pub mod pekerja;
 pub mod periode;
 
 pub use coa::{AKUN_MVP, DefinisiAkun, seed_akun_mvp, seed_akun_mvp_tx};
 pub use jurnal::{BarisJurnalInput, JurnalInput, catat_jurnal_seimbang};
+pub use pekerja::{
+    EventOutbox, MAKS_PERCOBAAN_RETRY, RULE_VERSION_4B2A, RingkasanBatchJurnal, backoff_detik,
+    bangun_baris_penjualan, hitung_nilai_stok_awal, proses_batch_outbox,
+};
 pub use periode::{
     MAKS_JUMLAH_BULAN, buat_periode_terbuka, pastikan_periode_bulanan_dari_tz_tx,
     pastikan_periode_bulanan_tx, rentang_bulan, tambah_bulan, tutup_periode,
