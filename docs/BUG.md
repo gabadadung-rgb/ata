@@ -509,11 +509,23 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Lokasi:** `crates/ata-core/src/db.rs` (`buka_db_memori`, baris 153–156, dan `siapkan_dan_migrasi`, baris 158–172 — belum ada penjaga inisialisasi satu kali sebelum `PRAGMA key`).
 - **Dampak:** **Sedang** (pada HP normal biasanya hanya ada 1 DB dibuka saat mulai, tetapi bisa muncul bila dua komponen/DB dibuka serentak — misalnya saat pindah mode latihan ↔ mode toko atau di tes paralel).
 - **Pilihan perbaikan:**
-  - **(A, disarankan)** Lindungi pemanggilan `PRAGMA key` / inisialisasi SQLCipher pertama kali di `ata-core/src/db.rs` dengan kunci satu kali (`std::sync::Mutex` atau `OnceLock` untuk `sqlite3_initialize` / koneksi pertama) agar dua thread tidak pernah beradu saat SQLCipher baru menyala.
-  - **(B)** Sementara jalankan `uji_gangguan_pg` dengan `--test-threads=1` di `ci.yml` (hanya menutupi gejala di CI, **tidak** memperbaiki kondisi balap di kode `ata-core`).
-- **Perbaikan:** Menambahkan penjaga satu kali `SQLCIPHER_SUDAH_SIAP: Mutex<bool>` di `crates/ata-core/src/db.rs` pada pemanggilan `PRAGMA key` dan pembacaan pertama `sqlite_master` di `siapkan_dan_migrasi`, serta tes `crates/ata-core/tests/bug_0058_sqlcipher_init.rs` (30 proses baru × 16 thread serentak). Catatan: secara lokal, sebelum perbaikan pun tes 30 + 100 proses baru lolos 0/130 gagal (kondisi balap tidak muncul di VM lokal ini), sedangkan di CI pernah muncul pada run `52194549631`.
-- **Keputusan pemilik:** Dipilih **(A)**, diperbaiki di PR #42 dengan commit terpisah tanpa `--test-threads=1`.
-- **Status:** Diperbaiki, belum terbukti (gagal tidak bisa dimunculkan ulang); dipantau di CI. Bila muncul lagi, buka kembali.
+  - **(A, pernah dicoba di PR #42 — belum tuntas)** Lindungi pemanggilan `PRAGMA key` / inisialisasi SQLCipher pertama kali di `ata-core/src/db.rs` dengan `SQLCIPHER_SUDAH_SIAP: Mutex<bool>`.
+  - **(B)** Sementara jalankan tes yang terkena dengan `--test-threads=1` (hanya menutupi gejala di tes, **tidak** memperbaiki kondisi balap di kode `ata-core`).
+  - **(C, usulan baru — belum dikerjakan)** Pindahkan juga `Connection::open` / `Connection::open_in_memory` ke dalam penjaga inisialisasi satu kali di `ata-core/src/db.rs` (karena saat ini kedua pemanggilan tersebut masih berada **di luar** `SQLCIPHER_SUDAH_SIAP`, dan `siapkan_dan_migrasi` hanya mengunci `PRAGMA key` + baca pertama `sqlite_master`).
+  - **(D, usulan baru — belum dikerjakan)** Selidiki pemanggilan `sqlcipher_activate()` / inisialisasi global OpenSSL+SQLCipher di `rusqlite`/`bundled-sqlcipher`, atau serialisasi penuh pembukaan koneksi SQLCipher selama `!*sudah_siap` (termasuk menangani kasus tes kunci salah yang membuka koneksi pertama kali).
+- **Perbaikan sebelumnya (PR #42):** Menambahkan penjaga satu kali `SQLCIPHER_SUDAH_SIAP: Mutex<bool>` di `crates/ata-core/src/db.rs` pada pemanggilan `PRAGMA key` dan pembacaan pertama `sqlite_master` di `siapkan_dan_migrasi`, serta tes `crates/ata-core/tests/bug_0058_sqlcipher_init.rs` (30 proses baru × 16 thread serentak). Catatan: saat itu secara lokal gagal tidak muncul, sedangkan di CI pernah muncul pada run `52194549631`.
+- **Kemunculan ulang (tugas `4.6`, 2026-12-29):** Muncul kembali saat menjalankan `cargo test -p ata-ffi --features dev-seed --all-targets` di VM (sebelum rerun lulus 14/14). Keluaran asli dari log:
+  ```text
+  2026-12-29 04:11:28.755: ERROR CORE sqlcipherCodecAttach: sqlcipher not initialized 1
+  test alur_jual_cari_pindai_keranjang_tahan_dan_pulih_setelah_buka_ulang ... FAILED
+  test kasus_salah_jual_dan_id_rusak_ditolak_dengan_kode_tetap ... ok
+
+  thread 'alur_jual_cari_pindai_keranjang_tahan_dan_pulih_setelah_buka_ulang' (109687) panicked at crates/ata-ffi/tests/jual_keranjang.rs:70:54:
+  called `Result::unwrap()` on an `Err` value: "DbError"
+  ```
+  Gejala identik dengan `BUG-0058` (`ERROR CORE sqlcipherCodecAttach: sqlcipher not initialized 1`). Saat `cargo test -p ata-ffi --features dev-seed --all-targets` dijalankan ulang, hasilnya 14/14 lolos.
+- **Keputusan pemilik:** Belum diputuskan untuk perbaikan ulang (jangan diperbaiki dulu sebelum dipilih).
+- **Status:** **Dibuka kembali** (muncul lagi di VM saat tes paralel `ata-ffi --features dev-seed` tugas `4.6`).
 
 ## BUG-0059: Antrean berstatus tertahan tidak pernah dikirim ulang otomatis di Android sejak tombol "Kirim sekarang" dihapus
 - **Gejala:** Ketika antrean masuk status tertahan (`Quarantined`, `DeviceRejected`, `HashMismatch`, atau `UnsupportedVersion`), `siapkan_tanya_status` di `crates/ata-core/src/sinkron_naik.rs` hanya mengizinkan `PemicuSinkron::Manual` untuk mencoba ulang, sedangkan `simpan_tahan` mengatur `sync_retry_count = 0` dan `sync_next_retry_at_ms = NULL`. Sejak tombol **"Kirim sekarang"** dihapus di aplikasi Android (`ADR-0030`), tidak ada lagi pemicu `Manual` di layar. Akibatnya, walaupun masalah di server sudah diperbaiki (misalnya produk hilang sesudah restore sudah dipulihkan atau perangkat sudah diaktifkan lagi), antrean di HP tetap macet selamanya tanpa dicoba ulang otomatis.
