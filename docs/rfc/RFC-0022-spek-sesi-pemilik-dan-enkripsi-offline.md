@@ -134,7 +134,13 @@ Sumber primer yang diperiksa langsung (docs.rs untuk **`aws-lc-rs 1.20.0`**):
   - `line_no` (4 byte little-endian, `uint32`), dan
   - `product_id` (16 byte).
   Tujuannya agar *ciphertext* tidak dapat disalin atau dipindahkan ke tenant lain, perangkat lain, perintah lain, kunci lain, baris lain, maupun barang lain — bila satu byte saja berubah, dekripsi gagal.
-- Saat rotasi kunci, server tetap menyimpan kunci privat lama dalam masa transisi agar antrean offline dari HP yang lama tidak terhubung tetap bisa didekripsi.
+- **Pengikatan penurunan kunci HKDF-SHA256 (transkrip penuh):** `info` pada `HKDF_SHA256.expand` wajib mengikat: `aad_bytes`, `alg_suite` (4 byte little-endian), `server_x25519_pub` (32 byte), panjang + `server_mlkem768_pub`, `x25519_ephemeral_pub` (32 byte), serta panjang + `mlkem_ciphertext`. Mengubah satu parameter saja menghasilkan kunci simetris berbeda sehingga dekripsi AEAD gagal.
+- **Verifikasi tanda tangan Ed25519 kunci publik server sebelum enkripsi:** HP wajib memanggil `verifikasi` atas `KunciPublikServerBertanda` (domain `"ata.server_enc_key.v1"`, `enc_key_id`, `x25519_pub`, panjang + `mlkem768_pub`) menggunakan kunci verifikasi Ed25519 server terpercaya sebelum mengenkripsi (`enkripsi_nominal_rupiah_terverifikasi`).
+- **Penyimpanan & rotasi kunci privat server:**
+  - Kunci privat server (`X25519` + `ML-KEM-768` + salinan publik `ML-KEM-768`) **tidak pernah** disimpan di repo git, kode, atau HP kasir.
+  - Di produksi, kunci disimpan di penyimpanan rahasia server (secret manager/HSM, atau berkas terenkripsi KEK di luar database dengan izin akses ketat), dimuat lewat `KunciPrivatServer::muat_dari_rahasia`, dan dibersihkan otomatis saat `Drop` (`zeroize::Zeroizing`).
+  - Saat rotasi kunci (`RotasiKunciServer`), server memindahkan kunci lama ke daftar **pensiun** dalam masa transisi agar antrean offline dari HP yang lama tidak terhubung tetap bisa didekripsi, lalu menghapus kunci pensiun sesudah masa transisi selesai.
+- **Penguncian jam mundur pada `SesiPemilik`:** jika jam mundur terdeteksi (`sekarang_ms < terakhir_aktif_ms`), sesi pemilik langsung dikunci dan token dihapus dari memori (`zeroize`).
 - Setiap *ciphertext* wajib menyertakan `enc_key_id` dan `alg_suite` (`Rancangan_Ata_revisi.md` bagian 13.1 baris 642).
 - Pembersihan teks terbuka di memori: di Rust gunakan `zeroize::Zeroizing`; di UI Android (Kotlin), hindari menaruh `harga_beli` dalam `String` berumur panjang—kirim sebagai `ByteArray` sementara yang segera dinolkan setelah diteruskan ke `ata-core`.
 

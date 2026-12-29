@@ -169,6 +169,7 @@ dependencies = [
  "argon2",
  "aws-lc-rs",
  "blake3",
+ "ed25519-dalek",
  "proptest",
  "prost",
  "prost-build",

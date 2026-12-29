@@ -1,10 +1,11 @@
 //! Amplop enkripsi hibrida offline (`X25519` + `ML-KEM-768` + `HKDF-SHA256` + AEAD)
-//! dan pengelolaan token sesi pemilik dengan *idle lock* (`RFC-0022`, `ADR-0042`, `ADR-0043`).
+//! (`RFC-0022`, `ADR-0042`, `ADR-0043`).
 //!
 //! Catatan keamanan:
 //! - Memakai `aws-lc-rs = "=1.20.0"` tanpa pustaka AEAD baru.
-//! - Kunci simetris dan plaintext sementara dibungkus `zeroize::Zeroizing` agar segera
-//!   dibersihkan dari memori ketika keluar dari cakupan.
+//! - Penurunan kunci HKDF mengikat `aad_bytes`, `alg_suite`, kunci publik server,
+//!   kunci ephemeral `X25519`, dan ciphertext `ML-KEM-768`.
+//! - Kunci simetris dan plaintext sementara dibungkus `zeroize::Zeroizing`.
 //! - Tidak menggunakan `unsafe`, `unwrap`, `expect`, maupun `panic!`.
 
 use core::fmt;
@@ -15,6 +16,11 @@ use aws_lc_rs::hkdf::{HKDF_SHA256, Salt};
 use aws_lc_rs::kem::{Ciphertext, DecapsulationKey, EncapsulationKey, ML_KEM_768};
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use zeroize::{Zeroize, Zeroizing};
+
+pub use crate::enkripsi_sesi_dan_rotasi::{
+    KunciPublikServerBertanda, LABEL_TANDA_TANGAN_KUNCI_SERVER_V1, RahasiaKunciPrivatServer,
+    RotasiKunciServer, SesiPemilik, enkripsi_nominal_rupiah_terverifikasi,
+};
 
 /// ID algoritma: `X25519` + `ML-KEM-768` + `HKDF-SHA256` + `AES-256-GCM`.
 pub const ALG_SUITE_X25519_MLKEM768_AES256GCM: u32 = 1;
@@ -45,8 +51,12 @@ pub enum ErrorEnkripsi {
     },
     /// `enc_key_id` pada amplop tidak cocok dengan kunci privat yang dipakai.
     KunciTidakCocok,
+    /// `enc_key_id` tidak ditemukan pada daftar kunci aktif maupun pensiun.
+    KunciTidakDitemukan,
     /// Byte kunci publik atau kunci privat tidak valid.
     KunciTidakValid,
+    /// Tanda tangan Ed25519 atas kunci publik server tidak sah.
+    TandaTanganTidakSah,
     /// Nonce atau ciphertext tidak valid panjangnya.
     FormatAmplopTidakValid,
     /// Kegagalan internal kriptografi atau verifikasi tag AEAD/AAD gagal.
@@ -63,7 +73,13 @@ impl fmt::Display for ErrorEnkripsi {
                 write!(f, "suite algoritma enkripsi tidak dikenal: {alg_suite}")
             }
             Self::KunciTidakCocok => write!(f, "enc_key_id amplop tidak cocok dengan kunci server"),
+            Self::KunciTidakDitemukan => {
+                write!(f, "enc_key_id tidak ada pada kunci aktif maupun pensiun")
+            }
             Self::KunciTidakValid => write!(f, "format kunci enkripsi tidak valid"),
+            Self::TandaTanganTidakSah => {
+                write!(f, "tanda tangan Ed25519 kunci publik server tidak sah")
+            }
             Self::FormatAmplopTidakValid => write!(f, "format amplop terenkripsi tidak valid"),
             Self::KriptoGagal => write!(f, "operasi enkripsi/dekripsi atau verifikasi AAD gagal"),
         }
@@ -119,11 +135,15 @@ pub struct KunciPublikServer {
 /// Kunci privat server (hanya disimpan di server, tidak pernah dikirim ke HP).
 pub struct KunciPrivatServer {
     /// ID kunci enkripsi server (16 byte UUID).
-    enc_key_id: [u8; 16],
+    pub(crate) enc_key_id: [u8; 16],
+    /// Kunci publik pasangan untuk pengikatan penurunan kunci HKDF.
+    pub(crate) x25519_pub: [u8; 32],
+    /// Kunci publik `ML-KEM-768` (disimpan terpisah karena `DecapsulationKey` tidak memulihkannya).
+    pub(crate) mlkem768_pub: Vec<u8>,
     /// Kunci privat `X25519` (raw scalar 32 byte, dibersihkan saat `Drop`).
-    x25519_priv: Zeroizing<[u8; 32]>,
+    pub(crate) x25519_priv: Zeroizing<[u8; 32]>,
     /// Kunci privat `ML-KEM-768` (`DecapsulationKey` raw bytes, dibersihkan saat `Drop`).
-    mlkem768_priv: Zeroizing<Vec<u8>>,
+    pub(crate) mlkem768_priv: Zeroizing<Vec<u8>>,
 }
 
 impl KunciPrivatServer {
@@ -134,7 +154,6 @@ impl KunciPrivatServer {
         let mut x25519_priv = Zeroizing::new([0u8; 32]);
         rng.fill(&mut *x25519_priv)
             .map_err(|_| ErrorEnkripsi::KriptoGagal)?;
-        // Bangun public key X25519 dari scalar privat lewat PrivateKey X25519.
         let x25519_pub = turunkan_x25519_pub(&x25519_priv)?;
 
         let dk = DecapsulationKey::generate(&ML_KEM_768).map_err(|_| ErrorEnkripsi::KriptoGagal)?;
@@ -153,24 +172,63 @@ impl KunciPrivatServer {
                 .to_vec(),
         );
 
-        Ok((
-            KunciPublikServer {
-                enc_key_id,
-                x25519_pub,
-                mlkem768_pub,
-            },
-            Self {
-                enc_key_id,
-                x25519_priv,
-                mlkem768_priv,
-            },
-        ))
+        let pub_k = KunciPublikServer {
+            enc_key_id,
+            x25519_pub,
+            mlkem768_pub: mlkem768_pub.clone(),
+        };
+        let priv_k = Self {
+            enc_key_id,
+            x25519_pub,
+            mlkem768_pub,
+            x25519_priv,
+            mlkem768_priv,
+        };
+        Ok((pub_k, priv_k))
+    }
+
+    /// Mengekspor representasi rahasia untuk disimpan di penyimpanan aman server (di luar git/HP).
+    #[must_use]
+    pub fn ekspor_rahasia(&self) -> RahasiaKunciPrivatServer {
+        RahasiaKunciPrivatServer::baru(
+            self.enc_key_id,
+            self.x25519_priv.clone(),
+            self.mlkem768_priv.clone(),
+            self.mlkem768_pub.clone(),
+        )
+    }
+
+    /// Memuat kembali pasangan kunci privat server dari penyimpanan aman server dan memvalidasinya.
+    pub fn muat_dari_rahasia(rahasia: &RahasiaKunciPrivatServer) -> Result<Self, ErrorEnkripsi> {
+        let x25519_pub = turunkan_x25519_pub(rahasia.x25519_priv())?;
+        // Validasi raw bytes kunci privat ML-KEM-768 dan kunci publiknya.
+        let _dk = DecapsulationKey::new(&ML_KEM_768, rahasia.mlkem768_priv())
+            .map_err(|_| ErrorEnkripsi::KunciTidakValid)?;
+        let _ek = EncapsulationKey::new(&ML_KEM_768, rahasia.mlkem768_pub())
+            .map_err(|_| ErrorEnkripsi::KunciTidakValid)?;
+        Ok(Self {
+            enc_key_id: rahasia.enc_key_id(),
+            x25519_pub,
+            mlkem768_pub: rahasia.mlkem768_pub().to_vec(),
+            x25519_priv: Zeroizing::new(*rahasia.x25519_priv()),
+            mlkem768_priv: Zeroizing::new(rahasia.mlkem768_priv().to_vec()),
+        })
     }
 
     /// Mengembalikan `enc_key_id` kunci privat ini.
     #[must_use]
     pub const fn enc_key_id(&self) -> [u8; 16] {
         self.enc_key_id
+    }
+
+    /// Mengembalikan salinan kunci publik pasangan.
+    #[must_use]
+    pub fn kunci_publik(&self) -> KunciPublikServer {
+        KunciPublikServer {
+            enc_key_id: self.enc_key_id,
+            x25519_pub: self.x25519_pub,
+            mlkem768_pub: self.mlkem768_pub.clone(),
+        }
     }
 }
 
@@ -214,25 +272,61 @@ fn turunkan_x25519_pub(priv_bytes: &[u8; 32]) -> Result<[u8; 32], ErrorEnkripsi>
     Ok(out)
 }
 
+/// Transkrip lengkap yang wajib diikat pada penurunan kunci simetris HKDF-SHA256.
+struct TranskripHkdf<'a> {
+    aad_bytes: &'a [u8],
+    alg_suite: u32,
+    server_x25519_pub: &'a [u8; 32],
+    server_mlkem768_pub: &'a [u8],
+    x25519_ephemeral_pub: &'a [u8; 32],
+    mlkem_ciphertext: &'a [u8],
+}
+
+/// Menurunkan kunci simetris sekali pakai via HKDF-SHA256.
+///
+/// Mengikat penuh: `aad_bytes`, `alg_suite`, kunci publik server (`x25519_pub` + `mlkem768_pub`),
+/// kunci ephemeral `X25519`, dan ciphertext `ML-KEM-768` (`RFC-0022` bagian 7).
 fn turunkan_kunci_simetris(
     ss_x25519: &[u8],
     ss_mlkem: &[u8],
-    aad_bytes: &[u8],
+    transkrip: &TranskripHkdf<'_>,
 ) -> Result<Zeroizing<[u8; 32]>, ErrorEnkripsi> {
     let mut ikm = Zeroizing::new(Vec::with_capacity(ss_x25519.len() + ss_mlkem.len()));
     ikm.extend_from_slice(ss_x25519);
     ikm.extend_from_slice(ss_mlkem);
 
+    let alg_bytes = transkrip.alg_suite.to_le_bytes();
+    let len_mlkem_pub = u32::try_from(transkrip.server_mlkem768_pub.len())
+        .map_err(|_| ErrorEnkripsi::KunciTidakValid)?
+        .to_le_bytes();
+    let len_mlkem_ct = u32::try_from(transkrip.mlkem_ciphertext.len())
+        .map_err(|_| ErrorEnkripsi::FormatAmplopTidakValid)?
+        .to_le_bytes();
+
+    let info: [&[u8]; 8] = [
+        transkrip.aad_bytes,
+        &alg_bytes,
+        transkrip.server_x25519_pub,
+        &len_mlkem_pub,
+        transkrip.server_mlkem768_pub,
+        transkrip.x25519_ephemeral_pub,
+        &len_mlkem_ct,
+        transkrip.mlkem_ciphertext,
+    ];
+
     let salt = Salt::new(HKDF_SHA256, LABEL_HKDF_V1);
     let prk = salt.extract(&ikm);
     let mut key = Zeroizing::new([0u8; 32]);
-    prk.expand(&[aad_bytes], HKDF_SHA256)
+    prk.expand(&info, HKDF_SHA256)
         .and_then(|okm| okm.fill(&mut *key))
         .map_err(|_| ErrorEnkripsi::KriptoGagal)?;
     Ok(key)
 }
 
 /// Mengenkripsi nominal Rupiah non-negatif (`harga_beli` / `harga_setor`) ke kunci publik server.
+///
+/// Untuk penggunaan produksi di HP, panggil [`enkripsi_nominal_rupiah_terverifikasi`] agar tanda
+/// tangan Ed25519 kunci publik server selalu diperiksa terlebih dahulu.
 pub fn enkripsi_nominal_rupiah(
     kunci_publik: &KunciPublikServer,
     alg_suite: u32,
@@ -248,7 +342,6 @@ pub fn enkripsi_nominal_rupiah(
     let alg = pilih_alg_aead(alg_suite)?;
     let rng = SystemRandom::new();
 
-    // 1. X25519 ephemeral agreement.
     let eph_priv =
         EphemeralPrivateKey::generate(&X25519, &rng).map_err(|_| ErrorEnkripsi::KriptoGagal)?;
     let eph_pub_bytes = eph_priv
@@ -265,17 +358,25 @@ pub fn enkripsi_nominal_rupiah(
         Ok(Zeroizing::new(k.to_vec()))
     })?;
 
-    // 2. ML-KEM-768 encapsulation.
     let ek = EncapsulationKey::new(&ML_KEM_768, &kunci_publik.mlkem768_pub)
         .map_err(|_| ErrorEnkripsi::KunciTidakValid)?;
     let (mlkem_ct, ss_mlkem_raw) = ek.encapsulate().map_err(|_| ErrorEnkripsi::KriptoGagal)?;
     let ss_mlkem = Zeroizing::new(ss_mlkem_raw.as_ref().to_vec());
 
-    // 3. Turunkan kunci simetris unik sekali pakai lewat HKDF-SHA256.
     let aad_bytes = aad.ke_bytes();
-    let sym_key = turunkan_kunci_simetris(&ss_x25519, &ss_mlkem, &aad_bytes)?;
+    let sym_key = turunkan_kunci_simetris(
+        &ss_x25519,
+        &ss_mlkem,
+        &TranskripHkdf {
+            aad_bytes: &aad_bytes,
+            alg_suite,
+            server_x25519_pub: &kunci_publik.x25519_pub,
+            server_mlkem768_pub: &kunci_publik.mlkem768_pub,
+            x25519_ephemeral_pub: &x25519_ephemeral_pub,
+            mlkem_ciphertext: mlkem_ct.as_ref(),
+        },
+    )?;
 
-    // 4. Enkripsi AEAD dengan nonce acak 96-bit dan AAD baku.
     let mut nonce = [0u8; PANJANG_NONCE];
     rng.fill(&mut nonce)
         .map_err(|_| ErrorEnkripsi::KriptoGagal)?;
@@ -312,9 +413,8 @@ pub fn dekripsi_nominal_rupiah(
     }
     let alg = pilih_alg_aead(amplop.alg_suite)?;
 
-    // 1. X25519 agreement dengan kunci privat server.
     let server_priv =
-        aws_lc_rs::agreement::PrivateKey::from_private_key(&X25519, &*kunci_privat.x25519_priv)
+        aws_lc_rs::agreement::PrivateKey::from_private_key(&X25519, &kunci_privat.x25519_priv[..])
             .map_err(|_| ErrorEnkripsi::KunciTidakValid)?;
     let peer_eph = UnparsedPublicKey::new(&X25519, &amplop.x25519_ephemeral_pub);
     let ss_x25519 =
@@ -322,18 +422,26 @@ pub fn dekripsi_nominal_rupiah(
             Ok(Zeroizing::new(k.to_vec()))
         })?;
 
-    // 2. ML-KEM-768 decapsulation.
     let dk = DecapsulationKey::new(&ML_KEM_768, &kunci_privat.mlkem768_priv)
         .map_err(|_| ErrorEnkripsi::KunciTidakValid)?;
     let ct = Ciphertext::from(amplop.mlkem_ciphertext.as_slice());
     let ss_mlkem_raw = dk.decapsulate(ct).map_err(|_| ErrorEnkripsi::KriptoGagal)?;
     let ss_mlkem = Zeroizing::new(ss_mlkem_raw.as_ref().to_vec());
 
-    // 3. Turunkan ulang kunci simetris.
     let aad_bytes = aad.ke_bytes();
-    let sym_key = turunkan_kunci_simetris(&ss_x25519, &ss_mlkem, &aad_bytes)?;
+    let sym_key = turunkan_kunci_simetris(
+        &ss_x25519,
+        &ss_mlkem,
+        &TranskripHkdf {
+            aad_bytes: &aad_bytes,
+            alg_suite: amplop.alg_suite,
+            server_x25519_pub: &kunci_privat.x25519_pub,
+            server_mlkem768_pub: &kunci_privat.mlkem768_pub,
+            x25519_ephemeral_pub: &amplop.x25519_ephemeral_pub,
+            mlkem_ciphertext: &amplop.mlkem_ciphertext,
+        },
+    )?;
 
-    // 4. Buka amplop AEAD dan verifikasi tag + AAD.
     let unbound = UnboundKey::new(alg, &*sym_key).map_err(|_| ErrorEnkripsi::KriptoGagal)?;
     let aead_key = LessSafeKey::new(unbound);
     let mut buf = Zeroizing::new(amplop.ciphertext_and_tag.clone());
@@ -356,77 +464,4 @@ pub fn dekripsi_nominal_rupiah(
         return Err(ErrorEnkripsi::NominalNegatif { nilai });
     }
     Ok(nilai)
-}
-
-/// Token sesi pemilik berumur pendek dengan penguncian otomatis (*idle lock*).
-pub struct SesiPemilik {
-    actor_user_id: [u8; 16],
-    token: Option<Zeroizing<Vec<u8>>>,
-    terakhir_aktif_ms: i64,
-    batas_idle_ms: i64,
-    kadaluarsa_ms: i64,
-}
-
-impl SesiPemilik {
-    /// Membuat sesi pemilik aktif baru.
-    #[must_use]
-    pub fn buka(
-        actor_user_id: [u8; 16],
-        token: Vec<u8>,
-        sekarang_ms: i64,
-        batas_idle_ms: i64,
-        umur_maks_ms: i64,
-    ) -> Self {
-        Self {
-            actor_user_id,
-            token: Some(Zeroizing::new(token)),
-            terakhir_aktif_ms: sekarang_ms,
-            batas_idle_ms: batas_idle_ms.max(0),
-            kadaluarsa_ms: sekarang_ms.saturating_add(umur_maks_ms.max(0)),
-        }
-    }
-
-    /// Mengambil ID pemilik sesi ini.
-    #[must_use]
-    pub const fn actor_user_id(&self) -> [u8; 16] {
-        self.actor_user_id
-    }
-
-    /// Mengembalikan token bila sesi masih aktif, atau mengunci & menghapus token jika idle/kedaluwarsa.
-    pub fn ambil_token(&mut self, sekarang_ms: i64) -> Option<&[u8]> {
-        let habis_umur = sekarang_ms >= self.kadaluarsa_ms;
-        let idle_lewat = sekarang_ms.saturating_sub(self.terakhir_aktif_ms) >= self.batas_idle_ms;
-        if habis_umur || idle_lewat {
-            self.kunci();
-            return None;
-        }
-        self.token.as_deref().map(Vec::as_slice)
-    }
-
-    /// Memperbarui waktu aktivitas bila sesi belum terkunci atau kedaluwarsa.
-    pub fn sentuh(&mut self, sekarang_ms: i64) -> bool {
-        if self.ambil_token(sekarang_ms).is_some() {
-            self.terakhir_aktif_ms = sekarang_ms;
-            true
-        } else {
-            false
-        }
-    }
-
-    /// Mengunci layar pemilik secara manual dan menghapus token dari memori (`zeroize`).
-    pub fn kunci(&mut self) {
-        self.token = None;
-    }
-
-    /// Apakah sesi sedang terkunci.
-    #[must_use]
-    pub fn terkunci(&self) -> bool {
-        self.token.is_none()
-    }
-}
-
-impl Drop for SesiPemilik {
-    fn drop(&mut self) {
-        self.kunci();
-    }
 }

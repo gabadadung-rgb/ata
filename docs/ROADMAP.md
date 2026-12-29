@@ -111,7 +111,7 @@ Seluruh `RFC-0019` s/d `RFC-0024` sudah **Disetujui**. Khusus `RFC-0019` s/d `RF
 
 > **Gerbang wajib (`ADR-0041`, Disetujui):**
 > - Uji HP fisik `4M.1` **ditunda sementara** karena keterbatasan sumber daya (**bukan dibatalkan**; `4M.1` tetap `[ ]`).
-> - Skema **stok (`4C.1`, `4E.1`), kasbon (`4D.1`), retur (`4D.4`), dan banyak kasir lewat server (`4M.2`)** boleh dikerjakan setelah **TLA+ `BanyakKasir` lulus di CI** dan **simulasi banyak HP memakai purwarupa + server tiruan di luar repo (data palsu) lulus** (serta RFC terkait disetujui pemilik). Pengujian ke `ata-server` asli adalah **syarat selesai `4M.2`**, bukan syarat memulainya.
+> - **Syarat komputer `ADR-0041` SUDAH TERPENUHI (2026-12-29):** model **TLA+ `BanyakKasir` lulus di CI** dan **simulasi 8 HP di luar repo (`~/ata-purwarupa-4m1/simulasi_banyak_hp.py`, data palsu) lulus `500/500` seed (`0` gagal)**. Dengan demikian syarat pembuka kunci untuk skema **stok (`4C.1`, `4E.1`), kasbon (`4D.1`), retur (`4D.4`), dan banyak kasir lewat server (`4M.2`)** sudah terpenuhi (RFC terkait sudah Disetujui). Pengujian ke `ata-server` asli adalah **syarat selesai `4M.2`**, bukan syarat memulainya. (`4M.1` tetap **`[ ]`** sampai uji fisik 5–8 HP asli lulus.)
 > - **LAN, Bluetooth, estafet (*titipan*) antar-HP (`4M.3`), dan pilot (`5.6`)** tetap **terkunci** sampai uji fisik **5–8 HP asli** pada `4M.1` lulus.
 
 ---
