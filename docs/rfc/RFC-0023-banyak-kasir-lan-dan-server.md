@@ -50,7 +50,7 @@ Keputusan arah pemilik:
 - **Penjualan tunai biasa:** selalu jalan bebas, kapan saja, tanpa menunggu internet maupun HP lain.
 - **Server online (HP tersambung ke server):** server menjadi **wasit tunggal** yang memeriksa batas kasbon, sisa jumlah retur, dan saldo agen sebelum disetujui otomatis (sesuai mode di `RFC-0019`: Mode Ketat tetap bawaan awal).
 - **Offline / tidak tersambung ke server:**
-  - **Kasbon, retur, dan saldo agen** tidak dijalankan bebas tanpa izin. Usulan dua tingkat persetujuan offline:
+  - **Kasbon, retur, dan saldo agen** tidak dijalankan bebas tanpa izin. Dua tingkat persetujuan offline (disetujui `ADR-0039`):
     1. **PIN pemilik** (tanpa batas tambahan dari sistem, tetap tercatat di log audit dan ditandai bila nanti bentrok di server).
     2. **PIN supervisor dengan batas nominal yang diatur pemilik** *(disetujui `ADR-0039`: **aktif sebagai fitur, bawaan `Rp 0`** / mati sampai pemilik menaikkannya; berlaku per transaksi dan/atau per shift)*. Bila nominal **di atas batas**, aplikasi tetap **wajib meminta PIN pemilik**.
   - Layar selalu menampilkan peringatan jelas: *"Tidak terhubung ke server. Data sisa utang/retur/saldo mungkin belum terbaru."*
