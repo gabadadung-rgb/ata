@@ -102,19 +102,30 @@ async fn jalankan() -> Result<(), String> {
         );
     }
 
-    if let Ok(outbox_url) = env::var("ATA_OUTBOX_DATABASE_URL") {
-        let mut outbox_cfg = Config::new();
-        outbox_cfg.url = Some(outbox_url);
-        let outbox_pool = outbox_cfg
-            .create_pool(Some(Runtime::Tokio1), NoTls)
-            .map_err(|e| format!("gagal membuat pool ata_outbox: {e}"))?;
-        println!("ata-server: pekerja jurnal otomatis 4B.2a aktif (tiap 10 detik)");
-        tokio::spawn(jalankan_pekerja_jurnal(
-            pool.clone(),
-            outbox_pool,
-            std::time::Duration::from_secs(10),
-            shutdown_rx,
-        ));
+    match env::var("ATA_OUTBOX_DATABASE_URL")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+    {
+        Some(outbox_url) => {
+            let mut outbox_cfg = Config::new();
+            outbox_cfg.url = Some(outbox_url);
+            let outbox_pool = outbox_cfg
+                .create_pool(Some(Runtime::Tokio1), NoTls)
+                .map_err(|e| format!("gagal membuat pool ata_outbox: {e}"))?;
+            println!("ata-server: pekerja jurnal otomatis 4B.2a aktif (tiap 10 detik)");
+            tokio::spawn(jalankan_pekerja_jurnal(
+                pool.clone(),
+                outbox_pool,
+                std::time::Duration::from_secs(10),
+                shutdown_rx,
+            ));
+        }
+        None => {
+            eprintln!(
+                "PERINGATAN: pekerja jurnal otomatis 4B.2a TIDAK aktif karena ATA_OUTBOX_DATABASE_URL kosong/tidak diset. Transaksi tetap tersimpan di outbox tetapi jurnal belum dibuat otomatis."
+            );
+        }
     }
 
     let tls_config = RustlsConfig::from_pem_file(&cert_path, &key_path)
