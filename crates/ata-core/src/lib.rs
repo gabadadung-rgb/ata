@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 pub mod db;
+pub mod enkripsi_offline;
 pub mod pendaftaran;
 pub mod penjualan;
 pub mod perintah;
