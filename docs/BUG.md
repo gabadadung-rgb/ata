@@ -499,7 +499,7 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Perbaikan:**
   - PR 1 (`RFC-0017` + `tla/UnduhRestore.tla`), PR 2 (migrasi `0010_sync_restore_epoch.sql` + *startup guard*), PR 3 (`GET /v1/sync/downlink` `epoch`/`cursor_token` + `409 RESYNC_REQUIRED`/`UPDATE_REQUIRED`), PR 4a (PR #53: tabel `sync_staging_*`, *atomic swap*, `ADR-0035`, `ADR-0036`), PR 4b (PR #54: pekerja latar, login terbatas `hanya_tutup_shift`, FFI, Android), dan PR 5 (`crates/ata-core/tests/mati_mendadak_staging.rs` + `crates/ata-server/tests/unduh_restore_e2e_pg.rs`).
   - Catatan jujur: uji *restore* pada PR 5 adalah **simulasi** di PostgreSQL uji (memutar `sync_restore_epoch`, menghapus/menulis ulang baris `sync_change_log` dan perintah yang sempat diterima server), **bukan** `pg_restore` sungguhan.
-- **Status:** Ditutup pada `RFC-0017` PR 5 (menunggu CI hijau dan persetujuan merge PR #55; `BUG-0061` tetap ditunda).
+- **Status:** Ditutup (PR #55 di-merge ke `main` pada `75500e7`; `BUG-0061` tetap ditunda; `BUG-0062` tetap terbuka sampai tugas `5.5`).
 
 ## BUG-0058: Kondisi balap inisialisasi SQLCipher saat beberapa thread membuka DB bersamaan (`sqlcipher not initialized`)
 - **Gejala:** Pada log CI GitHub Actions run `52194549631` (job `161401833531`, commit `cc5d5c6`), 5 tes di `uji_gangguan_pg.rs` berjalan paralel dan satu tes (`skenario_5_perintah_rusak_hash_meleset_ditahan_kasir_tetap_jualan`) gagal saat membuka DB memori dengan pesan:
