@@ -319,6 +319,9 @@ impl StorePg {
             store_code,
             device_code,
             status: StatusPerangkat::Active,
+            verify_key_ed25519_hex: self
+                .trust_anchor_ed25519()
+                .map(|vk| crate::downlink::ke_hex(&vk)),
         })
     }
 }

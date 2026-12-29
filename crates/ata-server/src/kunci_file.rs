@@ -27,6 +27,62 @@ const MAGIC_BERKAS_KUNCI: &[u8; 8] = b"ATAENCK1";
 const BATAS_MAKS_KUNCI_PER_BERKAS: usize = 1_024;
 const BATAS_MAKS_BLOB_KEM: usize = 16_384;
 
+/// Hasil pemuatan pasangan berkas kunci server saat startup (`ADR-0044`).
+///
+/// Implementasi `Debug` sengaja menyembunyikan seluruh kunci privat dan seed agar
+/// tidak mungkin bocor ke log.
+pub struct KonfigKunciServer {
+    /// Kunci privat enkripsi `X25519`/`ML-KEM-768` (aktif & pensiun).
+    pub kunci_privat: Vec<KunciPrivatServer>,
+    /// *Seed* Ed25519 (32 byte) milik server untuk menandatangani kunci publik v2.
+    pub seed_ed25519: Zeroizing<[u8; 32]>,
+    /// Kunci verifikasi publik Ed25519 (32 byte, *trust anchor* aman dikirim ke HP).
+    pub verify_key_ed25519: [u8; 32],
+}
+
+impl core::fmt::Debug for KonfigKunciServer {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("KonfigKunciServer")
+            .field("jumlah_kunci_privat", &self.kunci_privat.len())
+            .field("seed_ed25519", &"[disembunyikan]")
+            .field("verify_key_ed25519", &"[publik 32 byte]")
+            .finish()
+    }
+}
+
+/// Memuat dan memvalidasi pasangan path berkas kunci server dari environment variable:
+/// - Keduanya kosong/tidak diisi -> `Ok(None)` (server tetap jalan, fitur mati).
+/// - Hanya salah satu yang diisi -> `Err(...)` (server menolak start).
+/// - Berkas rusak, symlink, atau izin lebih longgar dari `0600` -> `Err(...)`.
+pub fn muat_konfig_kunci_dari_env(
+    enc_keys_raw: Option<&str>,
+    ed25519_seed_raw: Option<&str>,
+) -> Result<Option<KonfigKunciServer>, String> {
+    let enc_opt = enc_keys_raw.map(str::trim).filter(|s| !s.is_empty());
+    let seed_opt = ed25519_seed_raw.map(str::trim).filter(|s| !s.is_empty());
+
+    match (enc_opt, seed_opt) {
+        (None, None) => Ok(None),
+        (Some(_), None) => Err(format!(
+            "konfigurasi tidak lengkap: {ENV_ENC_KEYS_FILE} diisi tetapi {ENV_ED25519_SEED_FILE} kosong"
+        )),
+        (None, Some(_)) => Err(format!(
+            "konfigurasi tidak lengkap: {ENV_ED25519_SEED_FILE} diisi tetapi {ENV_ENC_KEYS_FILE} kosong"
+        )),
+        (Some(enc_path), Some(seed_path)) => {
+            let kunci_privat = muat_kunci_privat_dari_file(Path::new(enc_path))?;
+            let seed_ed25519 = muat_seed_ed25519_dari_file(Path::new(seed_path))?;
+            let verify_key_ed25519 = kunci_verifikasi_dari_seed(&seed_ed25519)
+                .map_err(|e| format!("gagal menurunkan kunci verifikasi publik Ed25519: {e}"))?;
+            Ok(Some(KonfigKunciServer {
+                kunci_privat,
+                seed_ed25519,
+                verify_key_ed25519,
+            }))
+        }
+    }
+}
+
 /// Memastikan berkas bukan symlink dan (pada Unix) tidak boleh dibaca/tulis oleh group atau other.
 pub fn cek_izin_file_0600(path: &Path) -> Result<(), String> {
     let meta = fs::symlink_metadata(path).map_err(|e| {

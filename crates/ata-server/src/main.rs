@@ -7,6 +7,8 @@
 //! - `ATA_TLS_CERT_PATH`: path file sertifikat TLS PEM
 //! - `ATA_TLS_KEY_PATH`: path file kunci privat TLS PEM
 //! - `ATA_BIND_ADDR`: alamat listen (bawaan `127.0.0.1:8443`)
+//! - `ATA_SERVER_ENC_KEYS_FILE`: path file kunci privat `X25519`/`ML-KEM-768` berizin `0600` (opsional, wajib berpasangan dengan `ATA_SERVER_ED25519_SEED_FILE`)
+//! - `ATA_SERVER_ED25519_SEED_FILE`: path file *seed* Ed25519 (32 byte) berizin `0600` (opsional, wajib berpasangan dengan `ATA_SERVER_ENC_KEYS_FILE`)
 
 use ata_server::akuntansi::jalankan_pekerja_jurnal;
 use ata_server::handler::buat_router;
@@ -128,11 +130,32 @@ async fn jalankan() -> Result<(), String> {
         }
     }
 
+    let enc_keys_raw = env::var(ata_server::kunci_file::ENV_ENC_KEYS_FILE).ok();
+    let ed25519_seed_raw = env::var(ata_server::kunci_file::ENV_ED25519_SEED_FILE).ok();
+    let konfig_kunci = ata_server::kunci_file::muat_konfig_kunci_dari_env(
+        enc_keys_raw.as_deref(),
+        ed25519_seed_raw.as_deref(),
+    )?;
+
     let tls_config = RustlsConfig::from_pem_file(&cert_path, &key_path)
         .await
         .map_err(|e| format!("gagal memuat sertifikat/kunci TLS: {e}"))?;
 
-    let store = Arc::new(StorePg::baru(pool));
+    let mut store_pg = StorePg::baru(pool);
+    if let Some(konfig) = &konfig_kunci {
+        store_pg = store_pg.dengan_trust_anchor(konfig.verify_key_ed25519);
+        println!(
+            "ata-server: fitur enkripsi offline aktif ({} kunci privat dimuat, trust anchor Ed25519 terpasang)",
+            konfig.kunci_privat.len()
+        );
+    } else {
+        println!(
+            "ata-server: fitur enkripsi offline nonaktif ({} dan {} tidak diisi)",
+            ata_server::kunci_file::ENV_ENC_KEYS_FILE,
+            ata_server::kunci_file::ENV_ED25519_SEED_FILE
+        );
+    }
+    let store = Arc::new(store_pg);
     let app = buat_router(store);
 
     let handle = axum_server::Handle::new();

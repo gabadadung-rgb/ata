@@ -181,3 +181,64 @@ fn validasi_max_entity_tag_pada_downlink_query() {
         Err(ErrorValidasiDownlink::MasukanTidakValid(_))
     ));
 }
+
+#[test]
+fn muat_konfig_kunci_dari_env_lengkap_setengah_dan_debug_aman() {
+    use ata_server::downlink::ke_hex;
+    use ata_server::kunci_file::muat_konfig_kunci_dari_env;
+
+    // 1) Dua-duanya tidak diisi / kosong -> Ok(None) (fitur mati, server tetap jalan).
+    assert!(muat_konfig_kunci_dari_env(None, None).unwrap().is_none());
+    assert!(
+        muat_konfig_kunci_dari_env(Some("  "), Some(""))
+            .unwrap()
+            .is_none()
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let seed_path = dir.path().join("ed25519.seed");
+    let keys_path = dir.path().join("enc_keys.bin");
+    let seed = [0x91u8; 32];
+    simpan_seed_ed25519_0600(&seed_path, &seed).unwrap();
+    let (_pub1, priv1) = KunciPrivatServer::buat_pasangan([0x92u8; 16]).unwrap();
+    simpan_kunci_privat_0600(&keys_path, &[priv1]).unwrap();
+
+    let keys_str = keys_path.to_str().unwrap();
+    let seed_str = seed_path.to_str().unwrap();
+
+    // 2) Hanya salah satu diisi -> wajib gagal (menolak start).
+    assert!(muat_konfig_kunci_dari_env(Some(keys_str), None).is_err());
+    assert!(muat_konfig_kunci_dari_env(None, Some(seed_str)).is_err());
+    assert!(muat_konfig_kunci_dari_env(Some(keys_str), Some("   ")).is_err());
+
+    // 3) Keduanya valid berizin 0600 -> Ok(Some(...)) dan Debug tidak membocorkan seed.
+    let konfig = muat_konfig_kunci_dari_env(Some(keys_str), Some(seed_str))
+        .unwrap()
+        .unwrap();
+    assert_eq!(konfig.kunci_privat.len(), 1);
+    assert_eq!(
+        konfig.verify_key_ed25519,
+        kunci_verifikasi_dari_seed(&seed).unwrap()
+    );
+    let debug_str = format!("{konfig:?}");
+    assert!(!debug_str.contains(&ke_hex(&seed)));
+    assert!(!debug_str.contains(&ke_hex(&konfig.verify_key_ed25519)));
+
+    // 4) Izin longgar (0644) -> wajib gagal (menolak start).
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&seed_path, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(muat_konfig_kunci_dari_env(Some(keys_str), Some(seed_str)).is_err());
+    }
+
+    // 5) Berkas rusak -> wajib gagal (menolak start).
+    let rusak = dir.path().join("rusak_keys.bin");
+    fs::write(&rusak, b"rusak").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&rusak, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    assert!(muat_konfig_kunci_dari_env(rusak.to_str(), Some(seed_str)).is_err());
+}

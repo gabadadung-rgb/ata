@@ -127,6 +127,10 @@ pub struct BalasanDaftarPerangkat {
     pub store_code: String,
     pub device_code: String,
     pub status: StatusPerangkat,
+    /// Kunci verifikasi publik Ed25519 (32 byte hex, *trust anchor* `RFC-0022` / `ADR-0044`).
+    /// Opsional agar HP versi lama tetap bisa mendaftar dan tidak dikirim bila fitur nonaktif.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verify_key_ed25519_hex: Option<String>,
 }
 
 /// Batas panjang karakter `device_code` (`ADR-0026`).
