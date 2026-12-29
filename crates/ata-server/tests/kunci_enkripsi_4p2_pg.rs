@@ -171,7 +171,7 @@ async fn satu_kunci_aktif_transisi_status_ubah_isi_dan_delete_ditolak() -> Resul
     set_tenant(&app, tenant).await?;
 
     let (key_1, bertanda_1) = buat_kunci_bertanda(tenant, 1, 0xB1)?;
-    let (_key_2, bertanda_2) = buat_kunci_bertanda(tenant, 2, 0xB2)?;
+    let (key_2, bertanda_2) = buat_kunci_bertanda(tenant, 2, 0xB2)?;
 
     simpan_kunci_publik_aktif(&app, tenant, 1, &bertanda_1).await?;
 
