@@ -13,17 +13,22 @@ use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 use deadpool_postgres::Client;
 use uuid::Uuid;
 
-/// Menandatangani kunci publik enkripsi server memakai seed Ed25519 (32 byte) milik server.
+/// Menandatangani kunci publik enkripsi server memakai format v2 (`ata.server_enc_key.v2`)
+/// dan seed Ed25519 (32 byte) milik server.
 ///
 /// Mengembalikan paket [`KunciPublikServerBertanda`] beserta kunci verifikasi publik Ed25519
 /// (32 byte) agar pemanggil dapat menguji/mengirimnya ke HP.
 pub fn tandatangani_kunci_publik_ed25519(
+    tenant_id: Uuid,
+    alg_suite: u32,
     kunci_publik: KunciPublikServer,
     seed_ed25519: &[u8; 32],
 ) -> Result<(KunciPublikServerBertanda, [u8; 32]), ErrorEnkripsi> {
     let keypair = Ed25519KeyPair::from_seed_unchecked(seed_ed25519)
         .map_err(|_| ErrorEnkripsi::KunciTidakValid)?;
-    let payload = KunciPublikServerBertanda::payload_tanda_tangan(&kunci_publik);
+    let tenant_bytes = *tenant_id.as_bytes();
+    let payload =
+        KunciPublikServerBertanda::payload_tanda_tangan(&tenant_bytes, alg_suite, &kunci_publik);
     let sig_raw = keypair.sign(&payload);
 
     let mut tanda_tangan_ed25519 = [0u8; 64];
@@ -41,6 +46,8 @@ pub fn tandatangani_kunci_publik_ed25519(
 
     Ok((
         KunciPublikServerBertanda {
+            tenant_id: tenant_bytes,
+            alg_suite,
             kunci_publik,
             tanda_tangan_ed25519,
         },
@@ -63,6 +70,14 @@ pub async fn simpan_kunci_publik_aktif(
     alg_suite: i32,
     kunci_bertanda: &KunciPublikServerBertanda,
 ) -> Result<(), String> {
+    if kunci_bertanda.tenant_id != *tenant_id.as_bytes() {
+        return Err("tenant_id pada kunci bertanda tidak cocok dengan target tenant".to_owned());
+    }
+    let alg_u32 = u32::try_from(alg_suite)
+        .map_err(|_| format!("alg_suite tidak valid (negatif): {alg_suite}"))?;
+    if kunci_bertanda.alg_suite != alg_u32 {
+        return Err("alg_suite pada kunci bertanda tidak cocok dengan parameter".to_owned());
+    }
     let enc_key_id = Uuid::from_bytes(kunci_bertanda.kunci_publik.enc_key_id);
     client
         .execute(

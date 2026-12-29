@@ -14,15 +14,25 @@ use ata_core::enkripsi_offline::{
 };
 use ata_server::kunci_enkripsi::{boleh_hapus_kunci_pensiun, tandatangani_kunci_publik_ed25519};
 
+use uuid::Uuid;
+
 #[test]
 fn tanda_tangan_server_lolos_verifikasi_hp_dan_roundtrip_enkripsi() {
     let key_id = [0x14u8; 16];
+    let tenant_a = Uuid::from_bytes([1u8; 16]);
+    let tenant_b = Uuid::from_bytes([9u8; 16]);
     let (pub_k, priv_k) = KunciPrivatServer::buat_pasangan(key_id).unwrap();
     let seed = [0x77u8; 32];
 
-    let (bertanda, pub_verif) = tandatangani_kunci_publik_ed25519(pub_k, &seed).unwrap();
+    let (bertanda, pub_verif) = tandatangani_kunci_publik_ed25519(
+        tenant_a,
+        ALG_SUITE_X25519_MLKEM768_AES256GCM,
+        pub_k,
+        &seed,
+    )
+    .unwrap();
     let aad = KonteksAad {
-        tenant_id: [1u8; 16],
+        tenant_id: *tenant_a.as_bytes(),
         device_id: [2u8; 16],
         command_id: [3u8; 16],
         enc_key_id: key_id,
@@ -40,8 +50,8 @@ fn tanda_tangan_server_lolos_verifikasi_hp_dan_roundtrip_enkripsi() {
     .unwrap();
     assert_eq!(dekripsi_nominal_rupiah(&priv_k, &amplop, &aad), Ok(250_000));
 
-    // Uji negatif: tanda tangan dirusak 1 byte wajib ditolak di HP.
-    let mut rusak = bertanda;
+    // Uji negatif 1: tanda tangan dirusak 1 byte wajib ditolak di HP.
+    let mut rusak = bertanda.clone();
     rusak.tanda_tangan_ed25519[5] ^= 0x01;
     assert_eq!(
         enkripsi_nominal_rupiah_terverifikasi(
@@ -52,6 +62,20 @@ fn tanda_tangan_server_lolos_verifikasi_hp_dan_roundtrip_enkripsi() {
             250_000
         ),
         Err(ErrorEnkripsi::TandaTanganTidakSah)
+    );
+
+    // Uji negatif 2: kunci sah tenant A ditolak di HP tenant B.
+    let mut aad_b = aad;
+    aad_b.tenant_id = *tenant_b.as_bytes();
+    assert_eq!(
+        enkripsi_nominal_rupiah_terverifikasi(
+            &bertanda,
+            &pub_verif,
+            ALG_SUITE_X25519_MLKEM768_AES256GCM,
+            &aad_b,
+            250_000
+        ),
+        Err(ErrorEnkripsi::KunciTidakCocok)
     );
 }
 

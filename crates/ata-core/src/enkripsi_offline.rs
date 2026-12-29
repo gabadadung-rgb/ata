@@ -18,7 +18,7 @@ use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use zeroize::{Zeroize, Zeroizing};
 
 pub use crate::enkripsi_sesi_dan_rotasi::{
-    KunciPublikServerBertanda, LABEL_TANDA_TANGAN_KUNCI_SERVER_V1, RahasiaKunciPrivatServer,
+    KunciPublikServerBertanda, LABEL_TANDA_TANGAN_KUNCI_SERVER_V2, RahasiaKunciPrivatServer,
     RotasiKunciServer, SesiPemilik, enkripsi_nominal_rupiah_terverifikasi,
 };
 

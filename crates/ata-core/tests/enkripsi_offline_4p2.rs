@@ -145,30 +145,40 @@ fn uji_negatif_kunci_beda_alg_suite_dan_nominal_negatif() {
 }
 
 #[test]
-fn verifikasi_tanda_tangan_ed25519_kunci_publik_server() {
+fn verifikasi_tanda_tangan_ed25519_v2_kunci_publik_server() {
     let key_id = [30u8; 16];
+    let tenant_a = [1u8; 16];
+    let tenant_b = [9u8; 16];
+    let suite_aes = ALG_SUITE_X25519_MLKEM768_AES256GCM;
+    let suite_chacha = ALG_SUITE_X25519_MLKEM768_CHACHA20POLY1305;
+
     let (pub_k, priv_k) = KunciPrivatServer::buat_pasangan(key_id).unwrap();
     let signing_key = SigningKey::from_bytes(&[42u8; 32]);
     let verifying_bytes = signing_key.verifying_key().to_bytes();
-    let payload = KunciPublikServerBertanda::payload_tanda_tangan(&pub_k);
-    let sig = signing_key.sign(&payload).to_bytes();
+    let payload_v2 = KunciPublikServerBertanda::payload_tanda_tangan(&tenant_a, suite_aes, &pub_k);
+    let sig = signing_key.sign(&payload_v2).to_bytes();
 
     let bertanda = KunciPublikServerBertanda {
-        kunci_publik: pub_k,
+        tenant_id: tenant_a,
+        alg_suite: suite_aes,
+        kunci_publik: pub_k.clone(),
         tanda_tangan_ed25519: sig,
     };
-    let aad = contoh_aad(key_id);
+    let aad_a = contoh_aad(key_id);
 
     // Sah -> enkripsi & dekripsi berhasil.
     let amplop = enkripsi_nominal_rupiah_terverifikasi(
         &bertanda,
         &verifying_bytes,
-        ALG_SUITE_X25519_MLKEM768_AES256GCM,
-        &aad,
+        suite_aes,
+        &aad_a,
         75_000,
     )
     .unwrap();
-    assert_eq!(dekripsi_nominal_rupiah(&priv_k, &amplop, &aad), Ok(75_000));
+    assert_eq!(
+        dekripsi_nominal_rupiah(&priv_k, &amplop, &aad_a),
+        Ok(75_000)
+    );
 
     // Uji negatif 1: ubah 1 byte tanda tangan.
     let mut sig_rusak = bertanda.clone();
@@ -177,8 +187,8 @@ fn verifikasi_tanda_tangan_ed25519_kunci_publik_server() {
         enkripsi_nominal_rupiah_terverifikasi(
             &sig_rusak,
             &verifying_bytes,
-            ALG_SUITE_X25519_MLKEM768_AES256GCM,
-            &aad,
+            suite_aes,
+            &aad_a,
             75_000
         ),
         Err(ErrorEnkripsi::TandaTanganTidakSah)
@@ -191,8 +201,8 @@ fn verifikasi_tanda_tangan_ed25519_kunci_publik_server() {
         enkripsi_nominal_rupiah_terverifikasi(
             &pub_rusak,
             &verifying_bytes,
-            ALG_SUITE_X25519_MLKEM768_AES256GCM,
-            &aad,
+            suite_aes,
+            &aad_a,
             75_000
         ),
         Err(ErrorEnkripsi::TandaTanganTidakSah)
@@ -203,13 +213,115 @@ fn verifikasi_tanda_tangan_ed25519_kunci_publik_server() {
         .verifying_key()
         .to_bytes();
     assert_eq!(
+        enkripsi_nominal_rupiah_terverifikasi(&bertanda, &vk_salah, suite_aes, &aad_a, 75_000),
+        Err(ErrorEnkripsi::TandaTanganTidakSah)
+    );
+
+    // Uji negatif 4: kunci yang ditandatangani SAH untuk tenant A ditolak di HP tenant B.
+    let mut aad_b = aad_a;
+    aad_b.tenant_id = tenant_b;
+    assert_eq!(
         enkripsi_nominal_rupiah_terverifikasi(
             &bertanda,
-            &vk_salah,
-            ALG_SUITE_X25519_MLKEM768_AES256GCM,
-            &aad,
+            &verifying_bytes,
+            suite_aes,
+            &aad_b,
             75_000
         ),
+        Err(ErrorEnkripsi::KunciTidakCocok)
+    );
+
+    // Uji negatif 5: tenant_id pada struct diubah ke B tanpa tanda tangan ulang -> ditolak.
+    let mut tenant_dipalsukan = bertanda.clone();
+    tenant_dipalsukan.tenant_id = tenant_b;
+    assert_eq!(
+        enkripsi_nominal_rupiah_terverifikasi(
+            &tenant_dipalsukan,
+            &verifying_bytes,
+            suite_aes,
+            &aad_b,
+            75_000
+        ),
+        Err(ErrorEnkripsi::TandaTanganTidakSah)
+    );
+
+    // Uji negatif 6: alg_suite tidak cocok ditolak.
+    assert_eq!(
+        enkripsi_nominal_rupiah_terverifikasi(
+            &bertanda,
+            &verifying_bytes,
+            suite_chacha,
+            &aad_a,
+            75_000
+        ),
+        Err(ErrorEnkripsi::KunciTidakCocok)
+    );
+
+    // Uji negatif 7: alg_suite pada struct diubah tanpa tanda tangan ulang -> ditolak.
+    let mut suite_dipalsukan = bertanda.clone();
+    suite_dipalsukan.alg_suite = suite_chacha;
+    assert_eq!(
+        enkripsi_nominal_rupiah_terverifikasi(
+            &suite_dipalsukan,
+            &verifying_bytes,
+            suite_chacha,
+            &aad_a,
+            75_000
+        ),
+        Err(ErrorEnkripsi::TandaTanganTidakSah)
+    );
+
+    // Uji negatif 8: format lama v1 (ata.server_enc_key.v1 tanpa tenant_id/alg_suite) ditolak.
+    let mut payload_v1 = Vec::new();
+    payload_v1.extend_from_slice(b"ata.server_enc_key.v1");
+    payload_v1.extend_from_slice(&pub_k.enc_key_id);
+    payload_v1.extend_from_slice(&pub_k.x25519_pub);
+    payload_v1.extend_from_slice(&(pub_k.mlkem768_pub.len() as u32).to_le_bytes());
+    payload_v1.extend_from_slice(&pub_k.mlkem768_pub);
+    let sig_v1 = signing_key.sign(&payload_v1).to_bytes();
+    let bertanda_v1 = KunciPublikServerBertanda {
+        tenant_id: tenant_a,
+        alg_suite: suite_aes,
+        kunci_publik: pub_k,
+        tanda_tangan_ed25519: sig_v1,
+    };
+    assert_eq!(
+        enkripsi_nominal_rupiah_terverifikasi(
+            &bertanda_v1,
+            &verifying_bytes,
+            suite_aes,
+            &aad_a,
+            75_000
+        ),
+        Err(ErrorEnkripsi::TandaTanganTidakSah)
+    );
+}
+
+#[test]
+fn uji_negatif_tanda_tangan_ed25519_non_kanonis_ditolak_verify_strict() {
+    let key_id = [31u8; 16];
+    let tenant_a = [1u8; 16];
+    let suite_aes = ALG_SUITE_X25519_MLKEM768_AES256GCM;
+    let (pub_k, _priv_k) = KunciPrivatServer::buat_pasangan(key_id).unwrap();
+
+    // Titik identitas (small-order torsion point) pada Edwards25519:
+    // encode(O) = [0x01, 0x00, ..., 0x00], R = O, s = 0.
+    // Verifikasi non-strict bisa menerima pasangan torsion ini pada beberapa implementasi,
+    // sedangkan verify_strict WAJIB menolaknya (BUG-0065).
+    let mut torsion_point = [0u8; 32];
+    torsion_point[0] = 0x01;
+    let mut sig_non_kanonis = [0u8; 64];
+    sig_non_kanonis[0..32].copy_from_slice(&torsion_point);
+
+    let bertanda = KunciPublikServerBertanda {
+        tenant_id: tenant_a,
+        alg_suite: suite_aes,
+        kunci_publik: pub_k,
+        tanda_tangan_ed25519: sig_non_kanonis,
+    };
+    let aad = contoh_aad(key_id);
+    assert_eq!(
+        enkripsi_nominal_rupiah_terverifikasi(&bertanda, &torsion_point, suite_aes, &aad, 10_000),
         Err(ErrorEnkripsi::TandaTanganTidakSah)
     );
 }
