@@ -15,7 +15,8 @@
 //! - Isolasi RLS *fail-closed* lintas tenant.
 
 use ata_server::akuntansi::{
-    MAKS_PERCOBAAN_RETRY, buat_periode_terbuka, proses_batch_outbox, seed_akun_mvp, tutup_periode,
+    MAKS_PERCOBAAN_RETRY, buat_periode_terbuka, proses_batch_outbox_tenant, seed_akun_mvp,
+    tutup_periode,
 };
 use serde_json::json;
 use std::env;
@@ -257,7 +258,7 @@ async fn pekerja_4b2a_menjurnal_semua_event_lama_tanpa_sale_cogs_dan_idempoten()
             .map_err(|e| format!("insert outbox gagal: {e}"))?;
     }
 
-    let r1 = proses_batch_outbox(&mut app, &mut outbox, 50)
+    let r1 = proses_batch_outbox_tenant(&mut app, &mut outbox, tenant_id, 50)
         .await
         .map_err(|e| format!("proses_batch_outbox gagal: {e}"))?;
     assert_eq!(
@@ -318,7 +319,7 @@ async fn pekerja_4b2a_menjurnal_semua_event_lama_tanpa_sale_cogs_dan_idempoten()
     assert_eq!(diskon_debit, 3_000);
 
     // Ulang batch kedua kali -> harus 0 event diproses (idempoten penuh).
-    let r2 = proses_batch_outbox(&mut app, &mut outbox, 50)
+    let r2 = proses_batch_outbox_tenant(&mut app, &mut outbox, tenant_id, 50)
         .await
         .map_err(|e| format!("proses_batch_outbox ulang gagal: {e}"))?;
     assert_eq!(r2.diperiksa, 0);
@@ -363,7 +364,7 @@ async fn periode_tertutup_dibukukan_ke_bulan_berjalan_dengan_source_date_asli() 
         .await
         .map_err(|e| format!("insert outbox gagal: {e}"))?;
 
-    let r = proses_batch_outbox(&mut app, &mut outbox, 10)
+    let r = proses_batch_outbox_tenant(&mut app, &mut outbox, tenant_id, 10)
         .await
         .map_err(|e| e.to_string())?;
     assert_eq!(r.berhasil, 1);
@@ -421,7 +422,7 @@ async fn antrean_retry_backoff_needs_review_dan_riwayat_append_only() -> Result<
         .map_err(|e| format!("insert ok outbox gagal: {e}"))?;
 
     // Putaran pertama: bad event dijadwalkan retry, ok event tetap berhasil!
-    let r1 = proses_batch_outbox(&mut app, &mut outbox, 10)
+    let r1 = proses_batch_outbox_tenant(&mut app, &mut outbox, tenant_id, 10)
         .await
         .map_err(|e| e.to_string())?;
     assert_eq!(r1.dijadwalkan_ulang, 1);
@@ -437,7 +438,7 @@ async fn antrean_retry_backoff_needs_review_dan_riwayat_append_only() -> Result<
             )
             .await
             .map_err(|e| format!("update next_retry_at uji gagal: {e}"))?;
-        let _ = proses_batch_outbox(&mut app, &mut outbox, 10)
+        let _ = proses_batch_outbox_tenant(&mut app, &mut outbox, tenant_id, 10)
             .await
             .map_err(|e| e.to_string())?;
     }

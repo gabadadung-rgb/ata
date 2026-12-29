@@ -639,7 +639,7 @@ async fn catat_riwayat_tx(
         .query_one(
             "INSERT INTO journal_retry_queue
                 (tenant_id, event_id, event_type, state, attempts, next_retry_at, last_error, updated_at)
-             VALUES ($1, $2, $3, $4, 1, now() + make_interval(secs => $5::double precision), $6, now())
+             VALUES ($1, $2, $3, $4, 1, now() + ($5::bigint::text || ' seconds')::interval, $6, now())
              ON CONFLICT (tenant_id, event_id) DO UPDATE SET
                 state = EXCLUDED.state,
                 attempts = journal_retry_queue.attempts + 1,
@@ -652,7 +652,7 @@ async fn catat_riwayat_tx(
                 &r.event_id,
                 &r.event_type,
                 &r.state_baru,
-                &(r.delay_detik as f64),
+                &r.delay_detik,
                 &r.pesan_err,
             ],
         )
@@ -674,7 +674,7 @@ async fn catat_riwayat_tx(
     Ok(())
 }
 
-/// Memproses satu batch `outbox` yang belum `published_at`.
+/// Memproses satu batch `outbox` yang belum `published_at` lintas semua tenant.
 ///
 /// - `client_outbox` memakai peran `ata_outbox` (`SELECT`, `UPDATE (published_at)`).
 /// - `client_app` memakai peran `ata_app` (RLS *fail-closed* per `app.tenant_id`).
@@ -683,16 +683,51 @@ pub async fn proses_batch_outbox(
     client_outbox: &mut Client,
     batas: i64,
 ) -> Result<RingkasanBatchJurnal, ErrorAkuntansi> {
-    let rows = client_outbox
-        .query(
-            "SELECT tenant_id, event_id, event_type, payload
-             FROM outbox
-             WHERE published_at IS NULL
-             ORDER BY created_at ASC, event_id ASC
-             LIMIT $1",
-            &[&batas],
-        )
-        .await?;
+    proses_batch_outbox_opsi(client_app, client_outbox, None, batas).await
+}
+
+/// Memproses satu batch `outbox` yang belum `published_at` khusus untuk satu `tenant_id`.
+pub async fn proses_batch_outbox_tenant(
+    client_app: &mut Client,
+    client_outbox: &mut Client,
+    tenant_id: Uuid,
+    batas: i64,
+) -> Result<RingkasanBatchJurnal, ErrorAkuntansi> {
+    proses_batch_outbox_opsi(client_app, client_outbox, Some(tenant_id), batas).await
+}
+
+async fn proses_batch_outbox_opsi(
+    client_app: &mut Client,
+    client_outbox: &mut Client,
+    filter_tenant: Option<Uuid>,
+    batas: i64,
+) -> Result<RingkasanBatchJurnal, ErrorAkuntansi> {
+    let rows = match filter_tenant {
+        Some(tid) => {
+            client_outbox
+                .query(
+                    "SELECT tenant_id, event_id, event_type, payload
+                     FROM outbox
+                     WHERE tenant_id = $1 AND published_at IS NULL
+                     ORDER BY created_at ASC, event_id ASC
+                     LIMIT $2",
+                    &[&tid, &batas],
+                )
+                .await?
+        }
+        None => {
+            client_outbox
+                .query(
+                    "SELECT tenant_id, event_id, event_type, payload
+                     FROM outbox
+                     WHERE published_at IS NULL
+                     ORDER BY created_at ASC, event_id ASC
+                     LIMIT $1",
+                    &[&batas],
+                )
+                .await?
+        }
+    };
 
     let mut ringkasan = RingkasanBatchJurnal::default();
     for row in rows {

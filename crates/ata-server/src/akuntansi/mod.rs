@@ -21,6 +21,7 @@ pub use jurnal::{BarisJurnalInput, JurnalInput, catat_jurnal_seimbang};
 pub use pekerja::{
     EventOutbox, MAKS_PERCOBAAN_RETRY, RULE_VERSION_4B2A, RingkasanBatchJurnal, backoff_detik,
     bangun_baris_penjualan, hitung_nilai_stok_awal, proses_batch_outbox,
+    proses_batch_outbox_tenant,
 };
 pub use periode::{
     MAKS_JUMLAH_BULAN, buat_periode_terbuka, pastikan_periode_bulanan_dari_tz_tx,
