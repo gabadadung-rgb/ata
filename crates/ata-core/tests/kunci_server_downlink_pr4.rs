@@ -19,7 +19,8 @@ use ata_core::kunci_server_lokal::{
 };
 use ata_core::sinkron_turun::proto::downlink_change::Entity;
 use ata_core::sinkron_turun::proto::{
-    ChangeOperation, DownlinkChange, DownlinkPacket, ProductChange, ServerEncKeyChange,
+    ChangeOperation, DownlinkChange, DownlinkPacket, ProductChange, RoleChange, ServerEncKeyChange,
+    UserChange, UserRole,
 };
 use ata_core::sinkron_turun::{
     ErrorUnduh, HasilTerapStaging, HasilTerapUnduh, IdentitasPerangkatBaru, SumberPaket,
@@ -29,16 +30,18 @@ use ata_core::sinkron_turun::{
 use ed25519_dalek::{Signer, SigningKey};
 use tempfile::tempdir;
 
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
 const TENANT_A: [u8; 16] = [0x11; 16];
 const TENANT_B: [u8; 16] = [0x22; 16];
 const STORE_A: [u8; 16] = [0x33; 16];
 const DEVICE_A: [u8; 16] = [0x44; 16];
 const EPOCH_1: [u8; 16] = [0x55; 16];
 
-fn buat_db_terdaftar() -> (tempfile::TempDir, Database) {
-    let dir = tempdir().unwrap();
+fn buat_db_terdaftar() -> TestResult<(tempfile::TempDir, Database)> {
+    let dir = tempdir()?;
     let path = dir.path().join("ata.db");
-    let mut db = buka_db(&path, &KunciDb::dari_bytes([0xAB; 32])).unwrap();
+    let mut db = buka_db(&path, &KunciDb::dari_bytes([0xAB; 32]))?;
     simpan_identitas_perangkat(
         db.conn_mut(),
         &IdentitasPerangkatBaru {
@@ -48,9 +51,8 @@ fn buat_db_terdaftar() -> (tempfile::TempDir, Database) {
             store_code: "TKA".to_owned(),
             device_code: "KSR01".to_owned(),
         },
-    )
-    .unwrap();
-    (dir, db)
+    )?;
+    Ok((dir, db))
 }
 
 fn buat_kunci_bertanda_v2(
@@ -58,10 +60,10 @@ fn buat_kunci_bertanda_v2(
     tenant_id: [u8; 16],
     alg_suite: u32,
     enc_key_id: [u8; 16],
-) -> (ServerEncKeyChange, [u8; 32]) {
+) -> TestResult<(ServerEncKeyChange, [u8; 32])> {
     let sk = SigningKey::from_bytes(seed);
     let vk = sk.verifying_key().to_bytes();
-    let (pub_k, _priv_k) = KunciPrivatServer::buat_pasangan(enc_key_id).unwrap();
+    let (pub_k, _priv_k) = KunciPrivatServer::buat_pasangan(enc_key_id)?;
     let payload = KunciPublikServerBertanda::payload_tanda_tangan(&tenant_id, alg_suite, &pub_k);
     let sig = sk.sign(&payload).to_bytes();
     let proto = ServerEncKeyChange {
@@ -71,7 +73,7 @@ fn buat_kunci_bertanda_v2(
         mlkem768_pub: pub_k.mlkem768_pub,
         signature_ed25519: sig.to_vec(),
     };
-    (proto, vk)
+    Ok((proto, vk))
 }
 
 fn bungkus_amplop(
@@ -80,7 +82,7 @@ fn bungkus_amplop(
     next_cursor: i64,
     has_more: bool,
     changes: Vec<DownlinkChange>,
-) -> Vec<u8> {
+) -> TestResult<Vec<u8>> {
     let paket = DownlinkPacket {
         tenant_id: tenant_id.to_vec(),
         store_id: STORE_A.to_vec(),
@@ -92,24 +94,22 @@ fn bungkus_amplop(
         restore_epoch: EPOCH_1.to_vec(),
         last_change_token: vec![0x99; 16],
     };
-    bungkus_paket_online_bytes(&paket).unwrap()
+    Ok(bungkus_paket_online_bytes(&paket)?)
 }
 
-fn baca_cursor(db: &Database) -> i64 {
-    db.conn()
-        .query_row(
-            "SELECT sync_cursor FROM device_state WHERE one = 1",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap()
+fn baca_cursor(db: &Database) -> TestResult<i64> {
+    Ok(db.conn().query_row(
+        "SELECT sync_cursor FROM device_state WHERE one = 1",
+        [],
+        |r| r.get(0),
+    )?)
 }
 
 #[test]
-fn tanpa_trust_anchor_seluruh_paket_rollback_dan_cursor_tidak_maju() {
-    let (_dir, mut db) = buat_db_terdaftar();
+fn tanpa_trust_anchor_seluruh_paket_rollback_dan_cursor_tidak_maju() -> TestResult {
+    let (_dir, mut db) = buat_db_terdaftar()?;
     let seed = [0x71u8; 32];
-    let (k_proto, _vk) = buat_kunci_bertanda_v2(&seed, TENANT_A, 1, [0xA1; 16]);
+    let (k_proto, _vk) = buat_kunci_bertanda_v2(&seed, TENANT_A, 1, [0xA1; 16])?;
 
     // Sisipkan perubahan produk sah SEBELUM ServerEncKeyChange untuk membuktikan rollback penuh.
     let c_produk = DownlinkChange {
@@ -127,28 +127,28 @@ fn tanpa_trust_anchor_seluruh_paket_rollback_dan_cursor_tidak_maju() {
         operation: ChangeOperation::ChangeOpUpsert as i32,
         entity: Some(Entity::ServerEncKey(k_proto)),
     };
-    let bytes = bungkus_amplop(TENANT_A, 0, 2, false, vec![c_produk, c_kunci]);
+    let bytes = bungkus_amplop(TENANT_A, 0, 2, false, vec![c_produk, c_kunci])?;
 
     let err =
         terapkan_paket_unduh_bytes(db.conn_mut(), &bytes, SumberPaket::Online, None).unwrap_err();
     assert_eq!(err, ErrorUnduh::TrustAnchorBelumAda);
 
     // Cursor tetap 0 dan produk TIDAK tersimpan karena seluruh transaksi rollback.
-    assert_eq!(baca_cursor(&db), 0);
+    assert_eq!(baca_cursor(&db)?, 0);
     let jml_produk: i64 = db
         .conn()
-        .query_row("SELECT COUNT(*) FROM product", [], |r| r.get(0))
-        .unwrap();
+        .query_row("SELECT COUNT(*) FROM product", [], |r| r.get(0))?;
     assert_eq!(jml_produk, 0);
-    assert!(muat_trust_anchor(db.conn()).unwrap().is_none());
+    assert!(muat_trust_anchor(db.conn())?.is_none());
+    Ok(())
 }
 
 #[test]
-fn upsert_sah_dan_rotasi_delete_sebelum_upsert_berhasil() {
-    let (_dir, mut db) = buat_db_terdaftar();
+fn upsert_sah_dan_rotasi_delete_sebelum_upsert_berhasil() -> TestResult {
+    let (_dir, mut db) = buat_db_terdaftar()?;
     let seed = [0x72u8; 32];
-    let (k1, vk) = buat_kunci_bertanda_v2(&seed, TENANT_A, 1, [0xB1; 16]);
-    simpan_trust_anchor(db.conn(), &TENANT_A, &vk, 1_700_000_000_000).unwrap();
+    let (k1, vk) = buat_kunci_bertanda_v2(&seed, TENANT_A, 1, [0xB1; 16])?;
+    simpan_trust_anchor(db.conn(), &TENANT_A, &vk, 1_700_000_000_000)?;
 
     let pkt1 = bungkus_amplop(
         TENANT_A,
@@ -160,20 +160,19 @@ fn upsert_sah_dan_rotasi_delete_sebelum_upsert_berhasil() {
             operation: ChangeOperation::ChangeOpUpsert as i32,
             entity: Some(Entity::ServerEncKey(k1.clone())),
         }],
-    );
-    let h1 = terapkan_paket_unduh_bytes(db.conn_mut(), &pkt1, SumberPaket::Online, None).unwrap();
+    )?;
+    let h1 = terapkan_paket_unduh_bytes(db.conn_mut(), &pkt1, SumberPaket::Online, None)?;
     assert!(matches!(
         h1,
         HasilTerapUnduh::Diterapkan { sync_cursor: 1, .. }
     ));
 
-    let aktif1 = muat_kunci_publik_aktif_terverifikasi(db.conn(), &TENANT_A)
-        .unwrap()
-        .unwrap();
+    let aktif1 = muat_kunci_publik_aktif_terverifikasi(db.conn(), &TENANT_A)?
+        .ok_or("kunci aktif 1 seharusnya ada")?;
     assert_eq!(aktif1.kunci_publik.enc_key_id, [0xB1; 16]);
 
     // Rotasi: delete k1 SEBELUM upsert k2 dalam satu paket.
-    let (k2, _) = buat_kunci_bertanda_v2(&seed, TENANT_A, 2, [0xB2; 16]);
+    let (k2, _) = buat_kunci_bertanda_v2(&seed, TENANT_A, 2, [0xB2; 16])?;
     let pkt2 = bungkus_amplop(
         TENANT_A,
         1,
@@ -191,37 +190,34 @@ fn upsert_sah_dan_rotasi_delete_sebelum_upsert_berhasil() {
                 entity: Some(Entity::ServerEncKey(k2)),
             },
         ],
-    );
-    let h2 = terapkan_paket_unduh_bytes(db.conn_mut(), &pkt2, SumberPaket::Online, None).unwrap();
+    )?;
+    let h2 = terapkan_paket_unduh_bytes(db.conn_mut(), &pkt2, SumberPaket::Online, None)?;
     assert!(matches!(
         h2,
         HasilTerapUnduh::Diterapkan { sync_cursor: 3, .. }
     ));
 
-    let aktif2 = muat_kunci_publik_aktif_terverifikasi(db.conn(), &TENANT_A)
-        .unwrap()
-        .unwrap();
+    let aktif2 = muat_kunci_publik_aktif_terverifikasi(db.conn(), &TENANT_A)?
+        .ok_or("kunci aktif 2 seharusnya ada")?;
     assert_eq!(aktif2.kunci_publik.enc_key_id, [0xB2; 16]);
     assert_eq!(aktif2.alg_suite, 2);
 
     // Kunci lama tidak dihapus, hanya dinonaktifkan (active = 0).
-    let jml_nonaktif: i64 = db
-        .conn()
-        .query_row(
-            "SELECT COUNT(*) FROM server_enc_public_key WHERE active = 0",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
+    let jml_nonaktif: i64 = db.conn().query_row(
+        "SELECT COUNT(*) FROM server_enc_public_key WHERE active = 0",
+        [],
+        |r| r.get(0),
+    )?;
     assert_eq!(jml_nonaktif, 1);
+    Ok(())
 }
 
 #[test]
-fn kunci_sah_tenant_lain_dan_tanda_tangan_rusak_ditolak_cursor_tetap() {
-    let (_dir, mut db) = buat_db_terdaftar();
+fn kunci_sah_tenant_lain_dan_tanda_tangan_rusak_ditolak_cursor_tetap() -> TestResult {
+    let (_dir, mut db) = buat_db_terdaftar()?;
     let seed = [0x73u8; 32];
-    let (mut k_tenant_b, vk) = buat_kunci_bertanda_v2(&seed, TENANT_B, 1, [0xC1; 16]);
-    simpan_trust_anchor(db.conn(), &TENANT_A, &vk, 1_700_000_000_000).unwrap();
+    let (mut k_tenant_b, vk) = buat_kunci_bertanda_v2(&seed, TENANT_B, 1, [0xC1; 16])?;
+    simpan_trust_anchor(db.conn(), &TENANT_A, &vk, 1_700_000_000_000)?;
 
     // Paket mengaku TENANT_A, tetapi kunci ditandatangani sah untuk TENANT_B.
     let pkt_b = bungkus_amplop(
@@ -234,14 +230,14 @@ fn kunci_sah_tenant_lain_dan_tanda_tangan_rusak_ditolak_cursor_tetap() {
             operation: ChangeOperation::ChangeOpUpsert as i32,
             entity: Some(Entity::ServerEncKey(k_tenant_b.clone())),
         }],
-    );
+    )?;
     let err_tenant =
         terapkan_paket_unduh_bytes(db.conn_mut(), &pkt_b, SumberPaket::Online, None).unwrap_err();
     assert_eq!(err_tenant, ErrorUnduh::TandaTanganTidakValid);
-    assert_eq!(baca_cursor(&db), 0);
+    assert_eq!(baca_cursor(&db)?, 0);
 
     // Tanda tangan palsu / rusak juga ditolak.
-    let (mut k_palsu, _) = buat_kunci_bertanda_v2(&seed, TENANT_A, 1, [0xC2; 16]);
+    let (mut k_palsu, _) = buat_kunci_bertanda_v2(&seed, TENANT_A, 1, [0xC2; 16])?;
     k_palsu.signature_ed25519[0] ^= 0xFF;
     let pkt_palsu = bungkus_amplop(
         TENANT_A,
@@ -253,11 +249,11 @@ fn kunci_sah_tenant_lain_dan_tanda_tangan_rusak_ditolak_cursor_tetap() {
             operation: ChangeOperation::ChangeOpUpsert as i32,
             entity: Some(Entity::ServerEncKey(k_palsu)),
         }],
-    );
+    )?;
     let err_sig = terapkan_paket_unduh_bytes(db.conn_mut(), &pkt_palsu, SumberPaket::Online, None)
         .unwrap_err();
     assert_eq!(err_sig, ErrorUnduh::TandaTanganTidakValid);
-    assert_eq!(baca_cursor(&db), 0);
+    assert_eq!(baca_cursor(&db)?, 0);
 
     // alg_suite diubah setelah penandatanganan juga ditolak.
     k_tenant_b.alg_suite = 2;
@@ -271,32 +267,31 @@ fn kunci_sah_tenant_lain_dan_tanda_tangan_rusak_ditolak_cursor_tetap() {
             operation: ChangeOperation::ChangeOpUpsert as i32,
             entity: Some(Entity::ServerEncKey(k_tenant_b)),
         }],
-    );
+    )?;
     let err_alg =
         terapkan_paket_unduh_bytes(db.conn_mut(), &pkt_alg, SumberPaket::Online, None).unwrap_err();
     assert_eq!(err_alg, ErrorUnduh::TandaTanganTidakValid);
-    assert_eq!(baca_cursor(&db), 0);
+    assert_eq!(baca_cursor(&db)?, 0);
 
     // Tidak ada satu pun kunci palsu/lintas tenant yang masuk tabel lokal.
-    let jml_kunci: i64 = db
-        .conn()
-        .query_row("SELECT COUNT(*) FROM server_enc_public_key", [], |r| {
-            r.get(0)
-        })
-        .unwrap();
+    let jml_kunci: i64 =
+        db.conn()
+            .query_row("SELECT COUNT(*) FROM server_enc_public_key", [], |r| {
+                r.get(0)
+            })?;
     assert_eq!(jml_kunci, 0);
+    Ok(())
 }
 
 #[test]
-fn jalur_staging_menyimpan_dan_menukar_kunci_secara_atomik() {
-    let (_dir, mut db) = buat_db_terdaftar();
+fn jalur_staging_menyimpan_dan_menukar_kunci_secara_atomik() -> TestResult {
+    let (_dir, mut db) = buat_db_terdaftar()?;
     let seed = [0x74u8; 32];
-    let (k1, vk) = buat_kunci_bertanda_v2(&seed, TENANT_A, 1, [0xD1; 16]);
-    simpan_trust_anchor(db.conn(), &TENANT_A, &vk, 1_700_000_000_000).unwrap();
+    let (k1, vk) = buat_kunci_bertanda_v2(&seed, TENANT_A, 1, [0xD1; 16])?;
+    simpan_trust_anchor(db.conn(), &TENANT_A, &vk, 1_700_000_000_000)?;
 
-    mulai_atau_ulang_unduh_ulang(db.conn_mut(), EPOCH_1).unwrap();
+    mulai_atau_ulang_unduh_ulang(db.conn_mut(), EPOCH_1)?;
 
-    use ata_core::sinkron_turun::proto::{RoleChange, UserChange, UserRole};
     let pkt = bungkus_amplop(
         TENANT_A,
         0,
@@ -338,29 +333,28 @@ fn jalur_staging_menyimpan_dan_menukar_kunci_secara_atomik() {
                 entity: Some(Entity::ServerEncKey(k1)),
             },
         ],
-    );
+    )?;
     let hasil = terapkan_paket_staging_bytes(
         db.conn_mut(),
         &pkt,
         SumberPaket::Online,
         None,
         1_700_000_000_100,
-    )
-    .unwrap();
+    )?;
     assert!(matches!(hasil, HasilTerapStaging::SelesaiDitukar { .. }));
 
-    let aktif = muat_kunci_publik_aktif_terverifikasi(db.conn(), &TENANT_A)
-        .unwrap()
-        .unwrap();
+    let aktif = muat_kunci_publik_aktif_terverifikasi(db.conn(), &TENANT_A)?
+        .ok_or("kunci aktif staging seharusnya ada")?;
     assert_eq!(aktif.kunci_publik.enc_key_id, [0xD1; 16]);
+    Ok(())
 }
 
 #[test]
-fn verifikasi_ulang_memastikan_payload_v2_cocok_dengan_kunci_tersimpan() {
-    let (_dir, mut db) = buat_db_terdaftar();
+fn verifikasi_ulang_memastikan_payload_v2_cocok_dengan_kunci_tersimpan() -> TestResult {
+    let (_dir, mut db) = buat_db_terdaftar()?;
     let seed = [0x75u8; 32];
-    let (k1, vk) = buat_kunci_bertanda_v2(&seed, TENANT_A, 1, [0xE1; 16]);
-    simpan_trust_anchor(db.conn(), &TENANT_A, &vk, 1_700_000_000_000).unwrap();
+    let (k1, vk) = buat_kunci_bertanda_v2(&seed, TENANT_A, 1, [0xE1; 16])?;
+    simpan_trust_anchor(db.conn(), &TENANT_A, &vk, 1_700_000_000_000)?;
 
     let pkt = bungkus_amplop(
         TENANT_A,
@@ -372,22 +366,21 @@ fn verifikasi_ulang_memastikan_payload_v2_cocok_dengan_kunci_tersimpan() {
             operation: ChangeOperation::ChangeOpUpsert as i32,
             entity: Some(Entity::ServerEncKey(k1.clone())),
         }],
-    );
-    terapkan_paket_unduh_bytes(db.conn_mut(), &pkt, SumberPaket::Online, None).unwrap();
+    )?;
+    terapkan_paket_unduh_bytes(db.conn_mut(), &pkt, SumberPaket::Online, None)?;
 
     // Ubah byte mlkem768_pub langsung di SQLite untuk memastikan verifikasi ulang menangkapnya.
     let rusak = KunciPublikServer {
         enc_key_id: [0xE1; 16],
-        x25519_pub: k1.x25519_pub.try_into().unwrap(),
+        x25519_pub: k1.x25519_pub.try_into().map_err(|_| "panjang x25519")?,
         mlkem768_pub: vec![0xFF; k1.mlkem768_pub.len()],
     };
-    db.conn()
-        .execute(
-            "UPDATE server_enc_public_key SET mlkem768_pub = ?1 WHERE active = 1",
-            [rusak.mlkem768_pub.as_slice()],
-        )
-        .unwrap();
+    db.conn().execute(
+        "UPDATE server_enc_public_key SET mlkem768_pub = ?1 WHERE active = 1",
+        [rusak.mlkem768_pub.as_slice()],
+    )?;
 
     let err = muat_kunci_publik_aktif_terverifikasi(db.conn(), &TENANT_A).unwrap_err();
     assert_eq!(err, ErrorUnduh::TandaTanganTidakValid);
+    Ok(())
 }
