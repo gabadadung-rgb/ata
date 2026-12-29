@@ -1,11 +1,15 @@
-//! Uji end-to-end PostgreSQL 19 untuk `RFC-0017` PR 5 (restore/resync, jualan paralel, dan konsistensi).
+//! Uji end-to-end PostgreSQL 19 untuk `RFC-0017` dan tugas `4.3` (restore/resync, jualan paralel, dan konsistensi).
 //!
 //! Catatan kejujuran penting:
-//! - "Restore" di dalam berkas tes ini adalah **simulasi** di PostgreSQL uji (memutar
-//!   `sync_restore_epoch`, menghapus/menulis ulang baris `sync_change_log`, atau menghapus
-//!   perintah yang sempat diterima server), **bukan** `pg_restore` sungguhan.
+//! - Tes `e2e_simulasi_*`, `e2e_jualan_saat_resync_*`, dan `e2e_penjualan_diterima_server_*`
+//!   memakai **simulasi SQL** di PostgreSQL uji.
+//! - Tes `e2e_pg_dump_dan_pg_restore_19_penuh_rekonsiliasi` memakai **`pg_dump` dan `pg_restore`
+//!   versi 19 asli** (gagal bila alat tidak ada atau bukan versi 19; tidak pernah dilewati diam-diam).
+//! - Seluruh tes ini **belum menguji backup produksi** (WAL/PITR/replikasi/storage luar), dan
+//!   **`BUG-0062` tetap terbuka** sampai tugas `5.5`.
 //! - Dijalankan di CI dengan `--features pg-tests -- --nocapture --test-threads=1`
-//!   menggunakan variabel lingkungan `ATA_TEST_ADMIN_URL` dan `ATA_TEST_APP_URL`.
+//!   menggunakan variabel lingkungan `ATA_TEST_ADMIN_URL`, `ATA_TEST_APP_URL`, dan
+//!   (di CI) `ATA_PG_CONTAINER`.
 
 use std::env;
 use std::sync::Arc;
@@ -986,6 +990,577 @@ async fn e2e_isolasi_tenant_dan_tanpa_bocor_harga_beli() -> TestResult {
         Ok(())
     }
     .await;
+    bersihkan_konteks(&ctx).await?;
+    hasil
+}
+
+struct KoneksiPgInfo {
+    user: String,
+    password: String,
+    host: String,
+    port: String,
+    dbname: String,
+}
+
+fn urai_url_postgres(url: &str) -> Result<KoneksiPgInfo, Box<dyn std::error::Error>> {
+    let tanpa_skema = url
+        .strip_prefix("postgres://")
+        .or_else(|| url.strip_prefix("postgresql://"))
+        .ok_or("URL PostgreSQL wajib berawalan postgres:// atau postgresql://")?;
+    let (utama, _) = tanpa_skema.split_once('?').unwrap_or((tanpa_skema, ""));
+    let (kredensial, host_dan_db) = utama
+        .split_once('@')
+        .ok_or("URL PostgreSQL wajib mengandung @")?;
+    let (user, password) = kredensial
+        .split_once(':')
+        .ok_or("URL PostgreSQL wajib mengandung user:password")?;
+    let (host_port, dbname) = host_dan_db
+        .split_once('/')
+        .ok_or("URL PostgreSQL wajib mengandung /dbname")?;
+    let (host, port) = host_port.split_once(':').unwrap_or((host_port, "5432"));
+    Ok(KoneksiPgInfo {
+        user: user.to_owned(),
+        password: password.to_owned(),
+        host: host.to_owned(),
+        port: port.to_owned(),
+        dbname: dbname.to_owned(),
+    })
+}
+
+fn ganti_nama_db_url(url: &str, db_baru: &str) -> Result<String, Box<dyn std::error::Error>> {
+    let (tanpa_query, query) = match url.split_once('?') {
+        Some((a, b)) => (a, Some(b)),
+        None => (url, None),
+    };
+    let idx_slash = tanpa_query
+        .rfind('/')
+        .ok_or("URL PostgreSQL tidak memiliki pemisah nama database")?;
+    let mut hasil = format!("{}/{}", &tanpa_query[..idx_slash], db_baru);
+    if let Some(q) = query {
+        hasil.push('?');
+        hasil.push_str(q);
+    }
+    Ok(hasil)
+}
+
+fn buat_perintah_pg(
+    alat: &str,
+    container: Option<&str>,
+    password: Option<&str>,
+) -> std::process::Command {
+    let mut cmd = match container {
+        Some(cid) => {
+            let mut c = std::process::Command::new("docker");
+            c.arg("exec").arg("-i");
+            if password.is_some() {
+                c.arg("-e").arg("PGPASSWORD");
+            }
+            c.arg(cid).arg(alat);
+            c
+        }
+        None => std::process::Command::new(alat),
+    };
+    if let Some(pw) = password {
+        cmd.env("PGPASSWORD", pw);
+    }
+    cmd
+}
+
+fn pastikan_alat_pg19(alat: &str, container: Option<&str>) -> TestResult {
+    let out = buat_perintah_pg(alat, container, None)
+        .arg("--version")
+        .output()
+        .map_err(|e| format!("{alat} tidak ditemukan / gagal dijalankan: {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("{alat} --version gagal: {err}").into());
+    }
+    let versi = String::from_utf8_lossy(&out.stdout);
+    let baris = versi.trim();
+    if !baris.contains(") 19.") && !baris.contains(") 19 ") && !baris.ends_with(") 19") {
+        return Err(format!("{alat} wajib versi 19, ditemukan: '{baris}'").into());
+    }
+    Ok(())
+}
+
+fn jalankan_pg_dump_19(
+    info: &KoneksiPgInfo,
+    container: Option<&str>,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let host_target = if container.is_some() {
+        "127.0.0.1"
+    } else {
+        &info.host
+    };
+    let out = buat_perintah_pg("pg_dump", container, Some(&info.password))
+        .args([
+            "-h",
+            host_target,
+            "-p",
+            &info.port,
+            "-U",
+            &info.user,
+            "-d",
+            &info.dbname,
+            "-Fc",
+            "--no-comments",
+        ])
+        .output()
+        .map_err(|e| format!("gagal menjalankan pg_dump 19: {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("pg_dump 19 gagal: {err}").into());
+    }
+    if out.stdout.is_empty() {
+        return Err("hasil pg_dump 19 kosong".into());
+    }
+    Ok(out.stdout)
+}
+
+fn jalankan_pg_restore_19(
+    info: &KoneksiPgInfo,
+    db_tujuan: &str,
+    dump_bytes: &[u8],
+    container: Option<&str>,
+) -> TestResult {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let host_target = if container.is_some() {
+        "127.0.0.1"
+    } else {
+        &info.host
+    };
+    let mut child = buat_perintah_pg("pg_restore", container, Some(&info.password))
+        .args([
+            "-h",
+            host_target,
+            "-p",
+            &info.port,
+            "-U",
+            &info.user,
+            "-d",
+            db_tujuan,
+            "--exit-on-error",
+            "--no-comments",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("gagal menjalankan pg_restore 19: {e}"))?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(dump_bytes)?;
+    } else {
+        return Err("stdin pg_restore 19 tidak tersedia".into());
+    }
+    let out = child.wait_with_output()?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("pg_restore 19 gagal: {err}").into());
+    }
+    Ok(())
+}
+
+fn jual_di_shift_terbuka(
+    db: &mut Database,
+    ctx: &KonteksE2e,
+    prod_id: Uuid,
+    qty_milli: i64,
+    paid_rp: i64,
+    occurred_at_ms: i64,
+) -> Result<(Uuid, i64), Box<dyn std::error::Error>> {
+    let cart_id = *Uuid::now_v7().as_bytes();
+    let sale_id = Uuid::now_v7();
+    let k0 = buat_keranjang(
+        db,
+        &InputBuatKeranjang {
+            cart_id,
+            sale_id: *sale_id.as_bytes(),
+        },
+    )?;
+    let k1 = tambah_barang(
+        db,
+        &InputTambahBarang {
+            cart_id,
+            expected_revision: k0.revision,
+            product_id: *prod_id.as_bytes(),
+            qty_milli,
+            sekarang_ms: occurred_at_ms,
+        },
+    )?;
+    let hasil = bayar_tunai(
+        db,
+        &InputBayarTunai {
+            command_id: *Uuid::now_v7().as_bytes(),
+            payment_id: *Uuid::now_v7().as_bytes(),
+            print_job_id: *Uuid::now_v7().as_bytes(),
+            cart_id,
+            expected_revision: k1.revision,
+            actor_user_id: *ctx.user_a.as_bytes(),
+            occurred_at_ms,
+            catalog_version: 1,
+            paid: paid_rp,
+        },
+    )?;
+    Ok((sale_id, hasil.total))
+}
+
+async fn verifikasi_penjualan_penuh_hp_vs_server(
+    db: &Database,
+    admin: &deadpool_postgres::Client,
+    tenant_id: Uuid,
+    device_id: Uuid,
+    expected_count: usize,
+) -> TestResult {
+    let mut stmt = db
+        .conn()
+        .prepare("SELECT device_seq, receipt_no, total FROM sale ORDER BY device_seq ASC")?;
+    let lokal_rows = stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, i64>(2)?,
+        ))
+    })?;
+    let mut lokal_sales = Vec::new();
+    for r in lokal_rows {
+        lokal_sales.push(r?);
+    }
+    assert_eq!(lokal_sales.len(), expected_count);
+
+    let (lokal_paid_sum, lokal_change_sum): (i64, i64) = db.conn().query_row(
+        "SELECT COALESCE(SUM(paid), 0), COALESCE(SUM(change_due), 0) FROM sale",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+
+    let srv_sales_rows = admin
+        .query(
+            "SELECT device_seq, receipt_no, total \
+             FROM sale \
+             WHERE tenant_id = $1 AND device_id = $2 \
+             ORDER BY device_seq ASC",
+            &[&tenant_id, &device_id],
+        )
+        .await?;
+    let srv_sales: Vec<(i64, String, i64)> = srv_sales_rows
+        .iter()
+        .map(|r| (r.get(0), r.get(1), r.get(2)))
+        .collect();
+
+    assert_eq!(
+        lokal_sales, srv_sales,
+        "daftar (device_seq, receipt_no, total) HP != server hasil restore"
+    );
+
+    let lokal_total_sum: i64 = lokal_sales.iter().map(|(_, _, t)| *t).sum();
+    let srv_total_sum: i64 = srv_sales.iter().map(|(_, _, t)| *t).sum();
+    assert_eq!(lokal_total_sum, srv_total_sum, "SUM(total) HP != server");
+    assert_eq!(
+        lokal_paid_sum - lokal_change_sum,
+        srv_total_sum,
+        "SUM(paid - change_due) HP != SUM(total) server"
+    );
+
+    let srv_pay_row = admin
+        .query_one(
+            "SELECT COUNT(*)::bigint, COALESCE(SUM(amount), 0)::bigint \
+             FROM payment \
+             WHERE tenant_id = $1 AND session_id IN ( \
+               SELECT session_id FROM cash_session WHERE tenant_id = $1 AND device_id = $2 \
+             )",
+            &[&tenant_id, &device_id],
+        )
+        .await?;
+    let srv_pay_count: i64 = srv_pay_row.get(0);
+    let srv_pay_sum: i64 = srv_pay_row.get(1);
+    assert_eq!(
+        srv_pay_count,
+        lokal_sales.len() as i64,
+        "jumlah payment di server != jumlah sale HP"
+    );
+    assert_eq!(
+        srv_pay_sum, lokal_total_sum,
+        "SUM(payment.amount) di server != SUM(total) HP"
+    );
+    Ok(())
+}
+
+/// Uji end-to-end dengan **`pg_dump` dan `pg_restore` versi 19 asli** untuk tugas `4.3`:
+/// jual → kirim → `pg_dump` → jual lagi & ubah harga → kirim → `pg_restore` ke DB kosong →
+/// putar `ATA_RESTORE_EPOCH` → nyalakan server ke DB hasil restore → HP sinkron & jual saat
+/// unduh ulang → cocokkan penuh seluruh penjualan, `payment`, dan harga aktif HP vs server.
+///
+/// Catatan kejujuran: tes ini **belum menguji backup produksi** (WAL/PITR/replikasi/storage luar),
+/// dan **`BUG-0062` tetap terbuka** sampai tugas `5.5`.
+#[tokio::test]
+async fn e2e_pg_dump_dan_pg_restore_19_penuh_rekonsiliasi() -> TestResult {
+    let container_env = env::var("ATA_PG_CONTAINER").ok().filter(|s| !s.is_empty());
+    let container = container_env.as_deref();
+    // Wajib gagal bila pg_dump / pg_restore tidak tersedia atau bukan versi 19.
+    pastikan_alat_pg19("pg_dump", container)?;
+    pastikan_alat_pg19("pg_restore", container)?;
+
+    let admin_url = env::var("ATA_TEST_ADMIN_URL")
+        .map_err(|_| "ATA_TEST_ADMIN_URL wajib diisi saat menjalankan pg-tests")?;
+    let app_url = env::var("ATA_TEST_APP_URL")
+        .map_err(|_| "ATA_TEST_APP_URL wajib diisi saat menjalankan pg-tests")?;
+    let admin_info = urai_url_postgres(&admin_url)?;
+
+    let sufiks = &Uuid::now_v7().simple().to_string()[..12];
+    let db_restore_name = format!("ata_restore_e2e_{sufiks}");
+    let restore_admin_url = ganti_nama_db_url(&admin_url, &db_restore_name)?;
+    let restore_app_url = ganti_nama_db_url(&app_url, &db_restore_name)?;
+
+    let ctx = siapkan_konteks().await?;
+    let hasil: TestResult = async {
+        // 1) Siapkan katalog awal (termasuk baris tabel price agar harga server & HP sama-sama teruji).
+        let (prod_a, _prod_b) = isi_katalog_awal(&ctx).await?;
+        let admin_src = ctx.admin_pool.get().await?;
+        admin_src
+            .execute(
+                "INSERT INTO price (tenant_id, store_id, product_id, valid_at, amount) \
+                 VALUES ($1, $2, $3, tstzrange(to_timestamp($4::double precision / 1000.0), NULL, '[)'), 5000)",
+                &[&ctx.tenant_a, &ctx.store_a, &prod_a, &(WAKTU_MS - 1_000)],
+            )
+            .await?;
+
+        let tmp = tempdir()?;
+        let mut db = siapkan_db_hp(&tmp.path().join("hp_pg_restore.db"), &ctx)?;
+        unduh_awal_sampai_selesai(&ctx, &mut db, 10).await?;
+
+        // Buka 1 shift kasir lalu catat Tx 1 (Rp5.000) dan kirim ke server.
+        let session_id = *Uuid::now_v7().as_bytes();
+        buka_kasir(
+            &mut db,
+            &InputBukaKasir {
+                command_id: *Uuid::now_v7().as_bytes(),
+                session_id,
+                actor_user_id: *ctx.user_a.as_bytes(),
+                business_date: TANGGAL_BISNIS,
+                occurred_at_ms: WAKTU_MS,
+                catalog_version: 1,
+                opening_cash: 100_000,
+            },
+        )?;
+        let (_s1, t1) = jual_di_shift_terbuka(&mut db, &ctx, prod_a, 1_000, 5_000, WAKTU_MS + 100)?;
+        assert_eq!(t1, 5_000);
+        kirim_semua_antrean_ke_server(&ctx, &db).await?;
+
+        // 2) Backup database sumber dengan pg_dump versi 19 asli.
+        let dump_bytes = jalankan_pg_dump_19(&admin_info, container)?;
+
+        // 3) Sesudah backup: catat Tx 2 (Rp10.000), kirim ke server, lalu ubah harga jadi Rp7.500.
+        let (_s2, t2) = jual_di_shift_terbuka(&mut db, &ctx, prod_a, 2_000, 10_000, WAKTU_MS + 2_000)?;
+        assert_eq!(t2, 10_000);
+        kirim_semua_antrean_ke_server(&ctx, &db).await?;
+
+        let waktu_ubah_harga = WAKTU_MS + 5_000;
+        admin_src
+            .execute(
+                "UPDATE price SET valid_at = tstzrange(lower(valid_at), to_timestamp($4::double precision / 1000.0), '[)') \
+                 WHERE tenant_id = $1 AND store_id = $2 AND product_id = $3 AND upper(valid_at) IS NULL",
+                &[&ctx.tenant_a, &ctx.store_a, &prod_a, &waktu_ubah_harga],
+            )
+            .await?;
+        admin_src
+            .execute(
+                "INSERT INTO price (tenant_id, store_id, product_id, valid_at, amount) \
+                 VALUES ($1, $2, $3, tstzrange(to_timestamp($4::double precision / 1000.0), NULL, '[)'), 7500)",
+                &[&ctx.tenant_a, &ctx.store_a, &prod_a, &waktu_ubah_harga],
+            )
+            .await?;
+        ctx.store
+            .catat_perubahan_sync(
+                ctx.tenant_a,
+                OperasiSync::Upsert,
+                &PerubahanAmanKasir::Harga {
+                    store_id: ctx.store_a,
+                    product_id: prod_a,
+                    valid_from_ms: waktu_ubah_harga,
+                    valid_to_ms: None,
+                    amount_rp: 7_500,
+                },
+            )
+            .await?;
+
+        // HP mengunduh perubahan harga pasca-backup (sekarang HP melihat Rp7.500).
+        unduh_awal_sampai_selesai(&ctx, &mut db, 10).await?;
+        let harga_hp_sebelum_restore: i64 = db.conn().query_row(
+            "SELECT amount FROM price WHERE product_id = ?1 ORDER BY valid_from DESC LIMIT 1",
+            [prod_a.as_bytes().as_slice()],
+            |r| r.get(0),
+        )?;
+        assert_eq!(harga_hp_sebelum_restore, 7_500);
+
+        // 4) Buat database kosong baru lalu restore dengan pg_restore versi 19 asli.
+        admin_src
+            .execute(
+                &format!("CREATE DATABASE {db_restore_name} OWNER {}", admin_info.user),
+                &[],
+            )
+            .await?;
+        jalankan_pg_restore_19(&admin_info, &db_restore_name, &dump_bytes, container)?;
+
+        // 5) Putar ATA_RESTORE_EPOCH dan nyalakan server baru menghadap DB hasil restore.
+        let mut r_adm_cfg = Config::new();
+        r_adm_cfg.url = Some(restore_admin_url);
+        let restore_admin_pool = r_adm_cfg.create_pool(Some(Runtime::Tokio1), NoTls)?;
+
+        let mut r_app_cfg = Config::new();
+        r_app_cfg.url = Some(restore_app_url);
+        let restore_app_pool = r_app_cfg.create_pool(Some(Runtime::Tokio1), NoTls)?;
+
+        let epoch_2 = buat_uuid_v4_uji()?;
+        let hasil_guard =
+            ata_server::restore_epoch::periksa_dan_sinkronkan_restore_epoch(&restore_app_pool, epoch_2)
+                .await?;
+        assert_eq!(hasil_guard.epoch_aktif, epoch_2);
+        assert!(hasil_guard.diperbarui);
+
+        let restore_store = Arc::new(StorePg::baru(restore_app_pool));
+        let restore_router = buat_router(Arc::clone(&restore_store));
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, restore_router).await;
+        });
+        let ctx_restore = KonteksE2e {
+            admin_pool: restore_admin_pool,
+            store: restore_store,
+            base_url: format!("http://{addr}"),
+            http: ctx.http.clone(),
+            epoch_awal: epoch_2,
+            tenant_a: ctx.tenant_a,
+            store_a: ctx.store_a,
+            user_a: ctx.user_a,
+            device_a: ctx.device_a,
+            tenant_b: ctx.tenant_b,
+            store_b: ctx.store_b,
+        };
+
+        // 6) HP menghubungi server hasil restore -> wajib mendapat 409 RESYNC_REQUIRED.
+        let req_cek = siapkan_unduh_lanjutan(db.conn())?.ok_or("rencana cek downlink kosong")?;
+        let (st_409, body_409) = panggil_downlink(
+            &ctx_restore,
+            ctx_restore.tenant_a,
+            ctx_restore.store_a,
+            req_cek.cursor,
+            10,
+            req_cek.epoch.map(Uuid::from_bytes),
+            req_cek.cursor_token.map(Uuid::from_bytes),
+        )
+        .await?;
+        assert_eq!(st_409, StatusCode::CONFLICT);
+        let json_409: Value = serde_json::from_slice(&body_409)?;
+        assert_eq!(json_409["code"], "RESYNC_REQUIRED");
+        assert_eq!(json_409["server_epoch"], epoch_2.to_string());
+
+        // Mulai unduh ulang & ambil halaman 1 (staging terisi sebagian).
+        mulai_atau_ulang_unduh_ulang(db.conn_mut(), *epoch_2.as_bytes())?;
+        let req1 = siapkan_unduh_lanjutan(db.conn())?.ok_or("rencana resync 1 kosong")?;
+        let (st1, b1) = panggil_downlink(
+            &ctx_restore,
+            ctx_restore.tenant_a,
+            ctx_restore.store_a,
+            req1.cursor,
+            2,
+            Some(epoch_2),
+            None,
+        )
+        .await?;
+        assert_eq!(st1, StatusCode::OK);
+        let h1 = terapkan_paket_staging_bytes(
+            db.conn_mut(),
+            &b1,
+            SumberPaket::Online,
+            None,
+            WAKTU_MS + 10_000,
+        )?;
+        assert!(!matches!(h1, HasilTerapStaging::SelesaiDitukar { .. }));
+
+        // 7) Catat Tx 3 DI TENGAH unduh ulang (3 x Rp7.500 = Rp22.500; ketiga transaksi beda nominal).
+        let (_s3, t3) =
+            jual_di_shift_terbuka(&mut db, &ctx, prod_a, 3_000, 25_000, WAKTU_MS + 11_000)?;
+        assert_eq!(t3, 22_500);
+
+        // Selesaikan seluruh halaman unduh ulang sampai atomic swap selesai.
+        loop {
+            let req = siapkan_unduh_lanjutan(db.conn())?.ok_or("rencana resync lanjut kosong")?;
+            let (st, bytes) = panggil_downlink(
+                &ctx_restore,
+                ctx_restore.tenant_a,
+                ctx_restore.store_a,
+                req.cursor,
+                2,
+                Some(epoch_2),
+                req.cursor_token.map(Uuid::from_bytes),
+            )
+            .await?;
+            assert_eq!(st, StatusCode::OK);
+            let h = terapkan_paket_staging_bytes(
+                db.conn_mut(),
+                &bytes,
+                SumberPaket::Online,
+                None,
+                WAKTU_MS + 12_000,
+            )?;
+            if matches!(h, HasilTerapStaging::SelesaiDitukar { .. }) {
+                break;
+            }
+        }
+
+        // 8) HP mengirim ulang antrean (Tx 2 yang hilang akibat restore + Tx 3 saat resync).
+        kirim_semua_antrean_ke_server(&ctx_restore, &db).await?;
+
+        // 9) Verifikasi penuh: seluruh penjualan (nomor struk, total, jumlah, payment) HP == server.
+        let restore_admin = ctx_restore.admin_pool.get().await?;
+        verifikasi_penjualan_penuh_hp_vs_server(
+            &db,
+            &restore_admin,
+            ctx_restore.tenant_a,
+            ctx_restore.device_a,
+            3,
+        )
+        .await?;
+
+        // 10) Verifikasi harga aktif di HP sama dengan server hasil restore (kembali ke Rp5.000).
+        let harga_hp_akhir: i64 = db.conn().query_row(
+            "SELECT amount FROM price WHERE product_id = ?1 ORDER BY valid_from DESC LIMIT 1",
+            [prod_a.as_bytes().as_slice()],
+            |r| r.get(0),
+        )?;
+        let harga_srv_akhir: i64 = restore_admin
+            .query_one(
+                "SELECT amount FROM price \
+                 WHERE tenant_id = $1 AND store_id = $2 AND product_id = $3 AND upper(valid_at) IS NULL",
+                &[&ctx_restore.tenant_a, &ctx_restore.store_a, &prod_a],
+            )
+            .await?
+            .get(0);
+        assert_eq!(harga_srv_akhir, 5_000);
+        assert_eq!(
+            harga_hp_akhir, harga_srv_akhir,
+            "harga aktif di HP wajib kembali sama dengan server hasil restore"
+        );
+
+        drop(restore_admin);
+        drop(ctx_restore);
+        Ok(())
+    }
+    .await;
+
+    // Selalu bersihkan database hasil restore sementara dan fixture sumber.
+    if let Ok(adm) = ctx.admin_pool.get().await {
+        let _ = adm
+            .execute(
+                &format!("DROP DATABASE IF EXISTS {db_restore_name} WITH (FORCE)"),
+                &[],
+            )
+            .await;
+    }
     bersihkan_konteks(&ctx).await?;
     hasil
 }
