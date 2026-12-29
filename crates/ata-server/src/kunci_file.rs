@@ -12,7 +12,8 @@
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use ata_core::enkripsi_offline::{ErrorEnkripsi, KunciPrivatServer, RahasiaKunciPrivatServer};
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
@@ -111,42 +112,6 @@ pub fn cek_izin_file_0600(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Membuka/membuat berkas baru dengan izin ketat `0600` di Unix.
-fn buat_file_0600(path: &Path) -> Result<fs::File, String> {
-    let mut opts = OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    let file = opts
-        .open(path)
-        .map_err(|e| format!("gagal membuat berkas kunci {}: {e}", path.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let perms = fs::Permissions::from_mode(0o600);
-        fs::set_permissions(path, perms)
-            .map_err(|e| format!("gagal mengatur izin 0600 pada {}: {e}", path.display()))?;
-    }
-    Ok(file)
-}
-
-/// Menyimpan *seed* Ed25519 (32 byte) ke berkas berizin `0600`.
-pub fn simpan_seed_ed25519_0600(path: &Path, seed: &[u8; 32]) -> Result<(), String> {
-    let mut file = buat_file_0600(path)?;
-    file.write_all(seed)
-        .map_err(|e| format!("gagal menulis seed Ed25519 ke {}: {e}", path.display()))?;
-    file.sync_all().map_err(|e| {
-        format!(
-            "gagal sinkronisasi disk seed Ed25519 {}: {e}",
-            path.display()
-        )
-    })?;
-    Ok(())
-}
-
 /// Memuat *seed* Ed25519 (32 byte) dari berkas berizin `0600`.
 pub fn muat_seed_ed25519_dari_file(path: &Path) -> Result<Zeroizing<[u8; 32]>, String> {
     cek_izin_file_0600(path)?;
@@ -177,49 +142,6 @@ pub fn kunci_verifikasi_dari_seed(seed: &[u8; 32]) -> Result<[u8; 32], ErrorEnkr
     let mut out = [0u8; 32];
     out.copy_from_slice(pk);
     Ok(out)
-}
-
-/// Menyimpan daftar kunci privat `X25519`/`ML-KEM-768` ke berkas biner berizin `0600`.
-pub fn simpan_kunci_privat_0600(path: &Path, daftar: &[KunciPrivatServer]) -> Result<(), String> {
-    if daftar.is_empty() || daftar.len() > BATAS_MAKS_KUNCI_PER_BERKAS {
-        return Err(format!(
-            "jumlah kunci wajib antara 1 dan {BATAS_MAKS_KUNCI_PER_BERKAS}"
-        ));
-    }
-    let mut buf = Zeroizing::new(Vec::new());
-    buf.extend_from_slice(MAGIC_BERKAS_KUNCI);
-    let jumlah_u32 =
-        u32::try_from(daftar.len()).map_err(|_| "jumlah kunci melebihi batas u32".to_owned())?;
-    buf.extend_from_slice(&jumlah_u32.to_le_bytes());
-
-    let mut id_terlihat = HashSet::with_capacity(daftar.len());
-    for kunci in daftar {
-        let rahasia = kunci.ekspor_rahasia();
-        if !id_terlihat.insert(rahasia.enc_key_id()) {
-            return Err("enc_key_id duplikat tidak boleh disimpan dalam satu berkas".to_owned());
-        }
-        let len_priv = u32::try_from(rahasia.mlkem768_priv().len())
-            .map_err(|_| "panjang mlkem768_priv melebihi batas u32".to_owned())?;
-        let len_pub = u32::try_from(rahasia.mlkem768_pub().len())
-            .map_err(|_| "panjang mlkem768_pub melebihi batas u32".to_owned())?;
-        buf.extend_from_slice(&rahasia.enc_key_id());
-        buf.extend_from_slice(rahasia.x25519_priv());
-        buf.extend_from_slice(&len_priv.to_le_bytes());
-        buf.extend_from_slice(rahasia.mlkem768_priv());
-        buf.extend_from_slice(&len_pub.to_le_bytes());
-        buf.extend_from_slice(rahasia.mlkem768_pub());
-    }
-
-    let mut file = buat_file_0600(path)?;
-    file.write_all(&buf)
-        .map_err(|e| format!("gagal menulis berkas kunci {}: {e}", path.display()))?;
-    file.sync_all().map_err(|e| {
-        format!(
-            "gagal sinkronisasi disk berkas kunci {}: {e}",
-            path.display()
-        )
-    })?;
-    Ok(())
 }
 
 /// Memuat daftar kunci privat `X25519`/`ML-KEM-768` dari berkas berizin `0600`.
@@ -295,4 +217,257 @@ fn baca_blob(buf: &[u8], pos: &mut usize, nama: &str) -> Result<Vec<u8>, String>
         .ok_or_else(|| format!("berkas kunci terpotong saat membaca {nama}"))?;
     *pos = akhir;
     Ok(irisan.to_vec())
+}
+
+/// Penjaga kunci file eksklusif (`flock(LOCK_EX)`) via `std::fs::File::lock`.
+/// Kunci tetap dipegang selama nilai ini masih hidup (baru lepas saat di-*drop*).
+pub struct KunciFileEksklusif {
+    _file: fs::File,
+    path_lock: PathBuf,
+}
+
+impl KunciFileEksklusif {
+    /// Mengembalikan path berkas `.lock` yang sedang dikunci.
+    #[must_use]
+    pub fn path_lock(&self) -> &Path {
+        &self.path_lock
+    }
+}
+
+/// Membuka/membuat `<keys_file>.lock` berizin `0600` (bukan symlink) lalu mengambil kunci eksklusif.
+///
+/// Wajib dipegang dari **sebelum membaca berkas kunci** sampai **transaksi DB selesai**.
+pub fn ambil_kunci_file_eksklusif(keys_file: &Path) -> Result<KunciFileEksklusif, String> {
+    let mut path_lock = keys_file.as_os_str().to_os_string();
+    path_lock.push(".lock");
+    let path_lock = PathBuf::from(path_lock);
+
+    if let Ok(meta) = fs::symlink_metadata(&path_lock)
+        && !meta.file_type().is_file()
+    {
+        return Err(format!(
+            "berkas lock {} harus berupa file biasa (bukan symlink/folder)",
+            path_lock.display()
+        ));
+    }
+
+    let mut opts = OpenOptions::new();
+    opts.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let file = opts
+        .open(&path_lock)
+        .map_err(|e| format!("gagal membuka berkas lock {}: {e}", path_lock.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let perms = fs::Permissions::from_mode(0o600);
+        fs::set_permissions(&path_lock, perms)
+            .map_err(|e| format!("gagal mengatur izin 0600 pada {}: {e}", path_lock.display()))?;
+    }
+    file.lock().map_err(|e| {
+        format!(
+            "gagal mengambil kunci eksklusif pada {}: {e}",
+            path_lock.display()
+        )
+    })?;
+    Ok(KunciFileEksklusif {
+        _file: file,
+        path_lock,
+    })
+}
+
+/// Melakukan `fsync` pada direktori induk agar pembuatan/rename berkas tersimpan ke disk.
+pub fn fsync_direktori_induk(path: &Path) -> Result<(), String> {
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let handle = fs::File::open(dir)
+        .map_err(|e| format!("gagal membuka direktori {} untuk fsync: {e}", dir.display()))?;
+    handle
+        .sync_all()
+        .map_err(|e| format!("gagal fsync direktori {}: {e}", dir.display()))?;
+    Ok(())
+}
+
+/// Membuat berkas baru secara eksklusif (`O_CREAT | O_EXCL`) berizin `0600`.
+/// Menolak jika berkas sudah ada sehingga tidak pernah menimpa kunci lama.
+fn buat_file_eksklusif_0600(path: &Path) -> Result<fs::File, String> {
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let file = opts.open(path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            format!(
+                "berkas tujuan {} sudah ada; tidak boleh menimpa berkas kunci lama",
+                path.display()
+            )
+        } else {
+            format!("gagal membuat berkas kunci baru {}: {e}", path.display())
+        }
+    })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let perms = fs::Permissions::from_mode(0o600);
+        fs::set_permissions(path, perms)
+            .map_err(|e| format!("gagal mengatur izin 0600 pada {}: {e}", path.display()))?;
+    }
+    Ok(file)
+}
+
+/// Menyimpan *seed* Ed25519 baru secara eksklusif (menolak jika file sudah ada) + `fsync` file & dir.
+pub fn simpan_seed_ed25519_baru_0600(path: &Path, seed: &[u8; 32]) -> Result<(), String> {
+    let mut file = buat_file_eksklusif_0600(path)?;
+    file.write_all(seed)
+        .map_err(|e| format!("gagal menulis seed Ed25519 ke {}: {e}", path.display()))?;
+    file.sync_all().map_err(|e| {
+        format!(
+            "gagal sinkronisasi disk seed Ed25519 {}: {e}",
+            path.display()
+        )
+    })?;
+    drop(file);
+    fsync_direktori_induk(path)?;
+    Ok(())
+}
+
+/// Mengodekan daftar kunci privat menjadi format biner `ATAENCK1`.
+fn kodekan_daftar_kunci_privat(daftar: &[KunciPrivatServer]) -> Result<Zeroizing<Vec<u8>>, String> {
+    if daftar.is_empty() || daftar.len() > BATAS_MAKS_KUNCI_PER_BERKAS {
+        return Err(format!(
+            "jumlah kunci wajib antara 1 dan {BATAS_MAKS_KUNCI_PER_BERKAS}"
+        ));
+    }
+    let mut buf = Zeroizing::new(Vec::new());
+    buf.extend_from_slice(MAGIC_BERKAS_KUNCI);
+    let jumlah_u32 =
+        u32::try_from(daftar.len()).map_err(|_| "jumlah kunci melebihi batas u32".to_owned())?;
+    buf.extend_from_slice(&jumlah_u32.to_le_bytes());
+
+    let mut id_terlihat = HashSet::with_capacity(daftar.len());
+    for kunci in daftar {
+        let rahasia = kunci.ekspor_rahasia();
+        if !id_terlihat.insert(rahasia.enc_key_id()) {
+            return Err("enc_key_id duplikat tidak boleh disimpan dalam satu berkas".to_owned());
+        }
+        let len_priv = u32::try_from(rahasia.mlkem768_priv().len())
+            .map_err(|_| "panjang mlkem768_priv melebihi batas u32".to_owned())?;
+        let len_pub = u32::try_from(rahasia.mlkem768_pub().len())
+            .map_err(|_| "panjang mlkem768_pub melebihi batas u32".to_owned())?;
+        buf.extend_from_slice(&rahasia.enc_key_id());
+        buf.extend_from_slice(rahasia.x25519_priv());
+        buf.extend_from_slice(&len_priv.to_le_bytes());
+        buf.extend_from_slice(rahasia.mlkem768_priv());
+        buf.extend_from_slice(&len_pub.to_le_bytes());
+        buf.extend_from_slice(rahasia.mlkem768_pub());
+    }
+    Ok(buf)
+}
+
+/// Menyimpan daftar kunci privat baru secara eksklusif (menolak jika file sudah ada) + `fsync` file & dir.
+pub fn simpan_kunci_privat_baru_0600(
+    path: &Path,
+    daftar: &[KunciPrivatServer],
+) -> Result<(), String> {
+    let buf = kodekan_daftar_kunci_privat(daftar)?;
+    let mut file = buat_file_eksklusif_0600(path)?;
+    file.write_all(&buf)
+        .map_err(|e| format!("gagal menulis berkas kunci {}: {e}", path.display()))?;
+    file.sync_all().map_err(|e| {
+        format!(
+            "gagal sinkronisasi disk berkas kunci {}: {e}",
+            path.display()
+        )
+    })?;
+    drop(file);
+    fsync_direktori_induk(path)?;
+    Ok(())
+}
+
+/// Memperbarui berkas kunci privat secara atomik saat rotasi (kunci pensiun wajib tetap ada):
+/// 1. Pastikan seluruh `enc_key_id` di `daftar_lama` tetap ada di `daftar_baru`.
+/// 2. Tulis salinan cadangan `<path>.bak.<timestamp_ms>` berizin `0600` + `fsync`.
+/// 3. Tulis berkas sementara `<path>.tmp.<uuid>` berizin `0600` + `fsync`.
+/// 4. `rename` atomik ke `<path>`, lalu `fsync` direktori induk.
+///
+/// Mengembalikan path berkas cadangan `.bak.<timestamp>` yang dibuat.
+pub fn ganti_kunci_privat_atomik_0600(
+    path: &Path,
+    daftar_lama: &[KunciPrivatServer],
+    daftar_baru: &[KunciPrivatServer],
+) -> Result<PathBuf, String> {
+    let id_baru: HashSet<[u8; 16]> = daftar_baru
+        .iter()
+        .map(|k| k.kunci_publik().enc_key_id)
+        .collect();
+    for kunci in daftar_lama {
+        let id = kunci.kunci_publik().enc_key_id;
+        if !id_baru.contains(&id) {
+            return Err(
+                "rotasi ditolak: ada kunci lama/pensiun yang hilang dari daftar baru".to_owned(),
+            );
+        }
+    }
+
+    let buf_lama = kodekan_daftar_kunci_privat(daftar_lama)?;
+    let buf_baru = kodekan_daftar_kunci_privat(daftar_baru)?;
+
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| format!("jam sistem tidak valid saat membuat nama backup: {e}"))?
+        .as_nanos();
+    let suffix_uniq = uuid::Uuid::now_v7();
+
+    let mut path_bak = path.as_os_str().to_os_string();
+    path_bak.push(format!(".bak.{ts}.{suffix_uniq}"));
+    let path_bak = PathBuf::from(path_bak);
+
+    let mut file_bak = buat_file_eksklusif_0600(&path_bak)?;
+    file_bak
+        .write_all(&buf_lama)
+        .map_err(|e| format!("gagal menulis backup kunci {}: {e}", path_bak.display()))?;
+    file_bak
+        .sync_all()
+        .map_err(|e| format!("gagal fsync backup kunci {}: {e}", path_bak.display()))?;
+    drop(file_bak);
+
+    let mut path_tmp = path.as_os_str().to_os_string();
+    path_tmp.push(format!(".tmp.{suffix_uniq}"));
+    let path_tmp = PathBuf::from(path_tmp);
+
+    let tulis_tmp = (|| -> Result<(), String> {
+        let mut file_tmp = buat_file_eksklusif_0600(&path_tmp)?;
+        file_tmp
+            .write_all(&buf_baru)
+            .map_err(|e| format!("gagal menulis berkas sementara {}: {e}", path_tmp.display()))?;
+        file_tmp
+            .sync_all()
+            .map_err(|e| format!("gagal fsync berkas sementara {}: {e}", path_tmp.display()))?;
+        Ok(())
+    })();
+    if let Err(err) = tulis_tmp {
+        let _ = fs::remove_file(&path_tmp);
+        return Err(err);
+    }
+
+    if let Err(e) = fs::rename(&path_tmp, path) {
+        let _ = fs::remove_file(&path_tmp);
+        return Err(format!(
+            "gagal rename atomik {} ke {}: {e}",
+            path_tmp.display(),
+            path.display()
+        ));
+    }
+    fsync_direktori_induk(path)?;
+
+    Ok(path_bak)
 }

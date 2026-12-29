@@ -527,7 +527,7 @@ async fn enroll_dan_trust_anchor_mengembalikan_kunci_sama_tanpa_kunci_privat() -
     use ata_server::enroll::{DaftarPerangkatRequest, buat_kode_daftar_acak, pesan_bukti_kunci};
     use ata_server::handler::buat_router;
     use ata_server::kunci_file::{
-        muat_konfig_kunci_dari_env, simpan_kunci_privat_0600, simpan_seed_ed25519_0600,
+        muat_konfig_kunci_dari_env, simpan_kunci_privat_baru_0600, simpan_seed_ed25519_baru_0600,
     };
     use ata_server::store::StorePg;
     use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
@@ -538,11 +538,11 @@ async fn enroll_dan_trust_anchor_mengembalikan_kunci_sama_tanpa_kunci_privat() -
     let seed_path = dir.path().join("ed25519.seed");
     let keys_path = dir.path().join("enc_keys.bin");
     let seed_server = [0xD3u8; 32];
-    simpan_seed_ed25519_0600(&seed_path, &seed_server)?;
+    simpan_seed_ed25519_baru_0600(&seed_path, &seed_server)?;
     let (_pub_k, priv_k) =
         KunciPrivatServer::buat_pasangan([0xD4u8; 16]).map_err(|e| e.to_string())?;
     let priv_x_hex = ke_hex(priv_k.ekspor_rahasia().x25519_priv());
-    simpan_kunci_privat_0600(&keys_path, &[priv_k])?;
+    simpan_kunci_privat_baru_0600(&keys_path, &[priv_k])?;
 
     let konfig = muat_konfig_kunci_dari_env(keys_path.to_str(), seed_path.to_str())?
         .ok_or_else(|| "konfig kunci seharusnya Some".to_owned())?;

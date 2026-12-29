@@ -114,5 +114,9 @@ required-features = ["pg-tests"]
 name = "kunci_enkripsi_4p2_pg"
 required-features = ["pg-tests"]
 
+[[test]]
+name = "operator_kunci_4p2_pg"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true

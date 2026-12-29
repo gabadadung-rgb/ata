@@ -12,6 +12,7 @@ pub mod handler;
 pub mod karantina;
 pub mod kunci_enkripsi;
 pub mod kunci_file;
+pub mod operator_kunci;
 pub mod partisi;
 pub mod proto_api;
 pub mod qr_daftar;
