@@ -35,7 +35,10 @@ impl fmt::Display for ErrorAkuntansi {
             Self::JurnalTidakSeimbang { debit, credit } => {
                 write!(f, "jurnal tidak seimbang: debit={debit}, credit={credit}")
             }
-            Self::Database(err) => write!(f, "kesalahan database akuntansi: {err}"),
+            Self::Database(err) => match err.as_db_error() {
+                Some(db_err) => write!(f, "kesalahan database akuntansi: {}", db_err.message()),
+                None => write!(f, "kesalahan database akuntansi: {err}"),
+            },
         }
     }
 }

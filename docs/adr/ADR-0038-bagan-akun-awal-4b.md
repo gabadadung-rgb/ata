@@ -1,7 +1,7 @@
 # ADR-0038: Bagan Akun Awal (13 Akun) dan Skema Buku Besar 4B.1
 
 - **Tanggal:** 2026-12-29
-- **Status:** Disetujui pemilik untuk `4B.1` (bagian kategori kas `LAINNYA` menunggu keputusan sebelum `4B.2`)
+- **Status:** Disetujui pemilik untuk `4B.1` (termasuk keputusan kategori kas `LAINNYA` = pilihan A)
 - **Acuan:** `docs/Rancangan_Ata_akuntansi.md` bagian 1–6, `docs/ROADMAP.md` tugas `4B.1`
 - **Terkait:** `docs/rfc/RFC-0020-spek-coa-dan-jurnal-4b.md` (masih Usulan di PR #61), `docs/rfc/RFC-0021-spek-wire-format-dan-migrasi-sembako.md` (nomor migrasi server bergeser ke `0013+`)
 
@@ -48,21 +48,21 @@ Selain constraint di `docs/Rancangan_Ata_akuntansi.md` bagian 6, migrasi `0012_b
 - `ENABLE ROW LEVEL SECURITY` dan `FORCE ROW LEVEL SECURITY` pada keempat tabel dengan kebijakan `tenant_only` berbasis `current_setting('app.tenant_id')::uuid` (gagal tertutup bila `app.tenant_id` belum diset).
 - Hak `ata_app`:
   - `account`: `SELECT, INSERT` (tidak boleh `UPDATE`, `DELETE`, `TRUNCATE`).
-  - `accounting_period`: `SELECT, INSERT, UPDATE` (hanya untuk menutup periode lewat `closed_at`; tidak boleh `DELETE`, `TRUNCATE`).
+  - `accounting_period`: `SELECT, INSERT, UPDATE (closed_at)` (hanya kolom `closed_at` dan hanya transisi satu arah `NULL -> terisi` dengan pengaman trigger `period_update_guard`; `tenant_id`, `start_date`, `end_date` tidak boleh diubah; tidak boleh `DELETE`, `TRUNCATE`).
   - `journal_entry`: `SELECT, INSERT` (trigger `entry_frozen` juga menolak `UPDATE`/`DELETE`; tidak boleh `TRUNCATE`).
   - `journal_line`: `SELECT, INSERT` (trigger `line_frozen` juga menolak `UPDATE`/`DELETE`; tidak boleh `TRUNCATE`).
 
-### 3. Pilihan akun tujuan untuk kategori kas `LAINNYA` (diputuskan sebelum `4B.2`)
+### 3. Pilihan akun tujuan untuk kategori kas `LAINNYA` (**Diputuskan: Pilihan A**)
 
 Di `docs/Rancangan_Ata_akuntansi.md` bagian 1, kategori kas keluar `LAINNYA` wajib diberi catatan dan masuk daftar periksa pemilik. Untuk **4B.2** nanti, server harus tahu akun mana yang dipakai saat kasir memilih kategori `LAINNYA`:
 
 | Pilihan | Akun tujuan | Untung | Rugi |
 |---|---|---|---|
-| **A (saran sementara)** | Masuk ke `5210 Beban Operasional` sambil tetap ditandai di daftar periksa pemilik | Tidak perlu menambah akun baru sekarang; laporan untung langsung mencerminkan uang keluar. | Jika ternyata transaksi itu adalah beli barang atau ambil pribadi (bukan beban), pemilik perlu membetulkannya lewat jurnal koreksi setelah diperiksa. |
+| **A (DIPILIH)** | Masuk ke `5210 Beban Operasional` sambil tetap ditandai di daftar periksa pemilik | Tidak perlu menambah akun baru sekarang; laporan untung langsung mencerminkan uang keluar. | Jika ternyata transaksi itu adalah beli barang atau ambil pribadi (bukan beban), pemilik perlu membetulkannya lewat jurnal koreksi setelah diperiksa. |
 | **B** | Tambah akun baru khusus penampungan, misalnya `1990 / 5990 Kas Lainnya (Belum Diklasifikasi)` | Jelas terpisah dari biaya operasional rutin sehingga akuntan mudah melihat angka yang belum dibereskan. | Menambah 1 akun baru di luar 13 akun saat ini; saldo penampungan bisa menumpuk bila pemilik lupa memeriksa. |
 | **C** | Jangan dijurnal otomatis; tahan di daftar periksa sampai pemilik memilih kategori pasti | Tidak ada jurnal yang perlu dibalik jika kasir salah tekan. | Selama belum diperiksa pemilik, buku kas laci di server tidak cocok dengan uang fisik di laci saat tutup kasir. |
 
-**Keputusan pemilik untuk `LAINNYA`:** *Belum diputuskan — wajib diputuskan sebelum mulai tugas `4B.2`.*
+**Keputusan pemilik untuk `LAINNYA`:** **Pilihan A** — dicatat sementara ke `5210 Beban Operasional` sambil tetap ditandai di daftar periksa pemilik untuk ditinjau/dikoreksi bila perlu.
 
 ### 4. Pergeseran nomor migrasi di RFC-0021
 

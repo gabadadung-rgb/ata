@@ -133,6 +133,32 @@ CREATE TRIGGER line_frozen
   BEFORE UPDATE OR DELETE ON journal_line
   FOR EACH ROW EXECUTE FUNCTION no_change();
 
+-- Periode akuntansi hanya boleh ditutup sekali (closed_at NULL -> terisi).
+-- Kolom tenant_id, start_date, dan end_date tidak boleh diubah.
+-- Periode yang sudah ditutup tidak boleh dibuka kembali atau ditimpa closed_at-nya.
+CREATE FUNCTION guard_accounting_period_update() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.closed_at IS NOT NULL THEN
+    RAISE EXCEPTION 'periode yang sudah ditutup tidak boleh dibuka kembali atau diubah';
+  END IF;
+
+  IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+     OR NEW.start_date IS DISTINCT FROM OLD.start_date
+     OR NEW.end_date IS DISTINCT FROM OLD.end_date THEN
+    RAISE EXCEPTION 'identitas dan rentang tanggal periode akuntansi tidak boleh diubah';
+  END IF;
+
+  IF NEW.closed_at IS NULL THEN
+    RAISE EXCEPTION 'pembaruan periode akuntansi hanya boleh menutup periode (closed_at wajib terisi)';
+  END IF;
+
+  RETURN NEW;
+END $$;
+
+CREATE TRIGGER period_update_guard
+  BEFORE UPDATE ON accounting_period
+  FOR EACH ROW EXECUTE FUNCTION guard_accounting_period_update();
+
 -- Aktifkan RLS fail-closed untuk keempat tabel buku besar.
 DO $$
 DECLARE t text;
@@ -149,6 +175,6 @@ BEGIN
 END $$;
 
 GRANT SELECT, INSERT ON TABLE account TO ata_app;
-GRANT SELECT, INSERT, UPDATE ON TABLE accounting_period TO ata_app;
+GRANT SELECT, INSERT, UPDATE (closed_at) ON TABLE accounting_period TO ata_app;
 GRANT SELECT, INSERT ON TABLE journal_entry TO ata_app;
 GRANT SELECT, INSERT ON TABLE journal_line TO ata_app;
