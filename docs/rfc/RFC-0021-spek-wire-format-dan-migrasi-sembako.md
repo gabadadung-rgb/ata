@@ -193,7 +193,7 @@ Di `perintah.proto:109-115`, `CashMoveBody` saat ini berakhir di field `5` (`rea
 > *Catatan:* pengubahan data yang berstatus **online saja** (ubah barang, ubah penitip, ubah harga jual resmi, ubah batas utang) **tidak** dibuatkan `CommandType` offline dan ditolak jika dikirim lewat antrean perangkat tanpa sesi pemilik online.
 
 ## Urutan rilis aman
-1. Terapkan migrasi server `0012+` dan perbarui binary server (wajib tetap menerima `format_version = 1` dan `CommandType` lama).
+1. Terapkan migrasi server `0013+` dan perbarui binary server (wajib tetap menerima `format_version = 1` dan `CommandType` lama).
 2. Baru perbarui aplikasi HP (`ata-core` + Android) dengan migrasi lokal `0009+`.
 3. Periksa ulang `BUG-0007` (anti-bocor) dan `BUG-0015` (validasi uang curah) dengan tes otomatis sebelum fitur diaktifkan.
 
@@ -202,7 +202,7 @@ Di `perintah.proto:109-115`, `CashMoveBody` saat ini berakhir di field `5` (`rea
 1. Menggeser **pembelian/terima barang** (`STOCK_RECEIVE = 12`) dan **batal transaksi (`SALE_VOID = 9`)** dari bagian **"Sesudah MVP (dirinci nanti) → 6. Pilot 1–3 toko"** masuk ke **MVP** (sebelum atau berdampingan dengan Fase `4B`).
 2. Menambahkan tugas kecil sebelum `4B`:
    - Uji kompilasi Android untuk kandidat library kriptografi (`RFC-0022`).
-   - Spesifikasi & migrasi `0012+` / `0009+` beserta `format_version = 2` untuk beli curah dan `SALE_VOID = 9`.
+   - Spesifikasi & migrasi `0013+` / `0009+` beserta `format_version = 2` untuk beli curah dan `SALE_VOID = 9`.
    - Penerimaan barang offline terenkripsi (`harga_beli` tidak dikirim kembali ke HP).
    - Batal transaksi `SALE_VOID = 9` dengan persetujuan supervisor offline & sumber kas lintas shift.
 3. Menyesuaikan `4B.2` dan `4B.3` agar langsung mencakup jurnal penerimaan barang, koreksi harga beli terlambat (4 kasus di `RFC-0020`), dan pembalik `SALE_VOID = 9`.
@@ -213,7 +213,7 @@ Di `perintah.proto:109-115`, `CashMoveBody` saat ini berakhir di field `5` (`rea
 3. **ADR — `device_seq` Satu Rantai (A1) & Pembatalan Antrean via Perintah Baru:** alasan memilih A1 dan tidak menghapus antrean sebelum `durable_seq`.
 4. **ADR — Enkripsi `harga_beli` Offline & Pilihan Library Kriptografi:** setelah uji kompilasi Android selesai dan pemilik memilih Opsi 1, 2, atau 3 (`RFC-0022`).
 5. **ADR — Koreksi Harga Beli Terlambat (*Append-Only*):** mencatat 4 kasus koreksi tanpa mengubah jurnal lama maupun membuka periode tertutup (`RFC-0020`).
-6. **ADR — Alokasi Nomor `perintah.proto`, `unduh.proto`, `format_version = 2`, dan Migrasi `0012+`/`0009+`.**
+6. **ADR — Alokasi Nomor `perintah.proto`, `unduh.proto`, `format_version = 2`, dan Migrasi `0013+`/`0009+`.**
 7. **ADR — Persetujuan Supervisor Offline untuk `SALE_VOID = 9` (termasuk Lintas Shift).**
 
 ## Keputusan yang masih diminta
