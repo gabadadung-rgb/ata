@@ -1,6 +1,6 @@
 # RFC-0019: Kebutuhan Grosir Sembako dan Warung untuk MVP
 
-- **Status:** Usulan (belum disetujui penuh untuk kode; **jangan dikodekan** sebelum spesifikasi akhir dan ADR disetujui)
+- **Status:** **Disetujui** (2026-12-29 oleh pemilik proyek; jangan mulai kode fitur di PR dokumen ini)
 - **Tanggal:** 2026-12-29
 - **Terkait:** `docs/Rancangan_Ata_revisi.md` (bagian 5, 7, 8, 9, 10), `docs/Rancangan_Ata_akuntansi.md` (bagian 2 dan 4), tugas `4B`, `docs/rfc/RFC-0020-spek-coa-dan-jurnal-4b.md`, `docs/rfc/RFC-0021-spek-wire-format-dan-migrasi-sembako.md`, `docs/rfc/RFC-0022-spek-sesi-pemilik-dan-enkripsi-offline.md`
 
@@ -10,7 +10,8 @@
 > 3. **Harga beli terlambat:** jurnal lama tidak pernah diubah; koreksi dilakukan lewat jurnal baru (*append-only*) untuk kasus stok masih ada, stok minus, modal belum pernah diisi, dan periode sudah ditutup (contoh angka di `RFC-0020`).
 > 4. **Batal transaksi (*void* penjualan dan agen):** cukup dengan **persetujuan supervisor** (termasuk untuk *void* lintas shift, dengan **sumber kas pengembalian wajib dicatat**), dibuat sebagai transaksi baru (*reversal*), dan memakai **`SALE_VOID = 9`** (atau **`AGENT_VOID = 21`** untuk transaksi agen). Teks lama di bawah yang bertentangan telah diselaraskan ke keputusan ini; rincian offline-nya dijelaskan di `RFC-0022`.
 > 5. **Usulan perubahan `docs/ROADMAP.md` dan daftar ADR yang dibutuhkan** ditulis di `RFC-0021`.
-> 6. **Pembulatan:** mengikuti `crates/ata-core/src/uang.rs` (*setengah menjauhi nol*). **Antrean offline:** tidak dihapus sebelum `durable_seq`; pembatalan lewat perintah baru. **`device_seq`:** memakai A1 (satu rantai per perangkat). **Library enkripsi:** belum diputuskan (lihat `RFC-0022`).
+> 6. **Pembulatan:** mengikuti `crates/ata-core/src/uang.rs` (*setengah menjauhi nol*). **Antrean offline:** tidak dihapus sebelum `durable_seq`; pembatalan lewat perintah baru. **`device_seq`:** memakai A1 (satu rantai per perangkat). **Library enkripsi:** diputuskan cukup **`aws-lc-rs 1.20.0`** tanpa pustaka AEAD baru, sudah lolos uji bangun Android `aarch64-linux-android` di luar repo (lihat `ADR-0042`).
+> 7. **Revisi keputusan pemilik 2026-12-29 (Disetujui 2026-12-29):** beberapa ukuran dus per barang; jual per biji/berat/nominal; harga grosir via popup (tidak pernah otomatis) + grup varian buatan pemilik; fitur **"Ubah Bentuk"** masuk MVP (sortir multi-hasil: modal dibagi menurut jumlah, pemilik boleh atur manual; batas susut bawaan toko, bisa diubah per barang); jatuh tempo & tahanan kasbon menunggak (PIN pemilik; supervisor tidak bisa membuka); pengingat kedaluwarsa (bawaan 30 hari per barang); opname dua tahap (karyawan hitung *blind count* per rak, pemilik setuju, tanggal buku = tanggal rak dihitung / `ADR-0038`); retur lengkap (`4130 Retur Penjualan`, ganti uang/tukar barang/potong kasbon, layak jual/rusak, titipan rusak penanggung rugi dipilih saat persetujuan, potong utang dulu); jadwal setoran titipan per penitip; tabel tarif agen & status `tertunda` (`2130 Kliring Transaksi Agen Tertunda`)/`berhasil` (akui `4220`)/`gagal + uang kembali` (daftar tertunda muncul sebelum tutup kasir); pengaturan cetak struk bawaan **`tanya`**, printer awal **58 mm Bluetooth**.
 
 ## Masalah
 MVP ditujukan untuk grosir sembako dan warung eceran agar benar-benar siap dipakai penuh di operasional harian. Rancangan awal belum mencakup satuan bertingkat dan barang curah, harga per golongan pelanggan, kasbon, barang titip jual (konsinyasi), layanan agen (tarik tunai/e-wallet/pulsa-token), lokasi rak barang, pembatalan salah input, serta pemisahan yang tegas antara operasional warung, gaji/kasbon karyawan, pengeluaran sosial/non-operasional, pengambilan barang/uang pribadi pemilik (*prive*), dan pindah kas laci. Terima barang baru direncanakan di pilot dan pembayaran MVP baru tunai. Semua kebutuhan ini memengaruhi struktur data dan pembukuan, sehingga seluruh keputusannya dikunci sebelum `4B`.
@@ -44,29 +45,44 @@ MVP ditujukan untuk grosir sembako dan warung eceran agar benar-benar siap dipak
 
 ## Spesifikasi kebutuhan
 
-### 1. Satuan bertingkat dan barang curah
-- Tiap barang punya satu satuan dasar (misalnya biji, gram, atau mililiter) dan satuan lain dengan isi tetap (misalnya `1 dus = 40 biji`, `1 karung = 50.000 gram`).
-- Kuantitas disimpan dalam format *fixed-point* (bagian 8.1) agar mendukung penjualan curah/pecahan (misalnya `0,25 kg`, `0,5 kg`, `1,5 kg`) tanpa galat pembulatan *floating-point*.
-- Kasir mendukung input barang curah berdasarkan kuantitas maupun berdasarkan nominal uang (misalnya *"beli gula Rp 5.000"* -> sistem menghitung kuantitas dari harga satuan dan mengunci total baris tepat Rp 5.000).
-- Barcode dan harga jual bisa berbeda per satuan.
+### 1. Satuan bertingkat, barang curah, dan fitur "Ubah Bentuk"
+- Tiap barang punya satu satuan dasar (misalnya biji, gram, atau mililiter) dan satuan lain dengan isi tetap. **Isi per dus berbeda tiap barang** (`6`, `12`, `24`, `48`, atau lebih; mis. `1 dus = 40 biji`, `1 karung = 50.000 gram`), dan **satu barang boleh punya beberapa ukuran dus** sekaligus (mis. `dus kecil = 12 biji` dan `dus besar = 48 biji`).
+- Kasir bisa menjual **per biji** (mis. sosis), **per berat** (curah/pecahan, mis. `0,25 kg`, `0,5 kg`, `1,5 kg`), maupun **per nominal uang** (mis. *"beli gula Rp 5.000"* -> sistem menghitung kuantitas dari harga satuan dan mengunci total baris tepat Rp 5.000).
+- Kuantitas disimpan dalam format *fixed-point* (bagian 8.1) agar bebas galat pembulatan *floating-point*.
+- Barcode dan harga jual bisa berbeda per satuan (termasuk tiap ukuran dus).
 - Stok dan HPP selalu dihitung dalam satuan dasar.
 - Struk menyimpan satuan, isi konversi, dan harga saat transaksi, sehingga perubahan isi atau harga di kemudian hari tidak mengubah riwayat.
 - Barang wadah berulang (gas LPG, galon air) di MVP ditangani sebagai SKU terpisah (misalnya `Isi Gas 3kg` dan `Tabung Gas 3kg`).
-- Barang dengan konversi tidak tetap (misalnya telur dibeli per kg, dijual per butir) dan pecah karung (*repack*) disesuaikan lewat opname/mutasi koreksi; fitur *repack* khusus belum masuk MVP.
+- **Fitur "Ubah Bentuk" (masuk MVP):** untuk mengubah satu barang menjadi bentuk lain yang presisi — misalnya **pecah karung** (1 karung beras 50 kg → kemasan 1 kg / 5 kg) atau **sortir telur** (telur curah/kg → butir per kualitas).
+  - Perhitungan memakai integer *fixed-point* (`i64`/`i128`, pembulatan setengah menjauhi nol, bagian 8.1).
+  - **Modal (HPP) ikut pindah** dari barang asal ke barang hasil. Untuk **sortir multi-hasil** (>1 kualitas/SKU), modal dibagi **menurut jumlah**, dan **pemilik boleh mengatur manual**.
+  - **Susut dicatat terpisah** sebagai kerugian (`Beban Susut / Kerugian Stok`, `5230`).
+  - **Susut di atas batas wajar perlu persetujuan pemilik** (disetujui). **Batas susut:** memakai **bawaan toko**, dan **bisa diubah per barang**.
 
-### 2. Harga eceran, grosir, tawar-menawar, dan potongan nota
+### 2. Harga eceran, grosir (popup + grup varian), tawar-menawar, dan potongan nota
 - Pelanggan member punya golongan harga (bawaan MVP: `eceran` dan `grosir`). Struktur tabel golongan dibuat terbuka agar mudah ditambah (misalnya `semi-grosir`) tanpa mengubah skema utama.
-- Tanpa member, berlaku harga `eceran`.
-- Memberi harga grosir di luar aturan itu, mengubah golongan member, atau mengubah harga satuan per baris (untuk tawar-menawar pembeli grosir) butuh izin khusus (RBAC). Pemilik bisa memberikan izin tersebut kepada staf tertentu dan mencabutnya.
+- Tanpa member dan di bawah patokan jumlah, berlaku harga `eceran`.
+- **Harga grosir** berlaku karena **patokan jumlah** (*min qty*) **atau** **member grosir**:
+  - **Tidak pernah diterapkan otomatis:** saat memenuhi syarat, layar kasir wajib menampilkan popup konfirmasi **`"Terapkan harga grosir? Ya / Tidak"`**.
+  - **Harga grosir yang sudah ditetapkan pemilik tidak perlu izin** (kasir cukup memilih Ya pada popup).
+  - **Harga hasil nego** (mengubah harga di luar harga eceran/grosir yang ditetapkan pemilik) **tetap perlu izin khusus (RBAC)**.
+- **Grup varian buatan pemilik:** beberapa varian/SKU boleh digabung ke satu grup untuk mencapai patokan jumlah grosir (mis. beberapa rasa mi instan dalam satu grup). Jumlah seluruh varian dalam grup di keranjang dihitung bersama terhadap patokan.
+- Bila **jumlah di keranjang turun di bawah patokan** setelah harga grosir diterapkan, harga otomatis **kembali ke eceran disertai pemberitahuan** di layar kasir (disetujui).
 - Pencatatan audit: siapa yang memberi izin/mengubah, kapan, untuk penjualan mana, serta harga awal vs harga akhir.
 - Transaksi mendukung potongan/pembulatan nota (misalnya pembulatan recehan Rp 300) yang dicatat eksplisit sebagai komponen potongan, dengan batas nilai atau izin khusus agar tidak menimbulkan selisih laci.
 
-### 3. Kasbon, cicilan, dan saldo awal piutang
+### 3. Kasbon, jatuh tempo, tahanan menunggak, cicilan, dan saldo awal piutang
 - Kasbon hanya untuk pelanggan terdaftar.
-- Pengaturan PIN kasbon dapat dikonfigurasi oleh pemilik:
+- **Jatuh tempo diatur per pelanggan** dengan 3 pilihan:
+  1. **Tidak ada** (`none`),
+  2. **Rutin** (`recurring`, mis. tanggal tetap atau tiap N hari),
+  3. **Diisi tiap ngutang** (`per_debt`, ditentukan per transaksi kasbon).
+- **Tahanan kasbon menunggak:** bila pelanggan punya utang yang **sudah lewat jatuh tempo (menunggak)**, **kasbon baru ditahan sampai dibuka dengan PIN pemilik**.
+  - **PIN supervisor tidak bisa membuka tahanan kasbon menunggak** (disetujui; wajib PIN pemilik; bila HP sedang offline dan data tunggakan mungkin belum terbaru, layar menampilkan peringatan jujur).
+- Pengaturan PIN kasbon umum dapat dikonfigurasi oleh pemilik:
   - **Mode ketat (bawaan awal):** setiap kasbon meminta PIN pemilik.
-  - **Mode batas (opsi antrean):** kasir berizin dapat memproses kasbon selama masih di dalam batas utang pelanggan; PIN pemilik hanya diminta jika melewati batas atau pelanggan belum punya batas utang.
-- Sisa utang dihitung dari catatan yang hanya bertambah (*append-only*: utang, saldo awal, cicilan, dan pembatalan), tidak ditimpa.
+  - **Mode batas (opsi antrean):** kasir berizin dapat memproses kasbon selama masih di dalam batas utang pelanggan dan **tidak menunggak**; PIN pemilik tetap diminta jika melewati batas, pelanggan belum punya batas utang, atau pelanggan menunggak.
+- Sisa utang dihitung dari catatan yang hanya bertambah (*append-only*: utang, saldo awal, cicilan, retur potong kasbon, dan pembatalan), tidak ditimpa.
 - Cicilan memotong utang paling lama dulu (FIFO).
 - Tiap pelanggan punya batas utang yang diatur pemilik. Kasbon yang melewati batas ditolak sampai pemilik menaikkan batasnya (atau menyetujui dengan PIN bila diizinkan).
 - Cicilan tidak dicatat sebagai penjualan baru.
@@ -81,7 +97,7 @@ MVP ditujukan untuk grosir sembako dan warung eceran agar benar-benar siap dipak
 - MVP mencatat QRIS, transfer, dan EDC secara manual dengan tanda `"belum diverifikasi"` (disetujui pemilik). Ini menyimpang dari `docs/Rancangan_Ata_revisi.md` bagian 7.
 - Saat pemilik mencocokkan transaksi non-tunai dengan mutasi bank dan menandainya `"terverifikasi"`, tersedia kolom opsional **biaya admin/MDR** (misalnya potongan QRIS 0,7%) agar saldo rekening bank di pembukuan tetap cocok.
 - Integrasi otomatis menyusul lewat RFC terpisah setelah penyedia dipilih, dan tidak boleh ditiru dengan hasil palsu.
-- **Nota dan bukti ringkas digital:** Mendampingi cetak struk kertas (printer termal masuk MVP sesuai pembaruan 2026-12-29), sistem juga dapat membagikan ringkasan **nota penjualan** (penting bagi pembeli grosir untuk cek barang dan hitung harga jual ulang) serta ringkasan **kasbon/cicilan dan sisa utang** dalam format teks/gambar (misalnya ke WhatsApp).
+- **Nota, bukti ringkas digital, dan pengaturan cetak struk kertas:** Mendampingi cetak struk kertas (printer termal masuk MVP; **printer awal 58 mm Bluetooth**, disetujui), pemilik mengatur perilaku cetak struk: **`otomatis`**, **`tanya` (bawaan awal)**, atau **`bila diminta`**. Sistem juga dapat membagikan ringkasan **nota penjualan** (penting bagi pembeli grosir untuk cek barang dan hitung harga jual ulang) serta ringkasan **kasbon/cicilan dan sisa utang** dalam format teks/gambar (misalnya ke WhatsApp).
 - **Arus kas laci, gaji karyawan, dan kejelasan pengeluaran:**
   - Setiap uang masuk/keluar laci di luar penjualan wajib memilih kategori yang tegas dan mengisi catatan/alasan, serta tunduk pada izin RBAC (pengeluaran non-operasional, gaji/kasbon karyawan, dan *prive* uang memakai izin/PIN pemilik):
     1. **Modal Awal Laci (*Opening Float*):** uang recehan yang ditaruh dari `Kas Toko / Bank` ke laci saat buka shift.
@@ -98,7 +114,10 @@ MVP ditujukan untuk grosir sembako dan warung eceran agar benar-benar siap dipak
 - **Batal transaksi (*void*) salah input:**
   - Transaksi penjualan maupun transaksi agen yang salah input (salah kuantitas, salah nominal, salah metode bayar, atau pembeli batal di tempat) dapat dibatalkan dengan persetujuan supervisor dan alasan wajib, mengikuti aturan *edge case* pada bagian 8.2.
   - Pembatalan dibuat sebagai catatan balik (*reversal*, tidak menghapus transaksi asli) yang otomatis mengembalikan stok (milik sendiri maupun titipan), piutang, utang titipan, saldo agen, dan perhitungan kas.
-  - Penukaran barang rusak sejenis dapat ditangani lewat mutasi `Rusak`. *(Pembaruan arah pemilik 2026-12-29: **retur sebagian dan beda hari masuk MVP** — `SALE_RETURN = 8`, lihat `docs/rfc/RFC-0023-banyak-kasir-lan-dan-server.md` bagian 4.4 dan `docs/ROADMAP.md` tugas `4D.4`.)*
+  - **Retur barang sebagian dan beda hari (`SALE_RETURN = 8`, masuk MVP — lihat juga `RFC-0023` bagian 3.4 dan `ROADMAP.md` tugas `4D.4`):**
+    - Pilihan penyelesaian: **ganti uang**, **tukar barang**, atau **potong kasbon**.
+    - Kasir wajib memilih kondisi barang retur: **`layak jual`** (kembali ke stok jual) atau **`rusak`** (dicatat sebagai kerugian/susut, bukan kembali ke stok jual). Untuk **barang titipan yang diretur rusak**, **penanggung rugi (`toko` atau `penitip`) dipilih saat persetujuan retur**.
+    - **Jika transaksi asal dibayar dengan kasbon dan belum lunas:** nilai retur **wajib memotong sisa utang kasbon dulu**; baru selisih lebihnya (jika ada) boleh menjadi ganti uang atau tukar barang.
 
 ### 5. Terima barang, tempo sederhana, dan sumber dana
 - Catat barang masuk (milik toko): jumlah, satuan, harga beli, dan status/sumber pembayaran:
@@ -119,7 +138,12 @@ MVP ditujukan untuk grosir sembako dan warung eceran agar benar-benar siap dipak
   - **Aturan HPP stok minus (barang milik sendiri):** memakai modal rata-rata terakhir bila sudah tersedia; bila barang belum pernah punya modal, transaksi ditandai `"modal belum diisi"` dan server menerbitkan penyesuaian HPP saat terima barang diinput (bagian 8.3).
 - Mendukung input **saldo awal stok** (untuk migrasi stok rak saat pertama kali memakai aplikasi) dengan modal per satuan atau tanda `"modal belum diisi"`.
 - Lihat sisa stok, daftar stok menipis, dan **daftar stok minus** (sebagai pengingat nota masuk/opname yang belum dilengkapi).
-- Stok opname (hitung fisik) serta catat mutasi keluar non-penjualan dengan alasan terpisah:
+- **Stok opname (hitung fisik) dua tahap:**
+  1. **Karyawan menghitung opname:** hasil hitungan fisik dicatat sebagai draf/pengajuan dan **belum mengubah angka stok**.
+  2. **Persetujuan pemilik:** stok dan jurnal penyesuaian **baru berubah setelah pemilik menyetujui** hasil hitungan tersebut.
+  - **Opname tanpa menampilkan angka sistem (*blind count*), bisa dilakukan per rak, dan selisih dihitung terhadap stok sistem saat rak itu dihitung** (disetujui).
+  - **Tanggal pembukuan:** dibukukan pada **tanggal rak dihitung**; bila periode bulan tersebut sudah ditutup, mengikuti aturan **`ADR-0038`** (dibukukan pada periode bulan berjalan yang terbuka dengan tetap menyimpan `source_date` asli).
+- Catat mutasi keluar non-penjualan dengan alasan terpisah:
   - `Rusak / Kedaluwarsa / Susut`: untuk barang milik sendiri masuk `Beban Susut / Kerugian Stok`.
   - **`Ambil Sendiri / Prive Barang`** (misalnya pemilik mengambil telur, beras, atau minyak dari warung untuk konsumsi rumah tangga):
     - Tersedia alur input cepat (bisa pilih/pindai beberapa barang sekaligus) khusus pemilik atau staf berizin dengan PIN pemilik agar pemilik tidak malas mencatat.
@@ -130,8 +154,8 @@ MVP ditujukan untuk grosir sembako dan warung eceran agar benar-benar siap dipak
 - Kondisi kode sekarang: barang hanya masuk lewat impor CSV di server, HP hanya mengurangi stok lokal, stok server tidak diunduh, dan belum ada layar stok.
 
 ### 5c. Kedaluwarsa, lokasi rak, kecepatan kasir, dan kelengkapan inventori
-- Tanggal kedaluwarsa dicatat per penerimaan barang, hanya untuk barang yang ditandai memilikinya.
-- Daftar barang akan kedaluwarsa (batas hari diatur pemilik) dan yang sudah lewat.
+- Tanggal kedaluwarsa dicatat **saat barang masuk**, hanya untuk barang tertentu yang ditandai memilikinya (`track_expiry`).
+- Pengingat dan daftar barang akan kedaluwarsa serta yang sudah lewat: **bawaan `30 hari`, bisa diubah per barang** (disetujui).
 - Stok dianggap keluar dari yang paling cepat kedaluwarsa (FEFO). Ini perkiraan, karena kasir tidak memilih batch; opname dipakai untuk mencocokkan.
 - Cari barang dengan SKU, nama, atau pindai barcode. Satu barang boleh punya beberapa barcode.
 - **Lokasi barang (rak/tempat simpan):**
@@ -152,14 +176,22 @@ MVP ditujukan untuk grosir sembako dan warung eceran agar benar-benar siap dipak
 - **Penjualan di kasir:** alur kasir sama seperti barang biasa dan dapat digabung dalam satu keranjang dengan barang milik sendiri serta multipembayaran.
   - Saat terjual, transaksi menimbulkan `Utang Titipan` sebesar `harga_setor` dan `Pendapatan Komisi Titipan` sebesar selisih (`harga_jual - harga_setor`).
   - Jika ada potongan/pembulatan nota, kewajiban `Utang Titipan` ke penitip tetap 100% sebesar `harga_setor` (bagian 8.2).
-- **Tarik sisa & setor ke penitip:**
+- **Tarik sisa, jadwal setoran per penitip, & setor ke penitip:**
   - Barang yang tidak laku atau basi dicatat sebagai **pengembalian sisa titipan** (mengurangi stok titipan tanpa menjadi beban kerugian toko).
   - Barang titipan yang **hilang/selisih kurang saat opname** dicatat sebagai `Beban Kerugian Stok` sekaligus menambah `Utang Titipan` (karena toko tetap wajib mengganti ke penitip).
-  - Layar pemilik menampilkan rekap barang terjual dan saldo `Utang Titipan` per penitip; pembayaran setoran dicatat dengan memilih sumber dana `Kas Laci` atau `Kas Toko / Bank` (mendukung pembayaran penuh maupun sebagian sesuai uang yang disetor).
+  - **Setoran titipan diatur per penitip** (kapan saja / tanpa jadwal, atau **berjadwal** mis. mingguan/bulanan/tanggal tetap).
+  - Layar pemilik menampilkan rekap barang terjual dan **jumlah terutang (`Utang Titipan`) per penitip yang bisa dilihat kapan saja**, disertai **pengingat untuk penitip yang berjadwal**.
+  - Pembayaran setoran dicatat dengan memilih sumber dana `Kas Laci` atau `Kas Toko / Bank` (mendukung pembayaran penuh maupun sebagian sesuai uang yang disetor).
 
 ### 5e. Layanan agen (tarik tunai, transfer, e-wallet, dan pulsa/token)
 - Pemilik dapat menyalakan atau mematikan modul layanan agen; bila dimatikan, menunya disembunyikan dari layar kasir.
 - Menyediakan satu atau lebih kantong dana **`Saldo Agen / E-Wallet`** (misalnya BRILink, DANA, OVO, server pulsa/PPOB) yang terpisah dari `Kas Laci` dan `Kas Toko / Bank`, dengan dukungan input **saldo awal** saat migrasi.
+- **Tabel tarif agen pemilik:** tarif/biaya admin layanan agen diambil otomatis dari **tabel tarif buatan pemilik**. **Kasir boleh mengubah tarif hanya dengan izin khusus (RBAC)** dan perubahan dicatat dalam jejak audit (nilai awal vs akhir, siapa pemberi izin).
+- **Status transaksi agen (*append-only*):** setiap transaksi layanan agen mencatat status melalui kejadian baru (tidak menimpa baris lama):
+  1. **`tertunda` (`pending`)** — sedang diproses/menunggu konfirmasi dari bank/e-wallet/server PPOB; uang dicatat ke **akun kliring sementara** (`2130 Kliring Transaksi Agen Tertunda`, lihat `RFC-0020`),
+  2. **`berhasil` (`succeeded`)** — selesai, dana berpindah sesuai transaksi, dan **`Pendapatan Jasa Agen` (`4220`) diakui saat berhasil**,
+  3. **`gagal + uang kembali` (`failed_refunded`)** — transaksi gagal, saldo kliring dibalik, dan uang pelanggan dikembalikan penuh.
+  - **Daftar transaksi agen yang masih `tertunda` otomatis muncul sebelum tutup kasir** (disetujui) agar kasir/pemilik menuntaskan statusnya.
 - Prinsip pembukuan: **dana pokok transaksi bukan omzet dan bukan beban**; hanya margin/biaya admin bersih yang dicatat sebagai **`Pendapatan Jasa Agen`**.
 - Tiga alur pencatatan manual cepat (tetap dapat dicatat saat offline dan mendukung catatan nomor referensi/tujuan opsional):
   1. **Tarik Tunai (BRILink / e-wallet):** kasir menginput `Dana masuk ke Saldo Agen` (misalnya Rp 505.000) dan `Uang tunai keluar dari Kas Laci` (misalnya Rp 500.000). Selisihnya (Rp 5.000) otomatis dicatat sebagai `Pendapatan Jasa Agen`. Skema ini bekerja baik saat admin ikut ditransfer maupun saat admin dipotong dari uang tunai yang diserahkan.
@@ -218,6 +250,10 @@ MVP ditujukan untuk grosir sembako dan warung eceran agar benar-benar siap dipak
 | Opname kurang / rusak / kedaluwarsa (milik sendiri) | Beban Susut / Kerugian Stok | Persediaan | Wajib isi alasan |
 | Opname lebih (milik sendiri) | Persediaan | Penyesuaian Opname | Wajib isi alasan |
 | Ambil barang sendiri (*prive* barang — milik sendiri) | Prive Pemilik | Persediaan | Dinilai sebesar **HPP/modal**, tidak masuk omzet maupun Laba Rugi |
+| Ubah Bentuk (pecah karung, sortir telur) | Persediaan (SKU hasil) + Beban Susut / Kerugian Stok (bila susut) | Persediaan (SKU asal) | Presisi *fixed-point*; modal ikut pindah; susut dicatat terpisah |
+| Retur penjualan (`SALE_RETURN = 8`) — layak jual | `4130 Retur Penjualan` + Persediaan | Kas Laci / Kas Toko / Piutang Pelanggan (potong kasbon dulu) + Beban HPP | Pilih ganti uang, tukar barang, atau potong kasbon |
+| Retur penjualan (`SALE_RETURN = 8`) — rusak | `4130 Retur Penjualan` + Beban Susut / Kerugian Stok | Kas Laci / Kas Toko / Piutang Pelanggan (potong kasbon dulu) + Beban HPP | Untuk barang titipan rusak, penanggung rugi (`toko` / `penitip`) dipilih saat persetujuan retur |
+| Transaksi agen `tertunda` → `berhasil` / `gagal + uang kembali` | Saat `tertunda`: Kas/Piutang → `2130 Kliring Transaksi Agen Tertunda` | Saat `berhasil`: `2130` → `1130` + `4220`; saat `gagal`: balik `2130` → Kas/Piutang | Pendapatan `4220` hanya diakui saat `berhasil` |
 
 **Struktur ringkas Laporan Laba Rugi (dasar `4B`):**
 - `Laba Kotor = (Penjualan + Pendapatan Komisi Titipan + Pendapatan Jasa Agen - Potongan Penjualan) - Beban HPP`
@@ -289,15 +325,16 @@ Setiap tahap dipecah menjadi tugas kecil yang teruji tuntas (*unit test* pembula
 
 ## Pembaruan cakupan MVP (2026-12-29 — Usulan)
 Sesuai keputusan arah pemilik terbaru, butir berikut **keluar dari daftar ditunda dan masuk MVP**:
-- **Retur barang sebagian sesudah transaksi lama / beda hari** (`SALE_RETURN = 8`, lihat `docs/rfc/RFC-0023-banyak-kasir-lan-dan-server.md` bagian 3.4 dan `docs/ROADMAP.md` tugas `4D.4`).
-- **Cetak struk kertas** dengan printer termal yang diuji di alat asli (`docs/ROADMAP.md` tugas `4D.5`). Nota digital (teks/gambar WA) tetap tersedia sebagai pendamping.
-- **Banyak kasir aktif bersamaan** (>5 HP, rancang 10, uji 5–8; lokal dulu: LAN + Bluetooth + estafet HP bersinyal; lihat `RFC-0023` dan `docs/ROADMAP.md` Fase `4M`).
+- **Retur barang sebagian sesudah transaksi lama / beda hari** (`SALE_RETURN = 8`: ganti uang, tukar barang, atau potong kasbon; layak jual atau rusak; potong kasbon asal dulu; lihat `RFC-0023` bagian 3.4 dan `ROADMAP.md` tugas `4D.4`).
+- **Cetak struk kertas** dengan printer termal yang diuji di alat asli (`ROADMAP.md` tugas `4D.5`; pengaturan `otomatis` / `tanya` [bawaan] / `bila diminta`; printer awal **58 mm Bluetooth**). Nota digital (teks/gambar WA) tetap tersedia sebagai pendamping.
+- **Banyak kasir aktif bersamaan** (>5 HP, rancang 10, uji 5–8; lokal dulu: LAN + Bluetooth + estafet HP bersinyal; lihat `RFC-0023` dan `ROADMAP.md` Fase `4M`).
+- **Harga grosir berdasarkan patokan jumlah (tidak pernah otomatis, selalu lewat popup `"Terapkan harga grosir? Ya/Tidak"`) + grup varian buatan pemilik.**
+- **Fitur "Ubah Bentuk" (pecah karung, sortir telur)** yang presisi, modal ikut pindah, susut dicatat terpisah sebagai kerugian.
 
 ## Belum dibahas (ditunda ke Pengembangan / pasca-MVP)
 - Cicilan bertahap ke pemasok dan skema konsinyasi lanjutan (misalnya bagi hasil berbasis persentase bertingkat).
 - Pelacakan jumlah stok terpisah per rak/gudang (*multi-bin* / WMS penuh).
-- Harga grosir otomatis berdasarkan jumlah beli (*tier pricing*).
-- Konversi satuan tidak tetap (misalnya telur kg ↔ butir otomatis) dan fitur *repacking* (pecah karung otomatis dengan susut).
+- Harga grosir **otomatis** tanpa konfirmasi kasir (*tier pricing* bertingkat otomatis). *(Yang masuk MVP adalah patokan jumlah dengan popup `"Terapkan harga grosir? Ya/Tidak"`.)*
 - Pencatatan pinjam-meminjam wadah (tabung gas, galon air, krat botol).
 - Poin pelanggan, promo bertahap, dan bonus barang untuk pembeli (misalnya beli 10 gratis 1).
 - Integrasi otomatis QRIS, transfer, EDC, dan API agen/PPOB (RFC terpisah).
