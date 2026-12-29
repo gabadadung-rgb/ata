@@ -5,7 +5,7 @@
 - **Terkait:** `docs/rfc/RFC-0019-kebutuhan-sembako.md`, `crates/ata-core/proto/perintah.proto`, `crates/ata-core/proto/unduh.proto`, `server/migrations/0001_skema_inti.sql` s.d. `0011_karantina_dan_penyelesaian_review.sql`, `crates/ata-core/migrations/0001_skema_awal.sql` s.d. `0008_restore_epoch_dan_staging.sql`, `docs/BUG.md` (`BUG-0007`, `BUG-0015`)
 
 ## Tujuan
-Menetapkan usulan alokasi nomor Protobuf baru, aturan kompatibilitas `format_version`, dan rancangan migrasi baru (server PostgreSQL 19 `0012+` dan lokal SQLite `0009+`) **tanpa mengedit migrasi lama** dan **tanpa memakai ulang nomor field Protobuf yang sudah ada**.
+Menetapkan usulan alokasi nomor Protobuf baru, aturan kompatibilitas `format_version`, dan rancangan migrasi baru (server PostgreSQL 19 `0013+` dan lokal SQLite `0009+`) **tanpa mengedit migrasi lama** dan **tanpa memakai ulang nomor field Protobuf yang sudah ada**.
 
 ## 1. Alokasi `perintah.proto` (`ata.perintah.v1`)
 
