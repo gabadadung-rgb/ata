@@ -47,6 +47,12 @@ Nyalakan `ata-server`, lalu periksa:
 > **Bagaimana kalau operator lupa mengganti `ATA_RESTORE_EPOCH`?**
 > Pusat Ata tetap punya pengaman lapis kedua (`change_token` acak di setiap baris log perubahan). Begitu ada perubahan baru dan HP kasir mengecek pembaruan, ketidakcocokan token tetap akan memaksa HP mengunduh ulang. Meski begitu, **mengganti `ATA_RESTORE_EPOCH` tetap wajib** agar HP langsung tahu sejak permintaan pertama.
 
+### 5. Periksa dan Masukkan Ulang Perubahan Sesudah Waktu Backup (WAJIB)
+Karena database kembali ke kondisi saat backup diambil, perubahan data induk yang terjadi **sesudah waktu backup** ikut mundur. Setelah server menyala, **pemilik wajib memeriksa harga, barang, pengguna, dan peran yang diubah sesudah waktu backup, termasuk pencabutan akses, lalu memasukkannya ulang** di server sebelum menganggap data kembali benar sepenuhnya.
+- Harga barang yang sempat naik/turun sesudah waktu backup harus dimasukkan ulang agar HP kasir kembali memakai harga terbaru.
+- Barang baru atau penonaktifan barang sesudah waktu backup harus diperiksa dan disesuaikan kembali.
+- Pengguna baru, perubahan peran, dan **terutama pencabutan akses kasir/staf** yang terjadi sesudah waktu backup wajib diterapkan ulang agar akun yang seharusnya dicabut tidak kembali aktif.
+
 ---
 
 ## Apa yang Terjadi di HP Kasir Setelah Restore?
@@ -79,6 +85,7 @@ Jika ada penjualan dari HP yang terjadi **setelah** tanggal backup, penjualan te
 
 - [ ] `ATA_RESTORE_EPOCH` sudah diganti dengan UUID v4 baru di luar database.
 - [ ] `ata-server` menyala bersih tanpa error startup.
+- [ ] Pemilik sudah memeriksa dan memasukkan ulang harga, barang, pengguna, dan peran yang diubah sesudah waktu backup, **termasuk pencabutan akses**.
 - [ ] Cek apakah ada perintah masuk `quarantined_command` baru dengan alasan `FK_PRODUCT_NOT_FOUND`.
 - [ ] Cek apakah ada perangkat yang menerima `DEVICE_REJECTED`.
 - [ ] Pastikan minimal satu HP kasir selesai mengunduh ulang katalog dan banner peringatan hilang.
