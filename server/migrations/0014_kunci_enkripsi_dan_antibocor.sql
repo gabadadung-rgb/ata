@@ -40,7 +40,7 @@ ALTER TABLE sync_change_log
     )
     AND NOT jsonb_path_exists(
       payload,
-      '$.**.keyvalue().key ? (@ == "unit_cost" || @ == "avg_cost" || @ == "opening_unit_cost" || @ == "harga_setor" || @ == "consignment_cost" || @ == "supplier_cost" || @ == "private_key" || @ == "x25519_priv" || @ == "mlkem768_priv")'
+      '$.** ? (@.type() == "object").keyvalue() ? (@.key == "unit_cost" || @.key == "avg_cost" || @.key == "opening_unit_cost" || @.key == "harga_setor" || @.key == "consignment_cost" || @.key == "supplier_cost" || @.key == "private_key" || @.key == "x25519_priv" || @.key == "mlkem768_priv")'
     )
   );
 
