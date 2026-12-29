@@ -7,7 +7,8 @@
 //! - `ata-karantina lewati --tenant-id <uuid> --device-id <uuid> --seq <n> \
 //!     --operator <nama/id> --approved-by <uuid> --approval-note <teks> \
 //!     --skip-reason <teks> [--rantai-putus] [--izinkan-lewat-fk-produk] \
-//!     [--izinkan-lewat-session-open]`
+//!     [--izinkan-lewat-session-open] [--izinkan-lewat-byte-rusak] [--ya]`
+//!   (tanpa `--ya`, hanya menampilkan pratinjau tanpa menulis ke database)
 //! - `ata-karantina tindak-lanjut lihat --tenant-id <uuid> --device-id <uuid> --seq <n>`
 //! - `ata-karantina tindak-lanjut tambah --tenant-id <uuid> --device-id <uuid> --seq <n> \
 //!     --status <status> [--amount-rupiah <n>] --note <teks> \
@@ -19,7 +20,7 @@
 
 use ata_server::karantina::{
     ParameterLewati, ParameterSelesaikanReviewSesi, ParameterTindakLanjut, StatusTindakLanjut,
-    daftar_karantina, daftar_review_sesi, daftar_tindak_lanjut, lewati_karantina,
+    daftar_karantina, daftar_review_sesi, daftar_tindak_lanjut, lewati_karantina, pratinjau_lewati,
     selesaikan_review_sesi, tambah_tindak_lanjut,
 };
 use ata_server::store::StorePg;
@@ -135,6 +136,8 @@ async fn jalankan() -> Result<(), String> {
             let mut chain_broken = false;
             let mut izinkan_fk = false;
             let mut izinkan_open = false;
+            let mut izinkan_byte_rusak = false;
+            let mut konfirmasi_ya = false;
 
             while let Some(flag) = args.next() {
                 match flag.as_str() {
@@ -165,31 +168,54 @@ async fn jalankan() -> Result<(), String> {
                     "--rantai-putus" => chain_broken = true,
                     "--izinkan-lewat-fk-produk" => izinkan_fk = true,
                     "--izinkan-lewat-session-open" => izinkan_open = true,
+                    "--izinkan-lewat-byte-rusak" => izinkan_byte_rusak = true,
+                    "--ya" => konfirmasi_ya = true,
                     lain => return Err(format!("flag tidak dikenal: {lain}")),
                 }
             }
 
-            let hasil = lewati_karantina(
-                &store,
-                ParameterLewati {
-                    tenant_id: tenant_id.ok_or_else(|| "--tenant-id wajib diisi".to_owned())?,
-                    device_id: device_id.ok_or_else(|| "--device-id wajib diisi".to_owned())?,
-                    device_seq: seq.ok_or_else(|| "--seq wajib diisi".to_owned())?,
-                    executed_by_operator: operator
-                        .ok_or_else(|| "--operator wajib diisi".to_owned())?,
-                    approved_by: approved_by
-                        .ok_or_else(|| "--approved-by wajib diisi".to_owned())?,
-                    approval_note: approval_note
-                        .ok_or_else(|| "--approval-note wajib diisi".to_owned())?,
-                    skip_reason: skip_reason
-                        .ok_or_else(|| "--skip-reason wajib diisi".to_owned())?,
-                    chain_broken,
-                    izinkan_lewat_fk_produk: izinkan_fk,
-                    izinkan_lewat_session_open: izinkan_open,
-                },
-            )
-            .await
-            .map_err(|e| e.to_string())?;
+            let param = ParameterLewati {
+                tenant_id: tenant_id.ok_or_else(|| "--tenant-id wajib diisi".to_owned())?,
+                device_id: device_id.ok_or_else(|| "--device-id wajib diisi".to_owned())?,
+                device_seq: seq.ok_or_else(|| "--seq wajib diisi".to_owned())?,
+                executed_by_operator: operator
+                    .ok_or_else(|| "--operator wajib diisi".to_owned())?,
+                approved_by: approved_by.ok_or_else(|| "--approved-by wajib diisi".to_owned())?,
+                approval_note: approval_note
+                    .ok_or_else(|| "--approval-note wajib diisi".to_owned())?,
+                skip_reason: skip_reason.ok_or_else(|| "--skip-reason wajib diisi".to_owned())?,
+                chain_broken,
+                izinkan_lewat_fk_produk: izinkan_fk,
+                izinkan_lewat_session_open: izinkan_open,
+                izinkan_lewat_byte_rusak: izinkan_byte_rusak,
+            };
+
+            if !konfirmasi_ya {
+                let pratinjau = pratinjau_lewati(&store, &param)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                println!("PRATINJAU (belum ada data yang ditulis ke database):");
+                println!("  toko={}", pratinjau.tenant_id);
+                println!("  perangkat={}", pratinjau.device_id);
+                println!("  seq={}", pratinjau.device_seq);
+                println!("  jenis={}", pratinjau.jenis_perintah);
+                println!("  rupiah={}", pratinjau.keterangan_uang);
+                println!("  alasan_karantina={}", pratinjau.reason);
+                println!("  alasan_lewati={}", pratinjau.skip_reason);
+                println!("  operator={}", pratinjau.executed_by_operator);
+                println!("  approved_by={}", pratinjau.approved_by);
+                println!("  approval_note={}", pratinjau.approval_note);
+                println!("  chain_broken={}", pratinjau.chain_broken);
+                if let Some(p) = pratinjau.peringatan {
+                    eprintln!("{p}");
+                }
+                println!("Jalankan ulang perintah yang sama dengan flag --ya untuk menerapkan.");
+                return Ok(());
+            }
+
+            let hasil = lewati_karantina(&store, param)
+                .await
+                .map_err(|e| e.to_string())?;
 
             println!(
                 "Karantina dilewati: device={} seq={} last_seq_baru={} jenis={} {} chain_broken={}",

@@ -571,6 +571,7 @@ async fn alur_utama_antrean_hp_lanjut_dan_rekonsiliasi_uang() {
             chain_broken: false,
             izinkan_lewat_fk_produk: false,
             izinkan_lewat_session_open: false,
+            izinkan_lewat_byte_rusak: false,
         },
     )
     .await
@@ -684,6 +685,7 @@ async fn tolak_bawaan_fk_produk_dan_session_open_serta_izin_operator() {
             chain_broken: false,
             izinkan_lewat_fk_produk: false,
             izinkan_lewat_session_open: true,
+            izinkan_lewat_byte_rusak: false,
         },
     )
     .await
@@ -704,6 +706,7 @@ async fn tolak_bawaan_fk_produk_dan_session_open_serta_izin_operator() {
             chain_broken: false,
             izinkan_lewat_fk_produk: false,
             izinkan_lewat_session_open: true,
+            izinkan_lewat_byte_rusak: false,
         },
     )
     .await
@@ -724,6 +727,7 @@ async fn tolak_bawaan_fk_produk_dan_session_open_serta_izin_operator() {
             chain_broken: false,
             izinkan_lewat_fk_produk: false,
             izinkan_lewat_session_open: false,
+            izinkan_lewat_byte_rusak: false,
         },
     )
     .await
@@ -744,6 +748,7 @@ async fn tolak_bawaan_fk_produk_dan_session_open_serta_izin_operator() {
             chain_broken: false,
             izinkan_lewat_fk_produk: false,
             izinkan_lewat_session_open: true,
+            izinkan_lewat_byte_rusak: false,
         },
     )
     .await
@@ -792,6 +797,7 @@ async fn tolak_bawaan_fk_produk_dan_session_open_serta_izin_operator() {
             chain_broken: false,
             izinkan_lewat_fk_produk: false,
             izinkan_lewat_session_open: false,
+            izinkan_lewat_byte_rusak: false,
         },
     )
     .await
@@ -852,6 +858,7 @@ async fn chain_broken_hash_karantina_basi_paralel_dan_isolasi_tenant() {
             chain_broken: true,
             izinkan_lewat_fk_produk: false,
             izinkan_lewat_session_open: false,
+            izinkan_lewat_byte_rusak: false,
         },
     )
     .await
@@ -872,6 +879,7 @@ async fn chain_broken_hash_karantina_basi_paralel_dan_isolasi_tenant() {
         chain_broken: true,
         izinkan_lewat_fk_produk: false,
         izinkan_lewat_session_open: false,
+        izinkan_lewat_byte_rusak: false,
     };
     let p_clone = param.clone();
     let (h1, h2) = tokio::join!(lewati_karantina(&s1, param), lewati_karantina(&s2, p_clone));
@@ -1108,6 +1116,233 @@ async fn pencabutan_akun_dengan_sync_change_log_menolak_login_hp_setelah_unduh_u
         login_setelah.is_err(),
         "akun yang dicabut harus ditolak login di HP setelah unduh ulang"
     );
+
+    srv.handle.shutdown();
+}
+
+#[tokio::test]
+async fn byte_rusak_ditolak_bawaan_dan_hanya_owner_dengan_flag_khusus() {
+    let srv = jalankan_server_uji().await;
+    let fx = siapkan_fixture(&srv.admin, "byterusak").await;
+    let declared_hash = [9u8; 32];
+    let payload_rusak: &[u8] = b"\x00\x01\xff";
+
+    srv.admin
+        .execute(
+            "INSERT INTO quarantined_command \
+             (tenant_id, device_id, device_seq, payload, declared_hash, reason) \
+             VALUES ($1, $2, 1, $3, $4, 'PAYLOAD_CORRUPT')",
+            &[
+                &fx.tenant_id,
+                &fx.device_id,
+                &payload_rusak,
+                &declared_hash.as_slice(),
+            ],
+        )
+        .await
+        .expect("insert karantina byte rusak");
+
+    // 1) Ditolak secara bawaan tanpa flag --izinkan-lewat-byte-rusak.
+    let err_bawaan = lewati_karantina(
+        &srv.store,
+        ParameterLewati {
+            tenant_id: fx.tenant_id,
+            device_id: fx.device_id,
+            device_seq: 1,
+            executed_by_operator: "budi.ops@ata".to_owned(),
+            approved_by: fx.owner_id,
+            approval_note: "WA 2026-12-29 11:00 WIB".to_owned(),
+            skip_reason: "payload tidak terbaca".to_owned(),
+            chain_broken: true,
+            izinkan_lewat_fk_produk: false,
+            izinkan_lewat_session_open: false,
+            izinkan_lewat_byte_rusak: false,
+        },
+    )
+    .await
+    .expect_err("byte rusak wajib ditolak secara bawaan");
+    assert!(matches!(err_bawaan, ErrorKarantina::DitolakBawaan(_)));
+
+    // 2) Manager tidak boleh memaksa flag --izinkan-lewat-byte-rusak.
+    let err_mgr = lewati_karantina(
+        &srv.store,
+        ParameterLewati {
+            tenant_id: fx.tenant_id,
+            device_id: fx.device_id,
+            device_seq: 1,
+            executed_by_operator: "budi.ops@ata".to_owned(),
+            approved_by: fx.manager_id,
+            approval_note: "WA 2026-12-29 11:05 WIB".to_owned(),
+            skip_reason: "payload tidak terbaca".to_owned(),
+            chain_broken: true,
+            izinkan_lewat_fk_produk: false,
+            izinkan_lewat_session_open: false,
+            izinkan_lewat_byte_rusak: true,
+        },
+    )
+    .await
+    .expect_err("manager tidak boleh memaksa byte rusak");
+    assert!(matches!(err_mgr, ErrorKarantina::TidakBerhak(_)));
+
+    // 3) Owner dengan flag khusus berhasil melewati.
+    let hasil = lewati_karantina(
+        &srv.store,
+        ParameterLewati {
+            tenant_id: fx.tenant_id,
+            device_id: fx.device_id,
+            device_seq: 1,
+            executed_by_operator: "budi.ops@ata".to_owned(),
+            approved_by: fx.owner_id,
+            approval_note: "WA 2026-12-29 11:10 WIB".to_owned(),
+            skip_reason: "payload rusak dikonfirmasi dari struk fisik".to_owned(),
+            chain_broken: true,
+            izinkan_lewat_fk_produk: false,
+            izinkan_lewat_session_open: false,
+            izinkan_lewat_byte_rusak: true,
+        },
+    )
+    .await
+    .expect("owner dengan flag khusus harus berhasil");
+    assert_eq!(hasil.last_seq_baru, 1);
+    assert!(hasil.chain_broken);
+    assert!(hasil.peringatan.is_some());
+
+    srv.handle.shutdown();
+}
+
+#[tokio::test]
+async fn cli_ata_karantina_pratinjau_tanpa_ya_dan_eksekusi_dengan_ya() {
+    let srv = jalankan_server_uji().await;
+    let fx = siapkan_fixture(&srv.admin, "clibin").await;
+    let tgl = 20_261_229;
+    let sid = Uuid::now_v7();
+
+    let p1 = cmd_buka_sesi(
+        &fx,
+        1,
+        sid,
+        tgl,
+        0,
+        hash_awal(fx.tenant_id.as_bytes(), fx.device_id.as_bytes()),
+    );
+    let (st, _) = kirim_cmd(&srv, &p1).await;
+    assert_eq!(st, StatusCode::OK);
+
+    let p2 = cmd_jual(&fx, 2, sid, tgl, -25_000, "CLI-BAD-1", p1.hash);
+    let (st, b2) = kirim_cmd(&srv, &p2).await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(b2.status, StatusBalasan::Quarantined);
+
+    let app_url = env::var("ATA_TEST_APP_URL").expect("ATA_TEST_APP_URL wajib diset");
+    let bin = env!("CARGO_BIN_EXE_ata-karantina");
+    let tid = fx.tenant_id.to_string();
+    let did = fx.device_id.to_string();
+    let oid = fx.owner_id.to_string();
+
+    // 1) Jalankan tanpa --ya -> hanya pratinjau, DB tidak berubah!
+    let out_prev = std::process::Command::new(bin)
+        .env("ATA_DATABASE_URL", &app_url)
+        .args([
+            "lewati",
+            "--tenant-id",
+            &tid,
+            "--device-id",
+            &did,
+            "--seq",
+            "2",
+            "--operator",
+            "sari.ops@ata",
+            "--approved-by",
+            &oid,
+            "--approval-note",
+            "WhatsApp 2026-12-29 12:00 WIB",
+            "--skip-reason",
+            "nominal negatif rusak uji CLI",
+        ])
+        .output()
+        .expect("jalankan binary ata-karantina pratinjau");
+    assert!(
+        out_prev.status.success(),
+        "pratinjau gagal: stderr={}",
+        String::from_utf8_lossy(&out_prev.stderr)
+    );
+    let stdout_prev = String::from_utf8_lossy(&out_prev.stdout);
+    assert!(stdout_prev.contains("PRATINJAU"));
+    assert!(stdout_prev.contains(&tid));
+    assert!(stdout_prev.contains(&did));
+    assert!(stdout_prev.contains("seq=2"));
+    assert!(stdout_prev.contains("SALE_COMPLETE"));
+    assert!(stdout_prev.contains("-25000"));
+    assert!(stdout_prev.contains("nominal negatif rusak uji CLI"));
+
+    let (skipped_null, last_seq_before): (bool, i64) = {
+        let r = srv
+            .admin
+            .query_one(
+                "SELECT (q.skipped_at IS NULL), d.last_seq \
+                 FROM quarantined_command q \
+                 JOIN device d ON d.tenant_id = q.tenant_id AND d.device_id = q.device_id \
+                 WHERE q.tenant_id = $1 AND q.device_id = $2 AND q.device_seq = 2",
+                &[&fx.tenant_id, &fx.device_id],
+            )
+            .await
+            .expect("cek DB setelah pratinjau");
+        (r.get(0), r.get(1))
+    };
+    assert!(
+        skipped_null,
+        "pratinjau tanpa --ya tidak boleh menulis skipped_at"
+    );
+    assert_eq!(
+        last_seq_before, 1,
+        "pratinjau tanpa --ya tidak boleh memajukan last_seq"
+    );
+
+    // 2) Jalankan dengan --ya -> menulis tombstone dan memajukan device.last_seq!
+    let out_ya = std::process::Command::new(bin)
+        .env("ATA_DATABASE_URL", &app_url)
+        .args([
+            "lewati",
+            "--tenant-id",
+            &tid,
+            "--device-id",
+            &did,
+            "--seq",
+            "2",
+            "--operator",
+            "sari.ops@ata",
+            "--approved-by",
+            &oid,
+            "--approval-note",
+            "WhatsApp 2026-12-29 12:00 WIB",
+            "--skip-reason",
+            "nominal negatif rusak uji CLI",
+            "--ya",
+        ])
+        .output()
+        .expect("jalankan binary ata-karantina dengan --ya");
+    assert!(
+        out_ya.status.success(),
+        "eksekusi --ya gagal: stderr={}",
+        String::from_utf8_lossy(&out_ya.stderr)
+    );
+
+    let (skipped_after, last_seq_after): (bool, i64) = {
+        let r = srv
+            .admin
+            .query_one(
+                "SELECT (q.skipped_at IS NOT NULL), d.last_seq \
+                 FROM quarantined_command q \
+                 JOIN device d ON d.tenant_id = q.tenant_id AND d.device_id = q.device_id \
+                 WHERE q.tenant_id = $1 AND q.device_id = $2 AND q.device_seq = 2",
+                &[&fx.tenant_id, &fx.device_id],
+            )
+            .await
+            .expect("cek DB setelah --ya");
+        (r.get(0), r.get(1))
+    };
+    assert!(skipped_after, "--ya wajib mengisi skipped_at");
+    assert_eq!(last_seq_after, 2, "--ya wajib memajukan last_seq ke 2");
 
     srv.handle.shutdown();
 }

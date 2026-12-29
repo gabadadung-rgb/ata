@@ -89,5 +89,9 @@ required-features = ["pg-tests"]
 name = "unduh_restore_e2e_pg"
 required-features = ["pg-tests"]
 
+[[test]]
+name = "karantina_operator_pg"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true

@@ -97,6 +97,25 @@ pub struct ParameterLewati {
     pub chain_broken: bool,
     pub izinkan_lewat_fk_produk: bool,
     pub izinkan_lewat_session_open: bool,
+    pub izinkan_lewat_byte_rusak: bool,
+}
+
+/// Hasil pratinjau `lewati` tanpa menulis perubahan apa pun ke database.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PratinjauLewati {
+    pub tenant_id: Uuid,
+    pub device_id: Uuid,
+    pub device_seq: i64,
+    pub reason: String,
+    pub jenis_perintah: String,
+    pub nominal_utama: Option<i64>,
+    pub keterangan_uang: String,
+    pub chain_broken: bool,
+    pub executed_by_operator: String,
+    pub approved_by: Uuid,
+    pub approval_note: String,
+    pub skip_reason: String,
+    pub peringatan: Option<String>,
 }
 
 /// Ringkasan hasil `lewati_karantina`.
@@ -564,38 +583,7 @@ pub async fn lewati_karantina(
     }
 
     let ringkasan = urai_ringkasan_uang(&payload);
-
-    // 1) Tolak secara bawaan untuk FK_PRODUCT_NOT_FOUND.
-    if reason.contains("FK_PRODUCT_NOT_FOUND") {
-        if !param.izinkan_lewat_fk_produk {
-            return Err(ErrorKarantina::DitolakBawaan(
-                "FK_PRODUCT_NOT_FOUND ditolak secara bawaan: pulihkan product_id yang hilang (setel active = 0 jika sudah tidak dijual) sesuai runbook restore-server.md. Hanya boleh dipaksa dengan flag --izinkan-lewat-fk-produk dan persetujuan owner.".to_owned(),
-            ));
-        }
-        if peran != PeranPenyetuju::Owner {
-            return Err(ErrorKarantina::TidakBerhak(
-                "memaksa melewati FK_PRODUCT_NOT_FOUND hanya boleh disetujui oleh owner".to_owned(),
-            ));
-        }
-    }
-
-    // 2) Tolak secara bawaan untuk SESSION_OPEN.
-    let mut peringatan = None;
-    if ringkasan.apakah_session_open {
-        if !param.izinkan_lewat_session_open {
-            return Err(ErrorKarantina::DitolakBawaan(
-                "SESSION_OPEN ditolak secara bawaan karena semua SALE_COMPLETE, CASH_MOVE, dan SESSION_CLOSE sesudahnya pada session_id ini akan ikut tertahan FK_SESSION_NOT_FOUND. Hanya boleh dipaksa dengan flag --izinkan-lewat-session-open dan persetujuan owner.".to_owned(),
-            ));
-        }
-        if peran != PeranPenyetuju::Owner {
-            return Err(ErrorKarantina::TidakBerhak(
-                "memaksa melewati SESSION_OPEN hanya boleh disetujui oleh owner".to_owned(),
-            ));
-        }
-        peringatan = Some(
-            "PERINGATAN: SESSION_OPEN dilewati; baris cash_session tidak dibuat sehingga transaksi sesudahnya pada session_id ini berisiko tertahan FK_SESSION_NOT_FOUND.".to_owned(),
-        );
-    }
+    let peringatan = validasi_batas_lewati(&param, peran, &reason, &ringkasan)?;
 
     let Some(hash_bytes) = declared_hash else {
         return Err(ErrorKarantina::MasukanTidakValid(
@@ -663,6 +651,181 @@ pub async fn lewati_karantina(
         nominal_utama: ringkasan.nominal_utama,
         keterangan_uang: ringkasan.keterangan,
         chain_broken: param.chain_broken,
+        peringatan,
+    })
+}
+
+fn validasi_batas_lewati(
+    param: &ParameterLewati,
+    peran: PeranPenyetuju,
+    reason: &str,
+    ringkasan: &RingkasanUangPerintah,
+) -> Result<Option<String>, ErrorKarantina> {
+    // 1) Tolak secara bawaan untuk FK_PRODUCT_NOT_FOUND.
+    if reason.contains("FK_PRODUCT_NOT_FOUND") {
+        if !param.izinkan_lewat_fk_produk {
+            return Err(ErrorKarantina::DitolakBawaan(
+                "FK_PRODUCT_NOT_FOUND ditolak secara bawaan: pulihkan product_id yang hilang (setel active = 0 jika sudah tidak dijual) sesuai runbook restore-server.md. Hanya boleh dipaksa dengan flag --izinkan-lewat-fk-produk dan persetujuan owner.".to_owned(),
+            ));
+        }
+        if peran != PeranPenyetuju::Owner {
+            return Err(ErrorKarantina::TidakBerhak(
+                "memaksa melewati FK_PRODUCT_NOT_FOUND hanya boleh disetujui oleh owner".to_owned(),
+            ));
+        }
+    }
+
+    // 2) Tolak secara bawaan untuk byte yang tidak bisa dibaca.
+    if ringkasan.byte_rusak {
+        if !param.izinkan_lewat_byte_rusak {
+            return Err(ErrorKarantina::DitolakBawaan(
+                "byte payload karantina tidak bisa dibaca sehingga nominal uang tidak diketahui; ditolak secara bawaan. Hanya boleh dipaksa dengan flag --izinkan-lewat-byte-rusak dan persetujuan owner.".to_owned(),
+            ));
+        }
+        if peran != PeranPenyetuju::Owner {
+            return Err(ErrorKarantina::TidakBerhak(
+                "memaksa melewati perintah dengan byte rusak hanya boleh disetujui oleh owner"
+                    .to_owned(),
+            ));
+        }
+    }
+
+    // 3) Tolak secara bawaan untuk SESSION_OPEN.
+    if ringkasan.apakah_session_open {
+        if !param.izinkan_lewat_session_open {
+            return Err(ErrorKarantina::DitolakBawaan(
+                "SESSION_OPEN ditolak secara bawaan karena semua SALE_COMPLETE, CASH_MOVE, dan SESSION_CLOSE sesudahnya pada session_id ini akan ikut tertahan FK_SESSION_NOT_FOUND. Hanya boleh dipaksa dengan flag --izinkan-lewat-session-open dan persetujuan owner.".to_owned(),
+            ));
+        }
+        if peran != PeranPenyetuju::Owner {
+            return Err(ErrorKarantina::TidakBerhak(
+                "memaksa melewati SESSION_OPEN hanya boleh disetujui oleh owner".to_owned(),
+            ));
+        }
+        return Ok(Some(
+            "PERINGATAN: SESSION_OPEN dilewati; baris cash_session tidak dibuat sehingga transaksi sesudahnya pada session_id ini berisiko tertahan FK_SESSION_NOT_FOUND.".to_owned(),
+        ));
+    }
+
+    if ringkasan.byte_rusak {
+        return Ok(Some(
+            "PERINGATAN: byte payload tidak bisa dibaca; periksa catatan fisik/struk sebelum menindaklanjuti uang.".to_owned(),
+        ));
+    }
+
+    Ok(None)
+}
+
+/// Memvalidasi dan menampilkan pratinjau `lewati` **tanpa menulis apa pun** ke database.
+pub async fn pratinjau_lewati(
+    store: &StorePg,
+    param: &ParameterLewati,
+) -> Result<PratinjauLewati, ErrorKarantina> {
+    if param.device_seq < 1 {
+        return Err(ErrorKarantina::MasukanTidakValid(
+            "device_seq wajib >= 1".to_owned(),
+        ));
+    }
+    let operator = wajib_tidak_kosong("executed_by_operator", &param.executed_by_operator)?;
+    let approval_note = wajib_tidak_kosong("approval_note", &param.approval_note)?;
+    let skip_reason = wajib_tidak_kosong("skip_reason", &param.skip_reason)?;
+
+    let mut client = store
+        .pool()
+        .get()
+        .await
+        .map_err(|e| ErrorKarantina::Database(format!("gagal mengambil koneksi pool: {e}")))?;
+    let tx = client
+        .transaction()
+        .await
+        .map_err(|e| ErrorKarantina::Database(format!("gagal memulai transaksi: {e}")))?;
+    set_tenant(&tx, param.tenant_id).await?;
+
+    let peran = validasi_penyetuju(&tx, param.tenant_id, param.approved_by).await?;
+
+    let dev_row = tx
+        .query_opt(
+            "SELECT last_seq FROM device WHERE tenant_id = $1 AND device_id = $2",
+            &[&param.tenant_id, &param.device_id],
+        )
+        .await
+        .map_err(|e| ErrorKarantina::Database(format!("gagal membaca device: {e}")))?;
+    let Some(dev) = dev_row else {
+        return Err(ErrorKarantina::TidakDitemukan(format!(
+            "perangkat {} tidak ditemukan di toko {}",
+            param.device_id, param.tenant_id
+        )));
+    };
+    let last_seq: i64 = dev.get(0);
+
+    let q_row = tx
+        .query_opt(
+            "SELECT payload, declared_hash, reason, (skipped_at IS NOT NULL) \
+             FROM quarantined_command \
+             WHERE tenant_id = $1 AND device_id = $2 AND device_seq = $3",
+            &[&param.tenant_id, &param.device_id, &param.device_seq],
+        )
+        .await
+        .map_err(|e| ErrorKarantina::Database(format!("gagal membaca quarantined_command: {e}")))?;
+    let Some(q) = q_row else {
+        return Err(ErrorKarantina::TidakDitemukan(format!(
+            "baris karantina ({}, seq={}) tidak ditemukan di toko {}",
+            param.device_id, param.device_seq, param.tenant_id
+        )));
+    };
+
+    let payload: Vec<u8> = q.get(0);
+    let declared_hash: Option<Vec<u8>> = q.get(1);
+    let reason: String = q.get(2);
+    let sudah_dilewati: bool = q.get(3);
+
+    if sudah_dilewati {
+        return Err(ErrorKarantina::SudahSelesai(format!(
+            "karantina ({}, seq={}) sudah pernah dilewati",
+            param.device_id, param.device_seq
+        )));
+    }
+
+    let diharapkan = last_seq.saturating_add(1);
+    if param.device_seq != diharapkan {
+        return Err(ErrorKarantina::UrutanTidakCocok(format!(
+            "hanya boleh melewati nomor urut berikutnya (device.last_seq={last_seq}, diharapkan seq={diharapkan}, diminta seq={})",
+            param.device_seq
+        )));
+    }
+
+    let ringkasan = urai_ringkasan_uang(&payload);
+    let peringatan = validasi_batas_lewati(param, peran, &reason, &ringkasan)?;
+
+    let Some(hash_bytes) = declared_hash else {
+        return Err(ErrorKarantina::MasukanTidakValid(
+            "declared_hash kosong pada baris karantina; tidak dapat memajukan rantai perangkat"
+                .to_owned(),
+        ));
+    };
+    if hash_bytes.len() != PANJANG_HASH {
+        return Err(ErrorKarantina::MasukanTidakValid(format!(
+            "panjang declared_hash bukan {PANJANG_HASH} byte"
+        )));
+    }
+
+    tx.rollback()
+        .await
+        .map_err(|e| ErrorKarantina::Database(format!("gagal menutup transaksi pratinjau: {e}")))?;
+
+    Ok(PratinjauLewati {
+        tenant_id: param.tenant_id,
+        device_id: param.device_id,
+        device_seq: param.device_seq,
+        reason,
+        jenis_perintah: ringkasan.jenis_perintah,
+        nominal_utama: ringkasan.nominal_utama,
+        keterangan_uang: ringkasan.keterangan,
+        chain_broken: param.chain_broken,
+        executed_by_operator: operator,
+        approved_by: param.approved_by,
+        approval_note,
+        skip_reason,
         peringatan,
     })
 }
