@@ -67,18 +67,18 @@ Perintah 2.2–2.5: "Buat layar ini saja. UI tidak boleh menghitung apa pun." Ce
 
 ## Fase 4B: Otak akuntansi
 - [x] **4B.1 Buku besar.** Perintah: "Terapkan skema akuntansi bagian 6 sebagai migrasi, dengan bagan akun awal dan pembuatan periode." Cek: jurnal timpang, ganda, atau ke periode tertutup ditolak. *(Dibuat di modul sendiri sesuai `ADR-0037`. Selesai di PR #68, merge `214d45c`: `ADR-0038`, migrasi `0012_buku_besar.sql`, modul `crates/ata-server/src/akuntansi/`, 13 akun awal + 2 periode bulanan terbuka otomatis di `ata-bootstrap-toko`, trigger `period_update_guard` + `GRANT UPDATE (closed_at)`, tes `buku_besar_pg` / `buku_besar_periode_pg` / `buku_besar_bootstrap_pg` lolos, dan 8/8 CI hijau. **Catatan:** toko lama perlu menjalankan perintah operator `ata-siapkan-buku-besar --tenant-id <uuid>` dengan peran non-admin `ata_app`.)*
-- [ ] **4B.2a Jurnal otomatis untuk kejadian yang sudah ada.** Buat pekerja yang membaca `outbox` dan menerbitkan jurnal untuk perintah yang sudah tersedia di kode saat ini: **stok awal** (`opening_stock`), **modal awal laci** (`opening_float`), **penjualan tunai termasuk potongan penjualan** (`sale`, `4120 Potongan Penjualan`), **harga pokok penjualan** (`sale_cogs`), **kas masuk/keluar kategori lama** (termasuk `LAINNYA` → `5210` sesuai `ADR-0038`), **selisih kas tutup kasir**, dan **setoran tutup kasir**. Periode bulan berjalan dibuat otomatis secara idempoten.
-  - **Cek:** diulang dua kali, jurnal tetap satu; jurnal stok awal dan potongan penjualan seimbang; kiriman ke periode tertutup dibukukan di periode terbuka dengan `source_date` asli.
-  - **Ketergantungan:** `4B.1` selesai.
-  - **Status RFC/ADR:** `ADR-0038` (Disetujui); `RFC-0020` (Usulan — aturan `source_id` dan kiriman terlambat perlu dikunci sebelum kode).
+- [ ] **4B.2a Jurnal otomatis untuk kejadian yang sudah ada (tanpa `sale_cogs`).** Buat pekerja yang membaca `outbox` (memakai JOIN di pekerja tanpa mengubah penulis `outbox` lama) dan menerbitkan jurnal untuk: **stok awal** (`opening_stock`), **modal awal laci** (`opening_float`), **penjualan tunai/non-tunai termasuk potongan penjualan** (`sale`, `4120 Potongan Penjualan`), **kas masuk/keluar kategori lama** (termasuk `LAINNYA` → `5210` sesuai `ADR-0038`), **selisih kas tutup kasir**, dan **setoran tutup kasir**. Dilengkapi **antrean periksa dan ulang otomatis** (*retry* backoff lalu `needs_review`). **`sale_cogs` (HPP) ditunda ke `4B.3`.**
+  - **Cek:** diulang dua kali, jurnal tetap satu; jurnal stok awal dan potongan penjualan seimbang; gagal satu kejadian tidak menghentikan antrean lain dan masuk antrean periksa; kiriman ke periode tertutup dibukukan di periode terbuka dengan `source_date` asli.
+  - **Ketergantungan:** `4B.1` selesai, `RFC-0024` disetujui pemilik.
+  - **Status RFC/ADR:** `ADR-0038` (Disetujui); `RFC-0024` (Usulan — tunggu persetujuan sebelum kode).
 - [ ] **4B.2b Jurnal otomatis untuk perintah baru.** Tambah pemetaan jurnal untuk seluruh perintah baru dari `4C`–`4G`: terima barang (`lunas`/`tempo`/`bonus Rp 0`), pelunasan pemasok, koreksi harga beli terlambat (`cost_adjust` / `COST_CORRECT`), batal antrean (`QUEUE_ITEM_CANCEL`), konsinyasi (termasuk `prive` & hilang titipan), layanan agen & `AGENT_VOID`, kasbon & cicilan, verifikasi non-tunai & MDR, `SALE_VOID = 9`, dan **retur `SALE_RETURN = 8`**.
   - **Cek:** setiap jenis perintah punya tes debit = kredit; diulang dua kali jurnal tetap satu; `SALE_VOID` dan `AGENT_VOID` hanya membalik jurnal yang masih aktif; `cost_adjust` untuk periode tertutup tidak membuka periode lama.
   - **Ketergantungan:** `4B.2a`, `4C`–`4G`, dan skema retur disetujui.
-  - **Status RFC/ADR:** `RFC-0020`, `RFC-0021`, `RFC-0023` (Usulan — butuh ADR sebelum dikerjakan).
-- [ ] **4B.3 Harga pokok** (akuntansi bagian 4). Rata-rata bergerak 4 angka desimal (`i128`), termasuk penanganan stok minus, sisa pembulatan saat stok nol, dan `"modal belum diisi"`.
-  - **Cek:** tes hitungan stok minus, sisa pembulatan, modal kosong, dan 5 kasus harga beli terlambat (`RFC-0020`).
+  - **Status RFC/ADR:** `RFC-0020`, `RFC-0021`, `RFC-0023` (Usulan/Disetujui — butuh ADR sebelum dikerjakan).
+- [ ] **4B.3 Harga pokok (`sale_cogs`)** (akuntansi bagian 4). Rata-rata bergerak 4 angka desimal (`i128`), termasuk penanganan stok minus, sisa pembulatan saat stok nol, `"modal belum diisi"`, serta **backfill jurnal `sale_cogs` idempoten untuk penjualan lama dari `4B.2a`** (lihat `RFC-0024` bagian 5).
+  - **Cek:** tes hitungan stok minus, sisa pembulatan, modal kosong, 5 kasus harga beli terlambat (`RFC-0020`), dan *backfill* penjualan lama tanpa mengubah jurnal `sale` lama.
   - **Ketergantungan:** `4B.2a` (dan `4E` untuk `COST_CORRECT`).
-  - **Status RFC/ADR:** `RFC-0020` (Usulan), `ADR-0001` (Disetujui).
+  - **Status RFC/ADR:** `RFC-0020`, `RFC-0024` (Usulan), `ADR-0001` (Disetujui).
 - [ ] **4B.4 Laporan dan tutup bulan.** Laba rugi (pemisahan margin dagang, komisi titipan, jasa agen, beban operasional, gaji, non-operasional/sosial), posisi keuangan, neraca saldo, ekspor CSV, dan tutup periode lewat alat server.
   - **Cek:** aset = utang + modal + laba berjalan; `Prive` dan `Pindah Kas` tidak mengurangi Laba Rugi.
   - **Ketergantungan:** `4B.2a`, `4B.3` (dilengkapi ulang setelah `4B.2b`).
