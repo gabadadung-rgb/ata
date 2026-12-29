@@ -73,13 +73,17 @@ async fn set_tenant(client: &Client, tenant_id: Uuid) -> Result<(), String> {
     Ok(())
 }
 
-fn buat_kunci_bertanda(seed_id: u8) -> Result<(Uuid, KunciPublikServerBertanda), String> {
+fn buat_kunci_bertanda(
+    tenant_id: Uuid,
+    alg_suite: u32,
+    seed_id: u8,
+) -> Result<(Uuid, KunciPublikServerBertanda), String> {
     let key_id_bytes = [seed_id; 16];
     let (pub_k, _priv_k) =
         KunciPrivatServer::buat_pasangan(key_id_bytes).map_err(|e| e.to_string())?;
     let seed_sig = [seed_id.wrapping_add(10); 32];
-    let (bertanda, _vk) =
-        tandatangani_kunci_publik_ed25519(pub_k, &seed_sig).map_err(|e| e.to_string())?;
+    let (bertanda, _vk) = tandatangani_kunci_publik_ed25519(tenant_id, alg_suite, pub_k, &seed_sig)
+        .map_err(|e| e.to_string())?;
     Ok((Uuid::from_bytes(key_id_bytes), bertanda))
 }
 
@@ -92,7 +96,7 @@ async fn rls_lintas_tenant_dan_tanpa_tenant_id_gagal() -> Result<(), String> {
 
     let tenant_a = buat_tenant(&admin, "Toko A Enc").await?;
     let tenant_b = buat_tenant(&admin, "Toko B Enc").await?;
-    let (key_a, bertanda_a) = buat_kunci_bertanda(0xA1)?;
+    let (key_a, bertanda_a) = buat_kunci_bertanda(tenant_a, 1, 0xA1)?;
 
     // Tanpa app.tenant_id -> SELECT dan INSERT wajib gagal (fail-closed).
     assert!(
@@ -130,7 +134,7 @@ async fn rls_lintas_tenant_dan_tanpa_tenant_id_gagal() -> Result<(), String> {
     // Tenant B mencoba INSERT kunci untuk tenant C yang BELUM punya kunci aktif.
     // Error wajib berasal dari RLS (SQLSTATE 42501), bukan dari unique index kunci aktif.
     let tenant_c = buat_tenant(&admin, "Toko C Tanpa Kunci").await?;
-    let (key_c, bertanda_c) = buat_kunci_bertanda(0xA2)?;
+    let (key_c, bertanda_c) = buat_kunci_bertanda(tenant_c, 1, 0xA2)?;
     let res_b_ke_c = app_b
         .execute(
             "INSERT INTO server_encryption_key \
@@ -166,8 +170,8 @@ async fn satu_kunci_aktif_transisi_status_ubah_isi_dan_delete_ditolak() -> Resul
     let tenant = buat_tenant(&admin, "Toko Rotasi Enc").await?;
     set_tenant(&app, tenant).await?;
 
-    let (key_1, bertanda_1) = buat_kunci_bertanda(0xB1)?;
-    let (key_2, bertanda_2) = buat_kunci_bertanda(0xB2)?;
+    let (key_1, bertanda_1) = buat_kunci_bertanda(tenant, 1, 0xB1)?;
+    let (key_2, bertanda_2) = buat_kunci_bertanda(tenant, 2, 0xB2)?;
 
     simpan_kunci_publik_aktif(&app, tenant, 1, &bertanda_1).await?;
 

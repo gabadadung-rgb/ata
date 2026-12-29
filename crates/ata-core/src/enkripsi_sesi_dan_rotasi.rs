@@ -1,7 +1,7 @@
 //! Penyimpanan/rotasi kunci privat server, verifikasi tanda tangan Ed25519
 //! atas kunci publik server, dan `SesiPemilik` dengan *idle lock* + penguncian jam mundur.
 
-use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, VerifyingKey};
 use zeroize::Zeroizing;
 
 use crate::enkripsi_offline::{
@@ -9,11 +9,11 @@ use crate::enkripsi_offline::{
     dekripsi_nominal_rupiah, enkripsi_nominal_rupiah,
 };
 
-/// Label domain tanda tangan Ed25519 atas kunci publik enkripsi server.
-pub const LABEL_TANDA_TANGAN_KUNCI_SERVER_V1: &[u8] = b"ata.server_enc_key.v1";
+/// Label domain tanda tangan Ed25519 v2 atas kunci publik enkripsi server (`RFC-0022`, `ADR-0044`).
+pub const LABEL_TANDA_TANGAN_KUNCI_SERVER_V2: &[u8] = b"ata.server_enc_key.v2";
 
 /// Representasi rahasia kunci privat server untuk disimpan di penyimpanan aman server
-/// (secret manager/HSM atau file di luar repo & di luar database yang terbungkus KEK).
+/// (berkas `0600` di luar repo & di luar database, `ADR-0044`).
 ///
 /// Seluruh buffer rahasia dibersihkan otomatis dari memori saat `Drop`.
 pub struct RahasiaKunciPrivatServer {
@@ -65,9 +65,13 @@ impl RahasiaKunciPrivatServer {
     }
 }
 
-/// Kunci publik enkripsi server yang disertai tanda tangan Ed25519 dari server.
+/// Kunci publik enkripsi server yang disertai tanda tangan Ed25519 v2 dari server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KunciPublikServerBertanda {
+    /// ID tenant pemilik kunci ini (diikat di tanda tangan v2).
+    pub tenant_id: [u8; 16],
+    /// Suite algoritma yang diizinkan untuk kunci ini (`1` atau `2`, diikat di tanda tangan v2).
+    pub alg_suite: u32,
     /// Kunci publik hibrida server.
     pub kunci_publik: KunciPublikServer,
     /// Tanda tangan Ed25519 atas [`Self::payload_tanda_tangan`].
@@ -75,37 +79,56 @@ pub struct KunciPublikServerBertanda {
 }
 
 impl KunciPublikServerBertanda {
-    /// Membentuk urutan byte baku yang ditandatangani server.
+    /// Membentuk urutan byte baku v2 yang ditandatangani server (`ata.server_enc_key.v2`).
     #[must_use]
-    pub fn payload_tanda_tangan(kunci_publik: &KunciPublikServer) -> Vec<u8> {
+    pub fn payload_tanda_tangan(
+        tenant_id: &[u8; 16],
+        alg_suite: u32,
+        kunci_publik: &KunciPublikServer,
+    ) -> Vec<u8> {
         let len_pub = u32::try_from(kunci_publik.mlkem768_pub.len()).unwrap_or(0);
         let mut out = Vec::with_capacity(
-            LABEL_TANDA_TANGAN_KUNCI_SERVER_V1.len()
+            LABEL_TANDA_TANGAN_KUNCI_SERVER_V2.len()
                 + 16
+                + 16
+                + 4
                 + 32
                 + 4
                 + kunci_publik.mlkem768_pub.len(),
         );
-        out.extend_from_slice(LABEL_TANDA_TANGAN_KUNCI_SERVER_V1);
+        out.extend_from_slice(LABEL_TANDA_TANGAN_KUNCI_SERVER_V2);
+        out.extend_from_slice(tenant_id);
         out.extend_from_slice(&kunci_publik.enc_key_id);
+        out.extend_from_slice(&alg_suite.to_le_bytes());
         out.extend_from_slice(&kunci_publik.x25519_pub);
         out.extend_from_slice(&len_pub.to_le_bytes());
         out.extend_from_slice(&kunci_publik.mlkem768_pub);
         out
     }
 
-    /// Memverifikasi tanda tangan Ed25519 memakai kunci publik verifikasi server yang disematkan/terpercaya.
-    pub fn verifikasi(&self, kunci_verifikasi_ed25519: &[u8; 32]) -> Result<(), ErrorEnkripsi> {
+    /// Memverifikasi kecocokan `tenant_id`, `alg_suite`, dan tanda tangan Ed25519 ketat
+    /// (`verify_strict`, menutup `BUG-0065`) memakai kunci publik verifikasi server terpercaya.
+    pub fn verifikasi(
+        &self,
+        kunci_verifikasi_ed25519: &[u8; 32],
+        tenant_id_diharapkan: &[u8; 16],
+        alg_suite_diharapkan: u32,
+    ) -> Result<(), ErrorEnkripsi> {
+        if self.tenant_id != *tenant_id_diharapkan || self.alg_suite != alg_suite_diharapkan {
+            return Err(ErrorEnkripsi::KunciTidakCocok);
+        }
         let vk = VerifyingKey::from_bytes(kunci_verifikasi_ed25519)
             .map_err(|_| ErrorEnkripsi::KunciTidakValid)?;
         let sig = Signature::from_bytes(&self.tanda_tangan_ed25519);
-        let payload = Self::payload_tanda_tangan(&self.kunci_publik);
-        vk.verify(&payload, &sig)
+        let payload =
+            Self::payload_tanda_tangan(&self.tenant_id, self.alg_suite, &self.kunci_publik);
+        vk.verify_strict(&payload, &sig)
             .map_err(|_| ErrorEnkripsi::TandaTanganTidakSah)
     }
 }
 
-/// Memverifikasi tanda tangan Ed25519 kunci publik server terlebih dahulu, lalu mengenkripsi nominal.
+/// Memverifikasi kecocokan `tenant_id`, `alg_suite`, dan tanda tangan Ed25519 v2 kunci publik
+/// server terlebih dahulu, lalu mengenkripsi nominal Rupiah.
 pub fn enkripsi_nominal_rupiah_terverifikasi(
     kunci_bertanda: &KunciPublikServerBertanda,
     kunci_verifikasi_ed25519: &[u8; 32],
@@ -113,7 +136,7 @@ pub fn enkripsi_nominal_rupiah_terverifikasi(
     aad: &KonteksAad,
     nominal_rp: i64,
 ) -> Result<AmplopTerenkripsi, ErrorEnkripsi> {
-    kunci_bertanda.verifikasi(kunci_verifikasi_ed25519)?;
+    kunci_bertanda.verifikasi(kunci_verifikasi_ed25519, &aad.tenant_id, alg_suite)?;
     enkripsi_nominal_rupiah(&kunci_bertanda.kunci_publik, alg_suite, aad, nominal_rp)
 }
 

@@ -602,8 +602,8 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Pilihan perbaikan:**
   - **(A)** Ganti `vk.verify(&payload, &sig)` menjadi `vk.verify_strict(&payload, &sig)` di `crates/ata-core/src/enkripsi_sesi_dan_rotasi.rs:103` beserta tes negatif tanda tangan non-kanonis.
   - **(B)** Kerjakan bersamaan saat menaikkan tanda tangan kunci server ke format v2 (`ADR-0044`).
-- **Keputusan pemilik:** Menunggu keputusan pemilik (belum dikerjakan di PR dokumen ini).
-- **Status:** Terbuka.
+- **Keputusan pemilik:** Pilihan (B) — diselesaikan bersamaan dengan tanda tangan v2 (`ADR-0044`) pada PR #81 (`feat/4p2-pr1-tanda-tangan-v2`).
+- **Status:** **Tertutup sebagian (bagian `ata-core` selesai di PR #81):** `KunciPublikServerBertanda::verifikasi` kini memakai `VerifyingKey::verify_strict` beserta tes negatif tanda tangan non-kanonis (titik identitas/torsion) yang lulus. **Verifikasi `aws-lc-rs` di `ata-server` (`enroll.rs:213`, `downlink.rs:525`) BELUM diperiksa dan jangan dianggap sudah tertutup.**
 
 ---
 
