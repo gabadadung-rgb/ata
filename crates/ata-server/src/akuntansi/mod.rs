@@ -20,7 +20,7 @@ pub use coa::{AKUN_MVP, DefinisiAkun, seed_akun_mvp, seed_akun_mvp_tx};
 pub use jurnal::{BarisJurnalInput, JurnalInput, catat_jurnal_seimbang};
 pub use pekerja::{
     EventOutbox, MAKS_PERCOBAAN_RETRY, RULE_VERSION_4B2A, RingkasanBatchJurnal, backoff_detik,
-    bangun_baris_penjualan, hitung_nilai_stok_awal, proses_batch_outbox,
+    bangun_baris_penjualan, hitung_nilai_stok_awal, jalankan_pekerja_jurnal, proses_batch_outbox,
     proses_batch_outbox_tenant,
 };
 pub use periode::{

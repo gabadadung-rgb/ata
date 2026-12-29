@@ -41,4 +41,16 @@ Tugas `4B.1` (`ADR-0038`) telah menyiapkan tabel buku besar dan 13 akun awal di 
 ## Akibat
 
 - Penjualan kasir tidak pernah gagal hanya karena pembuatan jurnal gagal.
+- Pekerja dijalankan dari proses server (`main.rs` lewat `jalankan_pekerja_jurnal` setiap 10 detik) apabila `ATA_OUTBOX_DATABASE_URL` dikonfigurasi (dijadikan wajib di produksi pada tugas `5.5`).
+- **`published_at` kini berarti "sudah dijurnal" (atau dilewati sebagai non-keuangan).**
+  - *Akibat bila `outbox` nanti punya pembaca lain* (mis. analitik ClickHouse, notifikasi, webhook): pembaca kedua **tidak boleh** hanya membaca `WHERE published_at IS NULL`, karena baris sudah ditandai selesai oleh pekerja jurnal.
+  - *Solusi saat pembaca kedua ditambah:* buat tabel kursor terpisah per konsumen (mis. `outbox_consumer_cursor`) atau kirimkan `outbox` ke aliran kejadian (*fan-out broker*).
 - Pada `4B.3`, seluruh `sale` yang sudah punya jurnal `sale` tetapi belum punya `sale_cogs` akan diproses *backfill* secara idempoten lewat `UNIQUE (tenant_id, source_type, source_id)`.
+
+## Usulan Tindak Lanjut: Penyelesaian Penjualan dengan Selisih Pembayaran
+
+*(Belum diimplementasikan di `4B.2a` — dicatat untuk dibahas bersama alat operator `BUG-0015` / layar pemilik.)*
+1. Bila `sale_completed` gagal karena `tunai_bersih + non_tunai != total`, kejadian tetap aman di `outbox` dan berpindah ke `journal_retry_queue` (`state = 'needs_review'`) tanpa memblokir event lain.
+2. Pemilik memeriksa data asli `sale`, `sale_line`, `payment`, dan bukti struk.
+3. Pemilik mencatat **keputusan penyelesaian *append-only*** (siapa, alasan, dan perlakuan akuntansi: selisih ke `5250 Selisih Kas` / `4120 Potongan Penjualan`, atau pembatalan `SALE_VOID = 9` / jurnal koreksi).
+4. Setelah beres, alat operator memindahkan baris antrean dari `needs_review` kembali ke `pending_retry` (`next_retry_at = now()`, tanpa menghapus riwayat lama di `journal_retry_attempt`), sehingga pekerja jurnal memproses ulang secara idempoten.

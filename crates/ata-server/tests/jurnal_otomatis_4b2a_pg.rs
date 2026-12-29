@@ -487,3 +487,183 @@ async fn antrean_retry_backoff_needs_review_dan_riwayat_append_only() -> Result<
 
     Ok(())
 }
+
+#[tokio::test]
+async fn needs_review_dan_belum_jatuh_tempo_tidak_menyumbat_batch_lintas_tenant()
+-> Result<(), String> {
+    let admin = konek("ATA_TEST_ADMIN_URL").await?;
+    let mut app = konek("ATA_TEST_APP_URL").await?;
+    let mut outbox = konek("ATA_TEST_OUTBOX_URL").await?;
+
+    let (tenant_a, store_a, _) =
+        siapkan_toko_dan_device(&admin, &mut app, "Toko Batch A", "T-BTA").await?;
+    let (tenant_b, store_b, _) =
+        siapkan_toko_dan_device(&admin, &mut app, "Toko Batch B", "T-BTB").await?;
+
+    // Pastikan partisi outbox untuk tanggal sangat lama tersedia? Gunakan now() - 10s, 9s, 8s
+    // tetapi tetap lebih lama daripada event valid (now()).
+    for detik in [60i32, 59, 58] {
+        let ev_id = Uuid::now_v7();
+        admin
+            .execute(
+                "INSERT INTO outbox (tenant_id, event_id, event_type, payload, created_at)
+                 VALUES ($1, $2, 'event_rusak_batch', '{}'::jsonb, now() - ($3::int::text || ' seconds')::interval)",
+                &[&tenant_a, &ev_id, &detik],
+            )
+            .await
+            .map_err(|e| format!("insert blocked outbox gagal: {e}"))?;
+        admin
+            .execute(
+                "INSERT INTO journal_retry_queue (tenant_id, event_id, event_type, state, attempts, next_retry_at)
+                 VALUES ($1, $2, 'event_rusak_batch', 'needs_review', 5, now() + interval '1 hour')",
+                &[&tenant_a, &ev_id],
+            )
+            .await
+            .map_err(|e| format!("insert needs_review gagal: {e}"))?;
+    }
+
+    // 1 event belum jatuh tempo (pending_retry di masa depan).
+    let ev_tunda = Uuid::now_v7();
+    admin
+        .execute(
+            "INSERT INTO outbox (tenant_id, event_id, event_type, payload, created_at)
+             VALUES ($1, $2, 'event_tunda_batch', '{}'::jsonb, now() - interval '50 seconds')",
+            &[&tenant_a, &ev_tunda],
+        )
+        .await
+        .map_err(|e| format!("insert pending_retry outbox gagal: {e}"))?;
+    admin
+        .execute(
+            "INSERT INTO journal_retry_queue (tenant_id, event_id, event_type, state, attempts, next_retry_at)
+             VALUES ($1, $2, 'event_tunda_batch', 'pending_retry', 1, now() + interval '1 hour')",
+            &[&tenant_a, &ev_tunda],
+        )
+        .await
+        .map_err(|e| format!("insert pending_retry queue gagal: {e}"))?;
+
+    // 1 event valid tenant A dan 1 event valid tenant B.
+    let src_a = Uuid::now_v7();
+    let src_b = Uuid::now_v7();
+    admin
+        .execute(
+            "INSERT INTO outbox (tenant_id, event_id, event_type, payload, created_at)
+             VALUES ($1, $2, 'opening_stock_recorded', $3, now() - interval '10 seconds')",
+            &[
+                &tenant_a,
+                &Uuid::now_v7(),
+                &json!({
+                    "store_id": store_a.to_string(),
+                    "source_id": src_a.to_string(),
+                    "business_date": "2026-12-10",
+                    "qty": "1.000",
+                    "unit_cost": "2000.0000",
+                }),
+            ],
+        )
+        .await
+        .map_err(|e| format!("insert valid A gagal: {e}"))?;
+    admin
+        .execute(
+            "INSERT INTO outbox (tenant_id, event_id, event_type, payload, created_at)
+             VALUES ($1, $2, 'opening_stock_recorded', $3, now() - interval '5 seconds')",
+            &[
+                &tenant_b,
+                &Uuid::now_v7(),
+                &json!({
+                    "store_id": store_b.to_string(),
+                    "source_id": src_b.to_string(),
+                    "business_date": "2026-12-10",
+                    "qty": "1.000",
+                    "unit_cost": "3000.0000",
+                }),
+            ],
+        )
+        .await
+        .map_err(|e| format!("insert valid B gagal: {e}"))?;
+
+    // 4 event blocked (>= batas = 2) di tenant_a tidak boleh memenuhi batch:
+    // event valid tenant_a wajib tetap terjurnal.
+    let r_a = ata_server::akuntansi::proses_batch_outbox_tenant(&mut app, &mut outbox, tenant_a, 2)
+        .await
+        .map_err(|e| e.to_string())?;
+    assert_eq!(r_a.berhasil, 1);
+    assert_eq!(
+        hitung_jurnal_source(&admin, tenant_a, "opening_stock", src_a).await?,
+        1
+    );
+
+    // Event valid milik tenant lain (tenant_b) tetap terjurnal lewat pekerja lintas tenant.
+    let _ = ata_server::akuntansi::proses_batch_outbox(&mut app, &mut outbox, 200)
+        .await
+        .map_err(|e| e.to_string())?;
+    assert_eq!(
+        hitung_jurnal_source(&admin, tenant_b, "opening_stock", src_b).await?,
+        1
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn jalankan_pekerja_jurnal_berjalan_dan_berhenti_rapi() -> Result<(), String> {
+    let admin = konek("ATA_TEST_ADMIN_URL").await?;
+    let mut app_init = konek("ATA_TEST_APP_URL").await?;
+    let (tenant_id, store_id, _) =
+        siapkan_toko_dan_device(&admin, &mut app_init, "Toko Runner", "T-RUN").await?;
+
+    let app_url = env::var("ATA_TEST_APP_URL").map_err(|e| e.to_string())?;
+    let outbox_url = env::var("ATA_TEST_OUTBOX_URL").map_err(|e| e.to_string())?;
+    let mut cfg_app = deadpool_postgres::Config::new();
+    cfg_app.url = Some(app_url);
+    let pool_app = cfg_app
+        .create_pool(Some(deadpool_postgres::Runtime::Tokio1), NoTls)
+        .map_err(|e| e.to_string())?;
+    let mut cfg_out = deadpool_postgres::Config::new();
+    cfg_out.url = Some(outbox_url);
+    let pool_out = cfg_out
+        .create_pool(Some(deadpool_postgres::Runtime::Tokio1), NoTls)
+        .map_err(|e| e.to_string())?;
+
+    let src = Uuid::now_v7();
+    admin
+        .execute(
+            "INSERT INTO outbox (tenant_id, event_id, event_type, payload)
+             VALUES ($1, $2, 'opening_stock_recorded', $3)",
+            &[
+                &tenant_id,
+                &Uuid::now_v7(),
+                &json!({
+                    "store_id": store_id.to_string(),
+                    "source_id": src.to_string(),
+                    "business_date": "2026-12-10",
+                    "qty": "1.000",
+                    "unit_cost": "1000.0000",
+                }),
+            ],
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let task = tokio::spawn(ata_server::akuntansi::jalankan_pekerja_jurnal(
+        pool_app,
+        pool_out,
+        std::time::Duration::from_millis(50),
+        rx,
+    ));
+
+    let mut ketemu = false;
+    for _ in 0..40 {
+        if hitung_jurnal_source(&admin, tenant_id, "opening_stock", src).await? == 1 {
+            ketemu = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let _ = tx.send(true);
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), task).await;
+    assert!(
+        ketemu,
+        "jalankan_pekerja_jurnal harus memproses event outbox"
+    );
+    Ok(())
+}
