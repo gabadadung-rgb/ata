@@ -25,6 +25,8 @@ trigger: always_on
 - Jangan memasukkan kunci, kata sandi, atau data toko asli ke repo.
 - Jangan menambah hal yang ditunda (lihat rancangan bagian 4).
 - Jangan jalankan perintah yang menghapus file atau database tanpa persetujuan.
+- Fitur baru dibuat di berkas atau folder modul sendiri.
+- Berkas baru atau hasil pemecahan ditargetkan paling banyak 500 baris. Jika sedikit lebih, alasannya ditulis di laporan.
 
 ## Dilarang jalan pintas
 Semua aturan di sini wajib. Tidak ada pengecualian karena "sementara", "untuk demo", atau "biar cepat".
