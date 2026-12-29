@@ -105,5 +105,9 @@ required-features = ["pg-tests"]
 name = "buku_besar_bootstrap_pg"
 required-features = ["pg-tests"]
 
+[[test]]
+name = "jurnal_otomatis_4b2a_pg"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true

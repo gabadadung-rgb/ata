@@ -8,6 +8,7 @@
 //! - `ATA_TLS_KEY_PATH`: path file kunci privat TLS PEM
 //! - `ATA_BIND_ADDR`: alamat listen (bawaan `127.0.0.1:8443`)
 
+use ata_server::akuntansi::jalankan_pekerja_jurnal;
 use ata_server::handler::buat_router;
 use ata_server::partisi::{
     KonfigPartisi, baca_konfig_partisi, jalankan_penjadwal_partisi, pastikan_partisi_rutin,
@@ -67,7 +68,7 @@ async fn jalankan() -> Result<(), String> {
                 .await
                 .map_err(|e| format!("gagal menyiapkan partisi awal saat startup: {e}"))?;
             println!("ata-server: partisi awal siap, penjadwal partisi aktif (tiap 6 jam)");
-            tokio::spawn(jalankan_penjadwal_partisi(maint_pool, shutdown_rx));
+            tokio::spawn(jalankan_penjadwal_partisi(maint_pool, shutdown_rx.clone()));
         }
         KonfigPartisi::NonaktifDevTes => {
             eprintln!(
@@ -99,6 +100,32 @@ async fn jalankan() -> Result<(), String> {
             "ata-server: ATA_RESTORE_EPOCH cocok ({})",
             hasil_epoch.epoch_aktif
         );
+    }
+
+    match env::var("ATA_OUTBOX_DATABASE_URL")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+    {
+        Some(outbox_url) => {
+            let mut outbox_cfg = Config::new();
+            outbox_cfg.url = Some(outbox_url);
+            let outbox_pool = outbox_cfg
+                .create_pool(Some(Runtime::Tokio1), NoTls)
+                .map_err(|e| format!("gagal membuat pool ata_outbox: {e}"))?;
+            println!("ata-server: pekerja jurnal otomatis 4B.2a aktif (tiap 10 detik)");
+            tokio::spawn(jalankan_pekerja_jurnal(
+                pool.clone(),
+                outbox_pool,
+                std::time::Duration::from_secs(10),
+                shutdown_rx,
+            ));
+        }
+        None => {
+            eprintln!(
+                "PERINGATAN: pekerja jurnal otomatis 4B.2a TIDAK aktif karena ATA_OUTBOX_DATABASE_URL kosong/tidak diset. Transaksi tetap tersimpan di outbox tetapi jurnal belum dibuat otomatis."
+            );
+        }
     }
 
     let tls_config = RustlsConfig::from_pem_file(&cert_path, &key_path)
