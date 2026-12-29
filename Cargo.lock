@@ -167,12 +167,15 @@ name = "ata-core"
 version = "0.1.0"
 dependencies = [
  "argon2",
+ "aws-lc-rs",
  "blake3",
+ "ed25519-dalek",
  "proptest",
  "prost",
  "prost-build",
  "rusqlite",
  "tempfile",
+ "zeroize",
 ]
 
 [[package]]

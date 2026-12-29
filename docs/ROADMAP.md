@@ -111,7 +111,7 @@ Seluruh `RFC-0019` s/d `RFC-0024` sudah **Disetujui**. Khusus `RFC-0019` s/d `RF
 
 > **Gerbang wajib (`ADR-0041`, Disetujui):**
 > - Uji HP fisik `4M.1` **ditunda sementara** karena keterbatasan sumber daya (**bukan dibatalkan**; `4M.1` tetap `[ ]`).
-> - Skema **stok (`4C.1`, `4E.1`), kasbon (`4D.1`), retur (`4D.4`), dan banyak kasir lewat server (`4M.2`)** boleh dikerjakan setelah **TLA+ `BanyakKasir` lulus di CI** dan **simulasi banyak HP memakai purwarupa + server tiruan di luar repo (data palsu) lulus** (serta RFC terkait disetujui pemilik). Pengujian ke `ata-server` asli adalah **syarat selesai `4M.2`**, bukan syarat memulainya.
+> - **Syarat komputer `ADR-0041` SUDAH TERPENUHI (2026-12-29):** model **TLA+ `BanyakKasir` lulus di CI** dan **simulasi 8 HP di luar repo (`~/ata-purwarupa-4m1/simulasi_banyak_hp.py`, data palsu) lulus `500/500` seed (`0` gagal)**. Dengan demikian syarat pembuka kunci untuk skema **stok (`4C.1`, `4E.1`), kasbon (`4D.1`), retur (`4D.4`), dan banyak kasir lewat server (`4M.2`)** sudah terpenuhi (RFC terkait sudah Disetujui). Pengujian ke `ata-server` asli adalah **syarat selesai `4M.2`**, bukan syarat memulainya. (`4M.1` tetap **`[ ]`** sampai uji fisik 5–8 HP asli lulus.)
 > - **LAN, Bluetooth, estafet (*titipan*) antar-HP (`4M.3`), dan pilot (`5.6`)** tetap **terkunci** sampai uji fisik **5–8 HP asli** pada `4M.1` lulus.
 
 ---
@@ -123,8 +123,9 @@ Seluruh `RFC-0019` s/d `RFC-0024` sudah **Disetujui**. Khusus `RFC-0019` s/d `RF
   - **Cek:** ADR disetujui pemilik (`ADR-0042` sudah ada); uji jalan di HP/emulator Android asli dan bentrok simbol dengan OpenSSL SQLCipher (`ADR-0009`) dicek di `4P.2`.
   - **Ketergantungan:** `RFC-0019`–`RFC-0022` disetujui pemilik.
   - **Status RFC/ADR:** `RFC-0021`, `RFC-0022` **Disetujui**; `ADR-0042` (Disetujui).
-- [ ] **4P.2 Token sesi pemilik & *envelope encryption* antrean offline.** Implementasi token sesi pemilik berumur pendek (*idle lock*), kunci publik enkripsi server bertanda tangan Ed25519 di data turun, dan pembungkus *ciphertext* memakai **`aws-lc-rs 1.20.0`** (tanpa pustaka AEAD baru, `ADR-0042`) untuk `harga_beli` dan `harga_setor` (AAD per baris sesuai `RFC-0022`).
+- [ ] **4P.2 Token sesi pemilik & *envelope encryption* antrean offline.** Implementasi token sesi pemilik berumur pendek (*idle lock* wajib jam monotonik `elapsedRealtime`), kunci publik enkripsi server bertanda tangan Ed25519 di data turun, dan pembungkus *ciphertext* memakai **`aws-lc-rs 1.20.0`** (tanpa pustaka AEAD baru, `ADR-0042`) untuk `harga_beli` dan `harga_setor` (AAD per baris sesuai `RFC-0022`).
   - **Cek:** kasir tidak pernah bisa membaca `harga_beli`/`harga_setor` di antrean maupun data turun; anti-bocor `BUG-0007` lolos tes otomatis; cek tidak ada bentrok simbol dengan SQLCipher OpenSSL (`ADR-0009`) di `ata-ffi`.
+  - **Sisa wajib `4P.2` (belum selesai):** (1) **kunci pensiun tidak boleh dihapus selama masih ada HP yang mungkin memakainya** (verifikasi semua perangkat aktif / masa transisi aman sebelum `hapus_pensiun`), (2) **jalur HP hanya boleh memakai enkripsi yang terverifikasi** (`enkripsi_nominal_rupiah_terverifikasi`), serta (3) integrasi server + migrasi `0014+` (`server_encryption_key`, anti-bocor `sync_change_log`) dan uji jalan di HP/emulator Android asli.
   - **Ketergantungan:** `4P.1`.
   - **Status RFC/ADR:** `RFC-0022` **Disetujui**; `ADR-0042` (Disetujui).
 
