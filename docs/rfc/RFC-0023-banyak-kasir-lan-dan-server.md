@@ -1,175 +1,125 @@
-# RFC-0023: Arsitektur Banyak Kasir (LAN Tanpa Hub + Server)
+# RFC-0023: Arsitektur Banyak Kasir (Lokal Dulu: LAN + Bluetooth, Lalu Cloud)
 
-- **Status:** Usulan (belum disetujui pemilik; **jangan menulis kode** sebelum disetujui)
+- **Status:** Usulan — revisi PR #70 (belum disetujui pemilik; **jangan menulis kode** sebelum disetujui)
 - **Tanggal:** 2026-12-29
 - **Acuan:** `docs/Rancangan_Ata_revisi.md` bagian 4, 5, 6, 7, 10, 13; `docs/Rancangan_Ata_teknis.md` bagian 1–2; `docs/rfc/RFC-0019-kebutuhan-sembako.md` (draf PR #61); `docs/rfc/RFC-0021-spek-wire-format-dan-migrasi-sembako.md` (draf PR #61); `docs/rfc/RFC-0022-spek-sesi-pemilik-dan-enkripsi-offline.md` (draf PR #61)
-- **Pendamping:** `docs/rencana-pembuktian-banyak-kasir.md` (model TLA+ dan rencana percobaan 5–8 HP asli)
+- **Pendamping:** `docs/rencana-pembuktian-banyak-kasir.md` (model TLA+ dan uji wajib 5–8 HP asli)
 
-> **Catatan penting:** Dokumen ini **mengusulkan perubahan arah** terhadap `docs/Rancangan_Ata_revisi.md` bagian 4 dan 6 yang sebelumnya menaruh **NATS di hub toko** untuk multi-kasir. Jika pemilik menyetujui, perubahan NATS dan hub opsional wajib dicatat dalam **ADR baru**.
+> **Perubahan arah dari rancangan lama dan draf awal RFC-0023:**
+> - **Lokal dulu, baru cloud:** toko sasaran sering mati listrik dan hilang sinyal.
+> - **Tanpa NATS di MVP** (diubah lewat ADR baru). Hub opsional menyusul bila uji lapangan membuktikan perlu.
+> - **Tanpa Raft / koordinator LAN dan tanpa jatah offline di MVP** (dipindah ke **Pengembangan**).
+> - **Bluetooth + LAN otomatis masuk MVP:** HP yang kebetulan mendapat sinyal meneruskan catatan HP lain ke server.
 
 ## 1. Masalah dan Arah Pemilik
 
-MVP Ata ditargetkan siap dipakai operasional toko sungguhan, bukan sekadar contoh. Toko sembako dan grosir yang ramai bisa memiliki **lebih dari 5 HP kasir aktif bersamaan** (dirancang untuk **10 HP**, diuji dengan **8 HP**).
+MVP Ata ditargetkan siap dipakai operasional toko sungguhan yang **sering mati listrik dan hilang sinyal**. Toko sembako/grosir yang ramai bisa memiliki **lebih dari 5 HP kasir aktif bersamaan** (dirancang untuk **10 HP**, diuji **5–8 HP asli**).
 
 Keputusan arah pemilik:
-1. **Banyak kasir masuk MVP**, bersama retur (sebagian dan beda hari) dan cetak struk kertas.
-2. **Pengguna tidak memilih atau menyetel HP induk** maupun pengaturan sinkronisasi.
-3. HP terhubung lewat **jaringan lokal yang sama** (router toko, hotspot HP, atau LAN).
-4. **NATS tidak dipakai di MVP.** Hub opsional baru menyusul bila hasil uji lapangan membuktikan perlu.
-5. **DTN / titip kirim lewat Bluetooth** masuk tahap **Pengembangan**, tetapi format data disiapkan sejak sekarang agar tidak perlu dibongkar.
+1. **Lokal dulu, baru cloud.** Kasir harus tetap bisa berjualan saat listrik padam, router mati, dan internet putus.
+2. **Banyak kasir, retur (sebagian & beda hari), dan struk kertas masuk MVP.**
+3. **Pengguna tidak memilih atau menyetel HP induk** maupun pengaturan sinkronisasi.
+4. **HP bertukar catatan otomatis lewat LAN (router/hotspot) dan Bluetooth.**
+5. **HP yang mendapat sinyal internet meneruskan catatan HP lain** ke server (tanda tangan dan enkripsi wajib).
+6. **Tanpa Raft/koordinator LAN dan tanpa jatah offline di MVP** (keduanya dipindah ke tahap Pengembangan).
+7. **Server menjadi wasit bila online.** Bila tidak tersambung ke server, aksi berbatas (**kasbon, retur, dan saldo agen**) memakai **PIN pemilik**, dan setiap bentrok ditandai secara jujur.
+8. **Percobaan 5–8 HP asli** (router mati, tanpa sinyal, layar mati) **wajib lulus sebelum skema stok, kasbon, dan retur dikunci.**
 
-## 2. Arsitektur yang Diusulkan
+## 2. Arsitektur MVP (Sederhana, Lokal Dulu)
 
 ### 2.1 Prinsip dasar
-- **Semua HP setara (tidak ada HP induk permanen).** Tiap HP menyimpan seluruh transaksinya sendiri di SQLite lokal terenkripsi dan tetap bisa berjualan sendirian saat putus jaringan.
-- **Catatan hanya bertambah (*append-only*).** Setiap kejadian dibuat sekali oleh `ata-core` sebagai perintah bernomor `device_seq` (satu rantai per perangkat, opsi A1 di `RFC-0022`), dengan:
+- **Semua HP setara.** Tidak ada HP induk permanen dan tidak ada koordinator Raft di MVP.
+- **Catatan hanya bertambah (*append-only*).** Setiap transaksi/kejadian dibuat sekali oleh `ata-core` sebagai perintah bernomor `device_seq` (satu rantai per perangkat, opsi A1 di `RFC-0022`) dengan:
   - ID unik (`command_id`, UUIDv7),
   - nomor urut per perangkat (`device_seq`, mulai 1),
   - rantai hash BLAKE3 (`prev_hash`, `hash`),
-  - tanda tangan perangkat (**Ed25519** atas hash perintah, **tambahan format** untuk pertukaran antar-HP/DTN di masa depan).
-- **Isi sensitif tetap terenkripsi.** Bidang `harga_beli` dan `harga_setor` dibungkus *envelope encryption* menuju kunci publik server (`RFC-0022`). HP lain hanya meneruskan *ciphertext* tanpa pernah bisa membacanya.
-- **Penggabungan idempoten dan bebas urutan.** Menerima catatan yang sama berkali-kali atau dari jalur berbeda (LAN lalu server, atau lewat dua HP perantara) selalu menghasilkan keadaan yang sama.
-- **Stok dihitung dari mutasi**, bukan dengan menimpa angka stok akhir. Mutasi penjualan, penerimaan, retur, opname, dan *void* selalu berupa catatan tambah-baru.
+  - tanda tangan perangkat (**Ed25519** atas hash perintah — wajib untuk estafet antar-HP).
+- **Isi sensitif tetap terenkripsi.** Bidang `harga_beli` dan `harga_setor` dibungkus *envelope encryption* menuju kunci publik server (`RFC-0022`). HP lain hanya bertindak sebagai **kurir buta (*blind relay*)** — tidak pernah bisa membaca isinya.
+- **Penggabungan idempoten dan bebas urutan.** Catatan yang sama boleh datang berkali-kali atau lewat jalur berbeda (Bluetooth, lalu LAN, lalu langsung ke server); hasilnya tetap satu dan sama.
+- **Stok dihitung dari mutasi**, bukan dengan menimpa angka stok akhir.
 
-### 2.2 Tiga lapis peran: HP kasir, LAN, dan Server
+### 2.2 Cara kerja tiga jalur (Bluetooth, LAN, dan Server)
 
-| Lapisan | Peran | Jaminan data |
+| Jalur | Peran di MVP | Jaminan data |
 |---|---|---|
-| **HP masing-masing** | Mencatat transaksi lokal; penjualan tunai biasa **tidak menunggu** koordinator LAN maupun server | Aman sementara di HP itu sendiri (bisa hilang jika HP rusak sebelum terkirim ke server) |
-| **LAN (antar-HP satu jaringan)** | Saling bertukar catatan terbaru secara otomatis; **satu HP otomatis dipilih menjadi koordinator** memakai algoritma konsensus teruji (misalnya **Raft**) khusus untuk **aksi berbatas**: kasbon, stok langka, saldo agen, dan retur | Mempercepat sinkron lokal dan menjaga aksi berbatas saat internet mati. **Salinan di HP lain belum dihitung aman** |
-| **Server pusat** | Menyimpan catatan resmi, membuat jurnal akuntansi (`4B`), laporan, dan memberi nilai `durable_seq` | Antrean kirim di HP **hanya boleh dibuang** jika `device_seq <= durable_seq` dari server |
+| **HP masing-masing** | Menyimpan transaksi sendiri di SQLite lokal terenkripsi. Penjualan tunai biasa **tidak menunggu** HP lain maupun server | Aman sementara di HP itu (bisa hilang bila HP rusak sebelum sampai ke server) |
+| **Bluetooth & LAN (router/hotspot)** | Otomatis saling menemukan dan menukar catatan terbaru antar-HP, termasuk saat **router mati** (via Bluetooth). Juga menjadi jalur estafet menuju HP yang sedang mendapat sinyal | Mempercepat visibilitas antar-kasir. **Salinan di HP lain belum dihitung aman** |
+| **Server pusat (lewat HP yang dapat sinyal)** | Menerima catatan langsung maupun **titipan dari HP lain** (verifikasi tanda tangan Ed25519), menjadi wasit resmi, membuat jurnal akuntansi (`4B`), laporan, dan memberi `durable_seq` | Antrean di HP **hanya boleh dibuang** jika `device_seq <= durable_seq` dari server |
 
-> **Persiapan DTN / Bluetooth (Pengembangan):** karena setiap perintah sudah membawa `tenant_id`, `store_id`, `device_id`, `device_seq`, `command_id`, `hash`, tanda tangan Ed25519, dan isi sensitif yang sudah terenkripsi, paket perintah dapat langsung dititipkan lewat Bluetooth atau USB di tahap Pengembangan tanpa membongkar format perintah.
+### 2.3 Aturan aksi berbatas tanpa Raft dan tanpa jatah offline
+- **Penjualan tunai biasa:** selalu jalan bebas, kapan saja, tanpa menunggu internet maupun HP lain.
+- **Server online (HP tersambung ke server):** server menjadi **wasit tunggal** yang memeriksa batas kasbon, sisa jumlah retur, dan saldo agen sebelum disetujui otomatis (sesuai mode di `RFC-0019`: Mode Ketat tetap bawaan awal).
+- **Offline / tidak tersambung ke server:**
+  - **Kasbon, retur, dan saldo agen** wajib memakai **PIN pemilik** disertai peringatan jelas di layar: *"Tidak terhubung ke server. Data sisa utang/retur/saldo mungkin belum terbaru."*
+  - Tidak ada jatah offline otomatis di MVP.
+  - Jika nanti saat data masuk ke server ternyata terjadi **bentrok** (misalnya kasbon menembus batas, saldo agen minus, atau retur dobel), server **tidak menghapus transaksi uang nyata** — server mencatat faktanya secara jujur dan membuat **peringatan/tugas periksa** bagi pemilik.
 
-## 3. Aturan Jatah Offline (*Offline Quota*)
+## 3. Jawaban 7 Pertanyaan Wajib (Disesuaikan dengan MVP Tanpa Raft)
 
-- **Mode Ketat (`RFC-0019`) tetap menjadi bawaan awal** (misalnya setiap kasbon meminta PIN pemilik).
-- **Jatah offline berlaku pada Mode Batas.**
-- **Satu sumber wewenang:** jatah dipesan dari **satu sumber wewenang** saat HP masih tersambung (server saat online, atau koordinator LAN dari blok jatah yang sudah disewa dari server), **bukan** dihitung sendiri oleh tiap HP.
-- **HP tanpa jatah (atau jatah habis/kedaluwarsa):** aksi berbatas tetap dapat dilanjutkan **hanya dengan PIN pemilik**, disertai peringatan jelas di layar: *"Data mungkin belum terbaru. Sisa utang/stok/saldo bisa berubah setelah tersambung."*
-- **Penjualan tunai biasa** tidak pernah memakai jatah dan tidak pernah menunggu koordinator.
+### 3.1 Dua wewenang (server vs LAN)
+- **Di MVP:** masalah dua wewenang **dihindari sepenuhnya** karena **tidak ada koordinator LAN dan tidak ada jatah offline**. Satu-satunya wewenang otomatis adalah **server saat online**. Saat offline, semua aksi berbatas lewat **PIN pemilik** (dan bentrok ditandai di server).
+- **Di Pengembangan (bila jatah offline/Raft kelak diaktifkan):** pencegahan dua wewenang memakai *quota lease* dengan nomor generasi monotonik (`lease_epoch`) dari server.
 
-## 4. Jawaban 7 Pertanyaan Wajib
+### 3.2 HP hilang atau rusak, pencabutan, dan risiko jam HP salah
+- **Pencabutan:** pemilik menandai perangkat sebagai `lost`/`revoked` di server (`ADR-0017`). Server menaikkan `roster_version` pada `store_device_roster` bertanda tangan server.
+- **Penyebaran pencabutan lewat estafet:** begitu **satu saja** HP di toko mendapat `store_device_roster` terbaru dari server, ia otomatis menyebarkannya ke HP lain lewat **LAN dan Bluetooth**. HP yang dicabut langsung ditolak oleh HP lain.
+- **Data belum terkirim:** transaksi yang belum pernah sampai ke server (baik langsung maupun lewat estafet HP lain) bisa hilang jika HP rusak/hilang. Karena itu, layar Jual selalu jujur menampilkan jumlah catatan yang belum aman (`> durable_seq`).
+- **Risiko jam HP salah:** MVP tidak memakai jatah offline berbasis waktu lokal. Server tetap memakai waktu kedatangan (`recorded_at`) dan `business_date` shift, bukan mempercayai jam HP.
 
-### 4.1 Dua wewenang: mencegah server dan koordinator LAN (atau dua kelompok LAN) memberi jatah dari sisa yang sama
+### 3.3 Anggota kuorum (HP dibawa pulang atau mati)
+- **Di MVP:** **tidak ada kuorum dan tidak ada pemilihan koordinator Raft**, sehingga HP yang dibawa pulang, mati daya, atau keluar jangkauan **tidak pernah** membuat toko kehilangan fungsi.
+- **Di Pengembangan:** jika kelak koordinator otomatis ditambahkan, mekanisme pemisahan *registered devices* vs *active voters* wajib dimodelkan di TLA+ terlebih dulu.
 
-**Masalah:** Jika server dan koordinator LAN sama-sama merasa punya sisa utang/stok/saldo penuh (misalnya sisa kasbon pelanggan Rp 100.000), keduanya bisa memberi izin Rp 80.000 di tempat berbeda sehingga totalnya tembus Rp 160.000. Hal sama terjadi jika jaringan LAN terbelah menjadi dua kelompok.
+### 3.4 Aturan retur dari HP lain dan mencegah retur dobel
+1. Retur memakai perintah *append-only* **`SALE_RETURN = 8`** yang merujuk `(original_sale_id, original_line_no)`, `qty_return_milli`, nominal, `refund_cash_source` (shift aktif atau `Kas Toko / Bank` untuk beda hari), alasan, dan `approved_by`. Struk asal **tidak pernah diubah**.
+2. Batas jumlah: `sum(qty_return_milli) <= qty_beli_milli`; jendela retur mengikuti `Rancangan_Ata_revisi.md` bagian 7 (usulan 30 hari, maks 90 hari).
+3. **Saat tersambung ke server:** server memeriksa apakah struk/baris itu sudah pernah diretur (oleh HP mana pun) sebelum menyetujui.
+4. **Saat offline / tidak tersambung ke server:** retur dari HP lain **wajib memakai PIN pemilik** disertai peringatan besar: *"Tidak terhubung ke server. Pastikan struk ini belum pernah diretur di HP lain."*
+5. **Jika tetap terjadi retur dobel** (akibat override PIN saat offline): server tetap menyimpan fakta uang keluar agar laci cocok, lalu membuat **peringatan/tugas periksa Kritis** untuk pemilik.
 
-**Solusi yang diusulkan — Sewa blok jatah (*quota lease*) dengan nomor generasi (`lease_epoch`):**
-1. **Server adalah wewenang tertinggi.** Hanya server yang memiliki sisa global penuh.
-2. **Blok jatah toko (sub-pool):** saat terhubung ke server, koordinator LAN memesan blok jatah dengan masa berlaku (`expires_at`) dan nomor generasi monotonik (`lease_epoch`).
-   - Server **mengurangi sisa bebas** yang bisa dibagikan ke tempat lain sebesar blok yang disewa koordinator LAN.
-   - Server hanya menerima/memperbarui jatah dengan `lease_epoch` yang lebih baru.
-3. **Koordinator LAN membagi jatah ke HP** hanya dari blok yang masih berlaku dan sesuai `lease_epoch`-nya. Tiap HP mencatat `quota_lease_id`, `quota_epoch`, `amount_limit`, dan `expires_at`.
-4. **Jika LAN terbelah menjadi dua kelompok:**
-   - Hanya kelompok yang memenuhi **kuorum mayoritas** (lihat 4.3) yang boleh mempertahankan/memilih koordinator dan menerbitkan pembagian jatah **baru** dari sisa blok yang belum dibagikan.
-   - Kelompok minoritas **tidak boleh** memilih koordinator baru dan tidak boleh membagikan jatah baru. HP di kelompok minoritas hanya boleh memakai jatah yang **sudah dipegangnya** sebelum putus, atau memakai PIN pemilik.
-5. **Jika salah satu HP di kelompok minoritas sempat punya internet langsung ke server** (misalnya paket data seluler): server tetap **tidak boleh** membagikan ulang blok jatah yang masih terkunci pada `lease_epoch` aktif milik kelompok LAN sampai masa sewa berakhir atau pemilik membuka kunci manual (dengan peringatan risiko lewat batas).
+### 3.5 Autentikasi antar-HP, enkripsi LAN/Bluetooth, dan pencabutan
+1. Setiap HP memiliki kunci **Ed25519** yang terdaftar di server (`ADR-0017`).
+2. Server menerbitkan **`store_device_roster`** bertanda tangan server (`device_id`, `device_code`, `public_key`, `status`, `roster_version`). HP hanya bertukar catatan dengan perangkat di roster untuk `tenant_id` dan `store_id` yang sama dan berstatus `active`.
+3. **Enkripsi saluran:** koneksi antar-HP di LAN/Bluetooth dienkripsi ujung-ke-ujung dengan otentikasi kunci publik Ed25519. **Setiap perintah** juga membawa tanda tangan Ed25519 pengirim asli, sehingga **HP perantara (yang meneruskan ke server)** tidak bisa mengubah isi maupun memalsukan identitas HP pengirim.
+4. **Enkripsi data sensitif:** `harga_beli` dan `harga_setor` tetap berbentuk *ciphertext* ke kunci publik server (`RFC-0022`). HP perantara maupun HP kasir lain tidak pernah bisa mendekripsinya.
+5. **Estafet ke server:** endpoint terima perintah server menerima catatan milik `device_id` asal yang dikirim oleh `device_id` perantara (validasi tanda tangan perangkat asal + rantai hash `device_seq` tetap utuh). **`durable_seq` dikembalikan khusus untuk masing-masing `device_id` asal.**
 
-*Aturan keselamatan:* lebih baik satu HP meminta PIN pemilik saat jaringan aneh daripada dua wewenang diam-diam meloloskan jatah ganda.
+### 3.6 Jaringan: isolasi klien, Wi-Fi tanpa internet, router mati, layar mati, penemuan otomatis & QR
+- **Router mati / mati listrik:** HP otomatis beralih bertukar catatan lewat **Bluetooth** (atau hotspot HP cadangan bila dinyalakan).
+- **Isolasi klien (*AP/client isolation*):** jika Wi-Fi router/hotspot memblokir koneksi antar-HP, aplikasi mendeteksi dengan jujur tanpa macet, tetap bisa bertukar lewat **Bluetooth**, dan tetap jualan tunai normal.
+- **Wi-Fi tanpa internet:** klien LAN di Android mengikat socket ke jaringan Wi-Fi lokal (`Network`) agar Android tidak mengabaikan Wi-Fi tanpa internet.
+- **Layar mati (Doze Android):** proses latar belakang bisa ditidurkan oleh Android. Aplikasi memprioritaskan sinkron saat layar aktif (`foreground`) dan mengevaluasi *foreground service* ringan (hanya bila lolos uji baterai/stabilitas di 5–8 HP asli).
+- **Penemuan otomatis & cadangan QR:** penemuan otomatis lewat mDNS/NSD (LAN) dan iklan/pindai Bluetooth tanpa setelan IP. Cadangan **"Sambung via QR"** disediakan jika router/HP memblokir penemuan otomatis.
 
-### 4.2 HP hilang atau rusak yang masih memegang jatah: masa berlaku, pencabutan, dan risiko jam HP salah
+### 3.7 Version vector `device_seq` dibanding Merkle bucket
+- **MVP memakai Version Vector `device_seq`** (`map<device_id, contiguous_seq>`): ukuran < 500 byte untuk 10 HP, sangat sederhana, cocok langsung dengan rantai satu urutan per perangkat (opsi A1 `RFC-0022`), dan langsung menemukan celah nomor (`GAP`).
+- **Merkle bucket** ditunda ke **Pengembangan** untuk skala sangat besar atau audit arsip lintas bulan/cabang.
 
-1. **Masa berlaku pendek (*TTL*):** setiap jatah offline wajib punya batas waktu pakai (usulan awal: **akhir shift berjalan atau maksimal 12 jam** sejak diterbitkan; nilai pasti dikunci sesudah uji lapangan). Jatah tidak boleh berlaku selamanya.
-2. **Pencabutan oleh pemilik:** saat HP hilang/rusak, pemilik menandai perangkat itu sebagai `lost`/`revoked` di server (`ADR-0017`).
-   - Jatah yang dipegang HP hilang **tidak otomatis dibagikan ulang** ke HP lain sebelum masa berlakunya habis — selaras dengan `docs/Rancangan_Ata_revisi.md` bagian 5.1 (*"Kuota milik perangkat yang belum tersambung tidak boleh dibagikan ulang"*).
-   - Jika toko sangat mendesak, pemilik dapat melakukan **pemulihan jatah manual** (dengan konfirmasi peringatan eksplisit bahwa transaksi dari HP hilang bisa menembus batas jika HP itu ternyata masih aktif offline).
-3. **Risiko jam HP yang salah atau dimundurkan:**
-   - HP kasir bisa memiliki jam yang melenceng atau diubah pengguna. Karena itu, **jam HP (`System.currentTimeMillis`) tidak boleh dipakai sendirian** untuk memutuskan apakah jatah masih berlaku.
-   - Setiap kali HP menerima jatah dari server atau koordinator LAN, HP menyimpan:
-     - `issued_at_ref` (waktu dari pemberi wewenang),
-     - `monotonic_at_issue` (jam monotonik perangkat seperti `SystemClock.elapsedRealtime()` yang tidak ikut berubah saat pengguna menggeser jam layar).
-   - Pengecekan kedaluwarsa memakai `monotonic_now - monotonic_at_issue`. Jika HP **restart** (jam monotonik reset ke 0) atau terdeteksi jam sistem **mundur** dibanding waktu referensi terakhir: jatah dianggap **tidak pasti / perlu konfirmasi** (wajib tersambung ulang ke server/koordinator, atau memakai PIN pemilik).
-   - Server tetap memvalidasi seluruh perintah berdasarkan waktu kedatangan (`recorded_at`) dan `lease_epoch`, bukan mempercayai jam HP.
+## 4. Perbandingan Pilihan Library / API Bluetooth & Wi-Fi Android (**Jangan Tambah Dulu**)
 
-### 4.3 Anggota kuorum: HP yang dibawa pulang atau mati tidak boleh membuat toko kehilangan koordinator
+Seluruh pilihan di bawah ini dibandingkan untuk kebutuhan MVP (**LAN router/hotspot + Bluetooth otomatis, 5–8 HP asli**). **Belum ada library yang ditambahkan ke repo** — pilihan akhir diputuskan lewat **ADR** setelah uji lapangan `4M.1`.
 
-**Masalah:** Dalam Raft klasik, jika 8 HP terdaftar dan 4 HP dibawa pulang/mati, 4 HP yang tersisa **gagal mencapai mayoritas (5 dari 8)** sehingga toko kehilangan koordinator.
+| Opsi | Jalur yang didukung | Butuh Google Play Services? | Library baru? | Kelebihan | Kekurangan / Risiko |
+|---|---|---|---|---|---|
+| **Android NSD (mDNS) + Socket LAN** *(bawaan OS)* | Wi-Fi LAN (router/hotspot) | Tidak | **Tidak (0 library)** | Cepat, lintas merek, kontrol penuh enkripsi & roster kita sendiri | Tidak jalan saat router mati; rawan terblokir *client isolation* & multicast di router murah |
+| **Android Bluetooth Classic (RFCOMM)** *(bawaan OS)* | Bluetooth antar-HP (tanpa router) | Tidak | **Tidak (0 library)** | Jalan saat **router/listrik mati**; cocok untuk *stream* paket catatan | Izin runtime Bluetooth Android 12+; perilaku *pairing*/batas koneksi serentak berbeda antar-merek HP |
+| **Android Bluetooth LE (BLE)** *(bawaan OS)* | Penemuan & pesan kecil antar-HP | Tidak | **Tidak (0 library)** | Sangat hemat daya; jalan saat router mati; ramah iOS masa depan | Kecepatan kecil & batas MTU/fragmentasi; lebih rumit untuk transfer ratusan catatan |
+| **Android Wi-Fi Direct (`WifiP2pManager`)** *(bawaan OS)* | Wi-Fi P2P tanpa router | Tidak | **Tidak (0 library)** | Kecepatan tinggi tanpa router | Hanya Android; negosiasi grup sering rewel/butuh dialog pengguna di banyak merek; boros baterai |
+| **Google Nearby Connections** (`play-services-nearby`) | Gabungan Bluetooth + BLE + Wi-Fi otomatis | **Ya** (tidak jalan di HP tanpa GMS) | **Ya** (dependensi Google Play Services) | Menyembunyikan kerumitan pindah Bluetooth/Wi-Fi di banyak HP | Bergantung pada layanan Google; dukungan iOS terbatas hanya Wi-Fi LAN; estafet *multi-hop* tetap harus kita bangun sendiri |
 
-**Solusi yang diusulkan — Pisahkan daftar perangkat terdaftar dan anggota kuorum aktif:**
-1. **Perangkat terdaftar (`store_device_roster`):** seluruh HP yang sah di toko (bisa 10 HP, termasuk HP cadangan atau HP pemilik yang sering dibawa keluar).
-2. **Anggota kuorum aktif (*voting group*):** hanya HP yang **tergabung di kelompok LAN saat ini** dan berstatus `active` di roster.
-   - Saat **tutup kasir / keluar sopan**, HP mengirim pesan *leave* agar kelompok segera mengecilkan kuorum secara bersih.
-   - **Saat ada HP mati mendadak atau dibawa pulang tanpa *leave*:**
-     - Kelompok tetap bertahan selama masih ada mayoritas dari anggota yang terakhir disepakati (`floor(N/2) + 1`).
-     - Untuk kasus ekstrem (misalnya 6 dari 8 HP dibawa pulang/mati sehingga tersisa 2 HP di toko), **tidak boleh** ada perubahan kuorum diam-diam dari kelompok kecil (karena itu bisa memicu dua koordinator saat router bermasalah).
-     - **Jalan keluar yang aman dan tanpa setelan pengguna:**
-       1. Jika salah satu HP yang tersisa punya **internet ke server**, server menerbitkan **`lease_epoch` baru** untuk kelompok baru yang hanya berisi HP-HP yang sedang aktif terlihat oleh server (HP lama yang tidak merespons dibiarkan memakai aturan jatah kedaluwarsa 4.2).
-       2. Jika **internet juga mati total** dan kuorum hilang, toko **tetap bisa jualan tunai normal**. Aksi berbatas tetap jalan memakai jatah yang sudah dipegang masing-masing HP, atau PIN pemilik bila jatah habis.
-3. **Catatan batas:** angka minimum/maksimum ukuran kelompok kuorum (misalnya selalu 3–5 *voter* saat banyak HP hadir, sisanya *learner/non-voter* agar lalu lintas Raft ringan untuk 10 HP) akan dibuktikan di model TLA+ dan uji 8 HP asli (`docs/rencana-pembuktian-banyak-kasir.md`).
+*Saran awal untuk diuji di `4M.1` (bukan keputusan akhir):* bandingkan langsung **gabungan bawaan OS (`NSD/Socket LAN` + `Bluetooth Classic/BLE`)** vs **`Google Nearby Connections`** pada 5–8 HP asli (termasuk HP murah dan kondisi router mati/layar mati). Pilih yang paling stabil di toko nyata lewat ADR.
 
-### 4.4 Aturan retur dari HP lain, termasuk mencegah retur dobel
+## 5. Gerbang Wajib Sebelum Skema Dikunci & ADR yang Dibutuhkan
 
-**Keputusan pemilik:** retur sebagian dan beda hari masuk **MVP**.
-
-1. **Bentuk data (selalu *append-only*):**
-   - Retur memakai perintah baru (`SALE_RETURN = 8`, sudah dicadangkan di `perintah.proto`).
-   - Wajib merujuk transaksi asal: `(original_sale_id, original_line_no)`, `qty_return_milli`, nominal pengembalian, `refund_cash_source` (shift aktif atau `Kas Toko / Bank` untuk beda hari/lintas shift), alasan, dan `approved_by` (supervisor/pemilik sesuai RBAC).
-   - Transaksi penjualan asal **tidak pernah diubah**.
-2. **Aturan batas jumlah:**
-   - Total retur untuk satu baris asal tidak boleh melebihi jumlah yang dibeli: `sum(qty_return_milli) <= qty_beli_milli`.
-   - Jendela retur mengikuti `docs/Rancangan_Ata_revisi.md` bagian 7 (usulan 30 hari, paling lama 90 hari; di luar itu perlu proses manual pemilik).
-3. **Retur dari HP lain & mencegah retur dobel:**
-   - **Kasus A — Tersambung ke server atau koordinator LAN berkuorum:** sebelum uang pengembalian keluar, HP memeriksa dan mendaftarkan **klaim retur** (`return_claim_key = (original_sale_id, original_line_no, return_id)`) pada wewenang aktif. Jika dua kasir di HP berbeda memproses struk yang sama bersamaan, hanya satu klaim yang lolos sesuai sisa `qty_beli_milli - qty_sudah_diretur_milli`.
-   - **Kasus B — Offline sendirian / tidak terhubung ke koordinator:** HP lain **tidak bisa memastikan** apakah struk itu baru saja diretur di HP lain. Oleh karena itu:
-     - Retur lintas-HP tanpa konfirmasi wewenang **diblokir dari jalur otomatis**.
-     - Hanya boleh dilanjutkan dengan **PIN pemilik** disertai peringatan besar: *"HP tidak terhubung. Pastikan struk ini belum pernah diretur di HP lain."*
-   - **Kasus C — Terjadi retur dobel akibat override PIN offline:** server **tidak membuang** catatan retur kedua (karena uang fisik sudah keluar dari laci). Server tetap mencatatnya secara jujur untuk kecocokan laci, lalu membuat **peringatan/tugas periksa Kritis** untuk pemilik agar tidak ada kerugian tersembunyi.
-4. **Dampak akuntansi:** jurnal `sale_return` membalik penjualan, kas/piutang, serta persediaan/HPP secara proporsional sesuai `RFC-0020` dan `Rancangan_Ata_akuntansi.md` bagian 2 (dirinci sebelum `4B.2b`).
-
-### 4.5 Autentikasi antar-HP, enkripsi di LAN, dan pencabutan perangkat
-
-1. **Identitas perangkat:** setiap HP sudah memiliki kunci **Ed25519** yang terdaftar di server (`ADR-0017`).
-2. **Daftar perangkat toko bertanda tangan server (`store_device_roster`):**
-   - Server mengirim daftar perangkat aktif satu toko (`device_id`, `device_code`, `public_key`, `status`, `roster_version`) yang ditandatangani server (data turun `unduh.proto`).
-   - HP hanya mau berbicara di LAN dengan HP yang ada di `store_device_roster` **untuk `tenant_id` dan `store_id` yang sama** dan berstatus `active`.
-3. **Autentikasi & enkripsi jalur LAN:**
-   - Komunikasi antar-HP wajib terenkripsi dan saling membuktikan kunci publik Ed25519 (misalnya **TLS 1.3 dua arah / mTLS** atau protokol *Noise*). Pemilihan library spesifik **belum diputuskan** — wajib melalui verifikasi Android dan ADR terpisah sebelum kode ditulis.
-   - Setiap paket perintah tetap membawa tanda tangan Ed25519 pengirim asli, sehingga perangkat perantara di LAN tidak dapat mengubah isi maupun memalsukan identitas pengirim.
-   - `harga_beli` dan `harga_setor` tetap berupa *ciphertext* menuju kunci publik server (`RFC-0022`). HP kasir lain tidak pernah bisa mendekripsinya.
-4. **Pencabutan perangkat di LAN:**
-   - Ketika pemilik mencabut perangkat (`revoked` / `lost`), server menaikkan `roster_version`.
-   - Begitu **satu saja** HP di toko mendapat `store_device_roster` terbaru dari server, ia otomatis menyebarkan daftar bertanda tangan server tersebut ke seluruh rekan LAN-nya.
-   - Semua HP yang melihat `roster_version` lebih baru langsung memutus koneksi dari perangkat yang dicabut dan menolak pesan barunya (sebelum semua HP sempat online ke server).
-   - Catatan jujur: jika **seluruh** toko sedang offline total, pencabutan baru berlaku setelah minimal satu HP tersambung ke server.
-
-### 4.6 Jaringan: isolasi klien, Wi-Fi tanpa internet, layar mati, penemuan otomatis & cadangan QR
-
-| Kondisi jaringan | Risiko nyata di toko | Rancangan penanganan |
-|---|---|---|
-| **Isolasi klien (*AP/client isolation*)** | Router murah atau hotspot publik memblokir komunikasi langsung antar-HP walau satu Wi-Fi | Aplikasi mendeteksi kegagalan koneksi peer dengan batas waktu singkat, menampilkan peringatan bahasa awam (*"Jaringan Wi-Fi ini tidak mengizinkan HP saling terhubung"*), **tidak macet**, penjualan tunai tetap jalan, dan sinkron lewat server tetap berjalan jika ada internet |
-| **Wi-Fi tanpa internet** | Android sering tidak merutekan lalu lintas ke Wi-Fi yang dianggap tidak punya internet | Lapisan jaringan LAN di Android mengikat socket secara eksplisit ke objek `Network` Wi-Fi lokal (bukan mengandalkan rute default internet) |
-| **Layar mati / Doze mode Android** | Android menidurkan proses, memutus multicast, dan menjatuhkan socket | HP yang layarnya mati/masuk latar belakang **melepas peran koordinator** secara anggun (atau memicu pemilihan ulang cepat). Pertukaran LAN diutamakan saat layar aktif; opsi *foreground service* singkat selama shift buka akan diuji pada HP asli |
-| **Penemuan otomatis** | Pengguna dilarang menyetel IP atau memilih HP induk | Memakai **mDNS / NSD (DNS-SD)** di LAN (`_ata-pos._tcp`) dengan identitas `store_id` yang disamarkan/hash agar tidak membocorkan nama toko, diikuti jabat tangan kriptografi `store_device_roster` |
-| **Cadangan QR (bila multicast diblokir)** | Sebagian router/hotspot Android memblokir siaran mDNS | Sediakan tombol **"Sambung via QR"** yang menampilkan QR berisi alamat IP lokal, port, `device_id`, dan kode sesi sekali pakai; HP lain tinggal memindai tanpa mengetik IP |
-
-### 4.7 Version vector `device_seq` dibanding Merkle bucket: mana yang dipakai dan kapan
-
-| Aspek | Version Vector (`device_seq`) | Merkle Bucket (pohon hash rentang) |
-|---|---|---|
-| **Cara kerja** | Tiap HP mengirim peta `{device_id -> contiguous_seq}` terakhir yang sudah ia punya | Perintah dikelompokkan per rentang waktu/ID menjadi pohon hash; hanya cabang yang berbeda yang dibandingkan |
-| **Ukuran pesan (10 HP)** | Sangat kecil (< 500 byte untuk 10 perangkat) | Lebih besar untuk data kecil dan lebih rumit |
-| **Kompleksitas kode & bukti** | Sederhana, cocok langsung dengan rantai `device_seq` satu per perangkat (opsi A1 di `RFC-0022`) | Lebih rumit, rentan bug batas rentang/*bucket* |
-| **Deteksi celah nomor (`GAP`)** | Langsung terlihat (`seq_penerima < seq_pengirim`) | Tidak langsung menunjukkan urutan nomor per perangkat |
-| **Kapan lebih unggul** | Toko kecil–menengah (1–50 HP) | Ribuan perangkat, arsip sangat besar, atau sinkronisasi DTN lintas banyak hari tanpa koneksi |
-
-**Keputusan yang diusulkan:**
-- **MVP:** gunakan **Version Vector `device_seq`** untuk pertukaran LAN antar-HP (target 10 HP, uji 8 HP) dan pelacakan `GAP`.
-- **Pengembangan / skala besar:** **Merkle bucket** ditunda dan baru dipertimbangkan bila dibutuhkan untuk DTN lintas cabang atau audit integritas arsip besar.
-
-## 5. Ringkasan Dampak & Hal yang Harus Dikunci
-
-1. **Perubahan terhadap rancangan lama:** `docs/Rancangan_Ata_revisi.md` bagian 4 dan 6 masih menyebut **NATS di hub toko** untuk multi-kasir. Usulan ini menggantinya dengan **LAN peer-to-peer + koordinator otomatis (tanpa NATS di MVP)**. Hub opsional baru ditambah bila uji lapangan gagal memenuhi kriteria (`docs/rencana-pembuktian-banyak-kasir.md`).
-2. **Syarat sebelum mengunci skema:** sesuai arah pemilik, **RFC-0023 wajib disetujui pemilik sebelum skema stok, kasbon, dan retur dikunci** (dan sebelum kode multi-kasir ditulis).
-3. **ADR yang dibutuhkan setelah disetujui:**
-   - ADR: **Menghapus NATS dari MVP** (menggantikan sementara bagian 4 & 6 rancangan revisi).
-   - ADR: **Format tanda tangan Ed25519 per perintah & `store_device_roster`**.
-   - ADR: **Pemilihan library konsensus (Raft), transport LAN terenkripsi (TLS 1.3/Noise), dan penemuan mDNS/NSD** (setelah uji kelayakan Android & audit `cargo-deny`).
-   - ADR: **Aturan TTL jatah offline & *grace period* HP hilang** (setelah hasil pembuktian).
+1. **Gerbang wajib:** sesuai arah pemilik, **`RFC-0023` disetujui + percobaan fisik 5–8 HP asli (`router mati`, `tanpa sinyal`, `layar mati`) wajib lulus terlebih dahulu sebelum skema stok, kasbon, dan retur dikunci.**
+2. **ADR yang dibutuhkan setelah disetujui & uji `4M.1` lulus:**
+   - ADR: **Keluarkan NATS, Raft/koordinator LAN, dan jatah offline dari MVP** (lokal dulu: LAN + Bluetooth + estafet).
+   - ADR: **Format tanda tangan Ed25519 per perintah, estafet antar-HP di server, dan `store_device_roster`.**
+   - ADR: **Pilihan API/library Bluetooth & Wi-Fi Android** (hasil perbandingan uji `4M.1`).
+   - ADR: **Aturan retur lintas HP, bentrok kasbon/saldo agen saat offline, dan peringatan pemilik.**
 
 ## 6. Pertanyaan Terbuka untuk Pemilik
 
-1. Apakah **batas waktu jatah offline (TTL)** awal **akhir shift / maksimal 12 jam** sudah cocok untuk operasional toko?
-2. Untuk **retur lintas HP saat offline total**, apakah wajib **PIN pemilik** (usulan RFC ini) atau boleh supervisor?
-3. Apakah daftar peran *voter* kuorum (misalnya maksimal 5 *voter* saat ada 8–10 HP agar lalu lintas ringan) cocok untuk dijadikan dasar model TLA+?
-4. Apakah pemilik menyetujui **NATS dikeluarkan dari MVP** dan dicatat lewat ADR baru setelah tinjauan ini selesai?
+1. Apakah setuju **PIN pemilik** wajib untuk kasbon, retur, dan saldo agen saat HP tidak tersambung ke server (sesuai revisi ini)?
+2. Apakah HP percobaan `4M.1` boleh menggunakan **gabungan bawaan OS** (tanpa Google Play Services) dulu sebagai kandidat utama dibanding `Google Nearby Connections`?
+3. Apakah pemilik setuju **NATS, Raft, dan jatah offline** seluruhnya dicatat keluar dari MVP ke **Pengembangan** lewat ADR baru setelah tinjauan ini?

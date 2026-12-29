@@ -102,9 +102,9 @@ Semua RFC di bawah ini masih berstatus **Usulan** dan **belum boleh dikodekan** 
 | `RFC-0020` | Spesifikasi bagan akun (COA), pemetaan jurnal `4B`, dan 5 kasus harga beli terlambat | PR #61 (draf) | **Usulan** |
 | `RFC-0021` | Spesifikasi *wire format* (`perintah.proto`, `unduh.proto`, `format_version = 2`) dan migrasi `0013+`/`0009+` | PR #61 (draf) | **Usulan** |
 | `RFC-0022` | Sesi pemilik, `device_seq` A1, *envelope encryption* offline, dan uji Android kripto | PR #61 (draf) | **Usulan** |
-| `RFC-0023` | Arsitektur banyak kasir (LAN tanpa hub + koordinator otomatis + server), jatah offline, dan retur lintas HP | `docs/rfc/RFC-0023-banyak-kasir-lan-dan-server.md` | **Usulan** |
+| `RFC-0023` | Arsitektur banyak kasir lokal dulu (LAN + Bluetooth otomatis + estafet HP bersinyal; tanpa Raft & tanpa jatah offline di MVP) | `docs/rfc/RFC-0023-banyak-kasir-lan-dan-server.md` | **Usulan** |
 
-> **Gerbang wajib sebelum skema dikunci:** **`RFC-0023` (banyak kasir) harus disetujui pemilik terlebih dahulu sebelum skema stok, kasbon, dan retur dikunci.**
+> **Gerbang wajib sebelum skema dikunci:** **`RFC-0023` disetujui pemilik DAN percobaan fisik `4M.1` (5–8 HP asli, router mati, tanpa sinyal, layar mati) wajib LULUS sebelum skema stok, kasbon, dan retur dikunci.**
 
 ---
 
@@ -123,7 +123,7 @@ Semua RFC di bawah ini masih berstatus **Usulan** dan **belum boleh dikodekan** 
 ## Fase 4C: Barang dan Harga
 - [ ] **4C.1 Master barang, satuan bertingkat/curah, dan lokasi rak.** Migrasi server `0013+`/HP `0009+` untuk `product_unit` (satuan dasar & konversi tetap), lokasi rak utama/cadangan, `track_expiry`, `min_stock_milli`, penanda `ownership_kind` (`milik_sendiri`/`titipan` tanpa `harga_setor`), dan perintah offline `PRODUCT_CREATE = 23`.
   - **Cek:** beli `0,25 kg` atau *"beli gula Rp 5.000"* (`locked_subtotal_rp`, `format_version = 2`) mengunci total baris tepat tanpa selisih Rp 1; validasi `BUG-0015` tidak memicu tanda periksa palsu.
-  - **Ketergantungan:** `4P.1`, `4P.2`, dan **persetujuan `RFC-0023`**.
+  - **Ketergantungan:** `4P.1`, `4P.2`, serta **`RFC-0023` disetujui dan `4M.1` lulus**.
   - **Status RFC/ADR:** `RFC-0019`, `RFC-0021` (Usulan).
 - [ ] **4C.2 Harga per golongan, izin tawar-menawar, dan daftar barang cepat.** Tabel `price_tier` (`eceran`, `grosir`, terbuka untuk tambahan), `product_tier_price`, daftar barang cepat/PLU, serta audit ubah harga satuan per baris (RBAC).
   - **Cek:** pelanggan tanpa member selalu dapat harga `eceran`; ubah harga baris tanpa izin ditolak `ata-core` dan server; jejak audit mencatat harga awal vs akhir dan pemberi izin.
@@ -131,9 +131,9 @@ Semua RFC di bawah ini masih berstatus **Usulan** dan **belum boleh dikodekan** 
   - **Status RFC/ADR:** `RFC-0019`, `RFC-0021` (Usulan).
 
 ## Fase 4D: Transaksi Harian, Retur, dan Struk Kertas
-- [ ] **4D.1 Pelanggan, saldo awal piutang, dan kasbon (FIFO).** Data pelanggan (minim data pribadi di perintah), `CUSTOMER_CREATE = 24` offline, `RECEIVABLE_OPENING = 18`, `RECEIVABLE_PAYMENT = 19` (FIFO), batas utang (ubah batas online saja), **Mode Ketat** (bawaan) dan **Mode Batas** (`RFC-0019` + jatah offline `RFC-0023`).
-  - **Cek:** kasbon terhitung dari catatan *append-only*; cicilan memotong utang paling lama dulu; lewat batas ditolak tanpa PIN pemilik; Mode Ketat selalu meminta PIN pemilik.
-  - **Ketergantungan:** `4P.2`, **`RFC-0023` disetujui pemilik** (sebelum skema kasbon dikunci).
+- [ ] **4D.1 Pelanggan, saldo awal piutang, dan kasbon (FIFO).** Data pelanggan (minim data pribadi di perintah), `CUSTOMER_CREATE = 24` offline, `RECEIVABLE_OPENING = 18`, `RECEIVABLE_PAYMENT = 19` (FIFO), batas utang (ubah batas online saja). **Server jadi wasit saat online**; bila offline (tanpa jatah offline di MVP), kasbon **wajib PIN pemilik** dengan peringatan data mungkin belum terbaru, dan bentrok ditandai di server.
+  - **Cek:** kasbon terhitung dari catatan *append-only*; cicilan memotong utang paling lama dulu; saat online lewat batas ditolak tanpa PIN pemilik; saat offline wajib PIN pemilik + peringatan jelas; bentrok ditandai di server.
+  - **Ketergantungan:** `4P.2`, **`RFC-0023` disetujui dan uji `4M.1` lulus** (sebelum skema kasbon dikunci).
   - **Status RFC/ADR:** `RFC-0019`, `RFC-0021`, `RFC-0023` (Usulan).
 - [ ] **4D.2 Multipembayaran, verifikasi MDR, potongan nota, *hold bill*, dan nota digital WA.** Campuran `tunai`/`transfer`/`QRIS`/`EDC`/`kasbon`, sakelar aktif/nonaktif per metode bayar, verifikasi manual non-tunai + biaya MDR (`PAYMENT_STATUS = 7`), potongan/pembulatan nota, tahan keranjang (*hold/park*), dan bagikan ringkasan nota/kasbon ke teks/gambar (WA).
   - **Cek:** jumlah seluruh pembayaran = total bersih; kembalian hanya dari tunai; potongan nota pada keranjang campuran tidak mengurangi `Utang Titipan`; keranjang yang ditahan selamat saat aplikasi ditutup paksa.
@@ -143,9 +143,9 @@ Semua RFC di bawah ini masih berstatus **Usulan** dan **belum boleh dikodekan** 
   - **Cek:** stok, piutang, dan saldo kembali utuh; data penjualan lama tidak pernah diubah; *void* lintas shift tidak menggeser laporan shift lama.
   - **Ketergantungan:** `4D.2`.
   - **Status RFC/ADR:** `RFC-0019`, `RFC-0020`, `RFC-0021` (Usulan).
-- [ ] **4D.4 Retur barang sebagian dan beda hari (`SALE_RETURN = 8`).** Retur merujuk `(original_sale_id, original_line_no)` dan `qty_return_milli`, persetujuan supervisor/pemilik, sumber kas beda hari, jendela retur 30–90 hari, serta penjagaan retur dobel lintas HP (`RFC-0023` bagian 4.4).
-  - **Cek:** total retur tidak melebihi jumlah beli; dua retur serentak di dua HP (terhubung LAN/server) hanya meloloskan satu sesuai sisa; retur lintas HP offline meminta PIN pemilik + peringatan jelas; retur dobel hasil override dicatat jujur + tugas periksa Kritis.
-  - **Ketergantungan:** `4D.3`, **`RFC-0023` disetujui pemilik** (sebelum skema retur dikunci).
+- [ ] **4D.4 Retur barang sebagian dan beda hari (`SALE_RETURN = 8`).** Retur merujuk `(original_sale_id, original_line_no)` dan `qty_return_milli`, persetujuan supervisor/pemilik, sumber kas beda hari, jendela retur 30–90 hari. **Server jadi wasit saat online**; bila offline, retur lintas HP **wajib PIN pemilik** + peringatan risiko retur dobel (`RFC-0023` bagian 3.4).
+  - **Cek:** total retur tidak melebihi jumlah beli; dua retur serentak saat online hanya meloloskan satu sesuai sisa; retur lintas HP offline meminta PIN pemilik + peringatan jelas; retur dobel hasil override dicatat jujur + tugas periksa Kritis.
+  - **Ketergantungan:** `4D.3`, **`RFC-0023` disetujui dan uji `4M.1` lulus** (sebelum skema retur dikunci).
   - **Status RFC/ADR:** `RFC-0023` (Usulan — menggantikan status lama retur di `ADR-0007` dan `Rancangan_Ata_revisi.md`).
 - [ ] **4D.5 Struk kertas (printer termal diuji di alat asli).** Perluasan antrean `print_job` dan adapter cetak Bluetooth/USB di Android (sesuai batas arsitektur `ata-core` tidak menyentuh hardware langsung), cetak ulang (*reprint*), dan status gagal cetak yang jujur.
   - **Cek:** cetak struk penjualan, retur, dan cetak ulang berhasil di **minimal 1 printer termal Bluetooth/USB asli** (58 mm atau 80 mm); printer mati/kertas habis tidak menggagalkan transaksi bayar.
@@ -155,7 +155,7 @@ Semua RFC di bawah ini masih berstatus **Usulan** dan **belum boleh dikodekan** 
 ## Fase 4E: Stok dan Pembelian
 - [ ] **4E.1 Terima barang (`STOCK_RECEIVE = 12`), tempo (`SUPPLIER_SETTLE = 13`), bonus `Rp 0`, dan `harga_beli` terenkripsi.** Status `lunas_laci`, `lunas_kas_toko`, dan `tempo` (`Tandai Lunas` satu kali); input harga per satuan atau total baris; peringatan bila harga beli naik mendekati harga jual; boleh offline terenkripsi.
   - **Cek:** baris bonus `Rp 0` menambah stok tanpa jurnal nominal; `harga_beli` terenkripsi tidak terbaca di sesi kasir dan tidak dikirim kembali di `sync_change_log`.
-  - **Ketergantungan:** `4P.2`, `4C.1`, **`RFC-0023` disetujui pemilik** (sebelum skema stok dikunci).
+  - **Ketergantungan:** `4P.2`, `4C.1`, **`RFC-0023` disetujui dan uji `4M.1` lulus** (sebelum skema stok dikunci).
   - **Status RFC/ADR:** `RFC-0019`, `RFC-0021`, `RFC-0022` (Usulan).
 - [ ] **4E.2 Koreksi harga beli (`COST_CORRECT = 17`) dan batal antrean (`QUEUE_ITEM_CANCEL = 22`).** Koreksi/lengkapi harga beli dan pembatalan catatan antrean salah ketik lewat perintah baru (antrean lama tidak dihapus sebelum `durable_seq`).
   - **Cek:** perintah lama tetap utuh di antrean lokal; server memproses pembatalan dan koreksi secara idempoten.
@@ -186,21 +186,21 @@ Semua RFC di bawah ini masih berstatus **Usulan** dan **belum boleh dikodekan** 
   - **Ketergantungan:** `4P.2`, `4D.3`.
   - **Status RFC/ADR:** `RFC-0019`, `RFC-0020`, `RFC-0021` (Usulan).
 
-## Fase 4M: Banyak Kasir (MVP — Urutan Wajib: Pembuktian → Server → LAN)
-> Seluruh tiga langkah di bawah ini masuk **MVP** (dirancang untuk **10 HP**, diuji **minimal 5 HP asli, target 8 HP**). **NATS tidak dipakai di MVP.**
+## Fase 4M: Banyak Kasir (MVP — Lokal Dulu: Pembuktian → Server → LAN & Bluetooth)
+> Seluruh tiga langkah di bawah ini masuk **MVP** (dirancang untuk **10 HP**, diuji **5–8 HP asli**). **NATS, Raft/koordinator LAN, dan jatah offline tidak dipakai di MVP** (dipindah ke Bagian B Pengembangan).
 
-- [ ] **4M.1 Pembuktian banyak kasir (TLA+ dan uji 5–8 HP asli).** Jalankan rencana pada `docs/rencana-pembuktian-banyak-kasir.md`: buat model `tla/BanyakKasir.tla` (putus, sambung, ganti koordinator, kasbon bersamaan, retur dobel, HP hilang) dan percobaan fisik minimal 5 HP (target 8 HP) untuk penemuan otomatis, pilih/matikan koordinator, cabut router, layar mati, hotspot, dan isolasi klien.
-  - **Cek:** 7 sifat TLA+ lolos TLC dan seluruh kriteria lulus (Go/No-Go) di `docs/rencana-pembuktian-banyak-kasir.md` Bagian 3 terpenuhi (atau aktifkan rencana mundur ke hub bila gagal).
+- [ ] **4M.1 Pembuktian banyak kasir (TLA+ dan uji wajib 5–8 HP asli).** Jalankan rencana pada `docs/rencana-pembuktian-banyak-kasir.md`: buat model `tla/BanyakKasir.tla` (estafet multi-jalur, putus-sambung, retur dobel/bentrok offline, HP dicabut, `durable_seq` hanya dari server) dan percobaan fisik **5–8 HP asli** (**router mati**, **tanpa sinyal + 1 HP bersinyal jadi kurir**, **layar mati**, hotspot, isolasi klien, serta perbandingan kandidat API Bluetooth/Wi-Fi Android **tanpa menambah library dulu**).
+  - **Cek:** 6 sifat TLA+ lolos TLC dan seluruh kriteria lulus (Go/No-Go) di `docs/rencana-pembuktian-banyak-kasir.md` Bagian 3 terpenuhi (atau aktifkan rencana mundur ke hub bila gagal). **Wajib lulus sebelum skema stok, kasbon, dan retur dikunci.**
   - **Ketergantungan:** **`RFC-0023` dan `docs/rencana-pembuktian-banyak-kasir.md` disetujui pemilik** (jangan menulis kode percobaan sebelum disetujui).
-  - **Status RFC/ADR:** `RFC-0023` (Usulan — ADR untuk mengeluarkan NATS dari MVP dibuat setelah disetujui).
-- [ ] **4M.2 Banyak kasir lewat server.** Dukung >5 HP aktif bersamaan (rancang 10, uji 8) yang terhubung ke server: `store_device_roster` bertanda tangan server, tanda tangan Ed25519 per perintah (siap DTN), stok dihitung dari mutasi *append-only*, sewa jatah offline (`lease_epoch` + TTL + jam monotonik), pencabutan perangkat, dan pencegahan retur dobel di server.
-  - **Cek:** uji paralel 8 perangkat ke PostgreSQL 19 asli membuktikan tidak ada transaksi hilang/ganda, jatah ganda tertahan, retur dobel tertahan, dan perangkat dicabut langsung ditolak.
-  - **Ketergantungan:** `4M.1`, `4D.1`, `4D.4`, `4E.1`.
-  - **Status RFC/ADR:** `RFC-0023` (Usulan — butuh ADR format tanda tangan per perintah & `store_device_roster`).
-- [ ] **4M.3 Banyak kasir di LAN tanpa hub (otomatis).** Pertukaran catatan peer-to-peer lewat *version vector* `device_seq`, autentikasi & enkripsi jalur LAN berbasis `store_device_roster`, penemuan otomatis mDNS/NSD + cadangan QR, deteksi isolasi klien, pengikatan socket Wi-Fi tanpa internet, lepas koordinator saat layar mati, dan koordinator otomatis (mis. Raft) untuk aksi berbatas (kasbon, stok langka, saldo agen, retur). **Penjualan tunai biasa tidak menunggu koordinator.**
-  - **Cek:** uji 8 HP asli di router normal, tanpa internet, cabut router, layar mati, hotspot, dan isolasi klien lulus kriteria `docs/rencana-pembuktian-banyak-kasir.md`; antrean HP tetap hanya dibuang jika `device_seq <= durable_seq` dari server.
-  - **Ketergantungan:** `4M.1`, `4M.2`.
-  - **Status RFC/ADR:** `RFC-0023` (Usulan — butuh ADR pilihan library Raft, transport LAN terenkripsi, dan mDNS/NSD).
+  - **Status RFC/ADR:** `RFC-0023` (Usulan — ADR untuk mengeluarkan NATS, Raft, dan jatah offline dari MVP dibuat setelah disetujui).
+- [ ] **4M.2 Banyak kasir lewat server (wasit online + terima estafet).** Dukung >5 HP aktif bersamaan (rancang 10, uji 8) yang terhubung ke server: `store_device_roster` bertanda tangan server, tanda tangan Ed25519 per perintah, terima catatan **titipan dari HP lain** (validasi tanda tangan perangkat asal + balas `durable_seq` per `device_id` asal), stok dihitung dari mutasi *append-only*, pencabutan perangkat, serta deteksi & penandaan bentrok (kasbon, saldo agen, retur dobel).
+  - **Cek:** uji paralel 8 perangkat ke PostgreSQL 19 asli membuktikan tidak ada transaksi hilang/ganda, catatan estafet valid diterima sekali, *ciphertext* tidak terbaca di kurir, bentrok offline ditandai jujur, dan perangkat dicabut langsung ditolak.
+  - **Ketergantungan:** `4M.1` lulus, `4D.1`, `4D.4`, `4E.1`.
+  - **Status RFC/ADR:** `RFC-0023` (Usulan — butuh ADR format tanda tangan per perintah, estafet server, & `store_device_roster`).
+- [ ] **4M.3 Pertukaran otomatis LAN (router/hotspot) & Bluetooth + estafet HP bersinyal.** Pertukaran catatan peer-to-peer otomatis lewat *version vector* `device_seq`, autentikasi & enkripsi saluran berbasis `store_device_roster`, penemuan otomatis LAN + Bluetooth (cadangan QR), deteksi isolasi klien, pengikatan socket Wi-Fi tanpa internet, serta penerusan otomatis catatan HP tanpa sinyal lewat HP yang kebetulan bersinyal. **Penjualan tunai biasa tidak menunggu siapa pun.**
+  - **Cek:** uji 5–8 HP asli di router normal, router mati (Bluetooth), tanpa sinyal + 1 HP kurir, layar mati, hotspot, dan isolasi klien lulus kriteria `docs/rencana-pembuktian-banyak-kasir.md`; antrean HP tetap hanya dibuang jika `device_seq <= durable_seq` dari server.
+  - **Ketergantungan:** `4M.1` lulus, `4M.2`.
+  - **Status RFC/ADR:** `RFC-0023` (Usulan — butuh ADR pilihan API/library Bluetooth & Wi-Fi Android berdasarkan hasil `4M.1`).
 
 ## Fase 5: Siap dipakai
 - [ ] **5.1 Cadangan dan pemulihan** dengan `device_id` baru. Antrean lama tetap terkirim (`draining`). Modelkan dulu di TLA+.
@@ -209,7 +209,7 @@ Semua RFC di bawah ini masih berstatus **Usulan** dan **belum boleh dikodekan** 
 - [ ] **5.4 Kani** untuk uang, pembaca kiriman, dan nomor urut.
 - [ ] **5.4b Fuzzing (`cargo fuzz`)** *(wajib sebelum `5.5`; rencana saja — menunggu persetujuan alat `cargo-fuzz` dan Rust `nightly` khusus fuzzing)*: uji masukan rusak untuk pembaca format kiriman (`perintah.rs`) dan paket unduh (`sinkron_turun.rs`), dijalankan terjadwal tiap malam tanpa mengubah toolchain utama.
 - [ ] **5.5 Server sungguhan:** hosting, TLS, backup otomatis, latihan pemulihan. *(Wajib ditutup sebelum `5.5`: `BUG-0051`, `BUG-0053`, dan tugas `5.4b` fuzzing. Uji pendaftaran dari `4.2b.5` yang ditunda ke sini: pindai QR fisik di HP asli, penyimpanan kunci Android Keystore asli, daftar ke server HTTPS asli, dan unduhan awal sampai `initial_sync_done == true`; lihat `ADR-0032`.)*
-- [ ] **5.6 Uji lapangan:** cabut daya, mode pesawat, HP termurah, printer termal asli, 8 HP kasir bersamaan, ukur target performa rancangan bagian 3 (`simpan p99 < 20 ms`, `cari barcode p99 < 5 ms`, `buka setelah mati mendadak < 2 detik`), 1 minggu berdampingan dengan catatan lama.
+- [ ] **5.6 Uji lapangan:** cabut daya, mode pesawat, router mati (Bluetooth), estafet 1 HP bersinyal, HP termurah, printer termal asli, 8 HP kasir bersamaan, ukur target performa rancangan bagian 3 (`simpan p99 < 20 ms`, `cari barcode p99 < 5 ms`, `buka setelah mati mendadak < 2 detik`), 1 minggu berdampingan dengan catatan lama.
 
 **Syarat lanjut ke pilot:** tidak ada transaksi hilang atau ganda, pemulihan backup pernah berhasil, tinjauan akuntan (`4B.6`) selesai, printer asli lulus uji, dan uji banyak kasir lulus kriteria. Minta juga seorang programmer berpengalaman meninjau bagian keamanan dan sinkronisasi.
 
@@ -223,7 +223,7 @@ Semua RFC di bawah ini masih berstatus **Usulan** dan **belum boleh dikodekan** 
 | Keputusan B.2 & Bagian 8.1 — Presisi *fixed-point* `i64`/`i128`, pembulatan setengah menjauhi nol | `1.1` (selesai), `4P.1`, `4C.1`, `4B.3` |
 | Bagian 1 — Satuan bertingkat, barang curah, beli per nominal uang (`locked_subtotal_rp`) | `4C.1` |
 | Bagian 2 — Harga eceran/grosir, tawar-menawar RBAC, audit ubah harga baris, potongan/pembulatan nota | `4C.2`, `4D.2` |
-| Bagian 3 — Kasbon pelanggan, cicilan FIFO, saldo awal piutang, Mode Ketat & Mode Batas | `4D.1`, `4M.2`, `4M.3` |
+| Bagian 3 — Kasbon pelanggan, cicilan FIFO, saldo awal piutang, Mode Ketat & Mode Batas (PIN pemilik saat offline) | `4D.1`, `4M.2`, `4M.3` |
 | Bagian 4 — Multipembayaran, sakelar metode bayar, verifikasi manual + biaya MDR | `4D.2` |
 | Bagian 4 — Nota & bukti kasbon digital (teks/gambar WA) | `4D.2` |
 | Bagian 4 — Arus kas laci lengkap, gaji harian, kasbon karyawan, sosial/non-operasional, *prive* uang, pindah kas, suntik modal | `4F.1` |
@@ -236,14 +236,14 @@ Semua RFC di bawah ini masih berstatus **Usulan** dan **belum boleh dikodekan** 
 | Bagian 5e — Layanan agen (tarik tunai, transfer/top-up, isi/tarik saldo, `AGENT_VOID`) | `4G.2`, `4B.2b` |
 | Bagian 6 — Satu HP tampilan menurut peran & RBAC pemilik tanpa tutup shift kasir | `4F.2` |
 | Bagian 7 & Bagian 8.3 — Matriks jurnal pembukuan, penyesuaian HPP/*prive* menyusul, struktur Laba Rugi | `4B.2a`, `4B.2b`, `4B.3`, `4B.4`, `4B.5`, `4B.6` |
-| Risiko banyak kasir (diselaraskan ke `RFC-0023`) — >5 HP aktif (rancang 10, uji 8), tanpa HP induk | `4M.1`, `4M.2`, `4M.3`, `5.6` |
+| Risiko banyak kasir (diselaraskan ke `RFC-0023`) — >5 HP aktif (rancang 10, uji 5–8), lokal dulu (LAN + Bluetooth + estafet) | `4M.1`, `4M.2`, `4M.3`, `5.6` |
 
 ---
 
 # Bagian B — Pengembangan (Sesudah MVP, Dirinci Nanti)
 
 1. **Pilot lanjutan & web pemilik:** web laporan pemilik, integrasi otomatis QRIS/transfer/EDC dan API agen/PPOB (RFC terpisah). Pajak dikonfirmasi akuntan.
-2. **DTN / titip kirim Bluetooth:** menyalin paket perintah bertanda tangan antar-HP lewat Bluetooth (format sudah disiapkan di `RFC-0023`).
+2. **Koordinator LAN otomatis (Raft) & jatah offline (*quota lease*):** dipindah dari MVP. Baru dipertimbangkan setelah toko nyata membutuhkan aksi berbatas otomatis (kasbon/stok langka/saldo agen/retur) tanpa PIN pemilik saat internet mati; wajib dimodelkan ulang di TLA+ (`lease_epoch`, kuorum, jam HP).
 3. **Hub lokal opsional:** hanya ditambahkan bila uji lapangan menunjukkan router/jaringan toko membutuhkan perangkat tetap di LAN (lihat rencana mundur di `docs/rencana-pembuktian-banyak-kasir.md`).
 4. **Merkle bucket:** untuk sinkronisasi skala sangat besar atau audit integritas arsip lintas hari.
 5. **Fitur toko lanjutan:** cetak label barcode, pelacakan stok per rak (*multi-bin* / WMS), cicilan bertahap pemasok, konsinyasi bagi hasil bertingkat, *tier pricing* grosir otomatis, konversi tidak tetap & *repacking* (pecah karung), pinjam-meminjam wadah (tabung gas/galon/krat), poin/promo bertahap/bonus pembeli.

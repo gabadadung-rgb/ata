@@ -278,7 +278,7 @@ Setiap tahap dipecah menjadi tugas kecil yang teruji tuntas (*unit test* pembula
 - Pada layanan agen, salah ketik antara nominal saldo agen dan uang tunai laci dapat langsung menggeser saldo laci dan saldo agen bila tidak segera dikoreksi lewat *void*.
 - Data lokasi rak menjadi tidak akurat bila penataan fisik barang dipindah tanpa memperbarui catatan lokasi di aplikasi.
 - Pemilik lupa mencatat konsumsi pribadi (*prive* barang) atau salah memilih kategori antara `Pindah Kas`, `Prive Uang`, `Beban Gaji`, `Kasbon Karyawan`, dan `Beban Non-Operasional` sehingga saldo kas/ekuitas atau Laba Bersih menjadi tidak akurat.
-- Bila kasir lebih dari satu dan sedang offline atau jaringan LAN terbelah, sisa utang, stok, dan saldo agen bisa belum mutakhir. *(Pembaruan arah pemilik 2026-12-29: **banyak kasir masuk MVP** — rancang 10 HP, uji 8 HP — mengikuti draf usulan `docs/rfc/RFC-0023-banyak-kasir-lan-dan-server.md`.)*
+- Bila kasir lebih dari satu dan sedang offline atau tanpa sinyal, sisa utang, stok, dan saldo agen bisa belum mutakhir. *(Pembaruan arah pemilik 2026-12-29: **banyak kasir masuk MVP** — rancang 10 HP, uji 5–8 HP, lokal dulu lewat LAN + Bluetooth + estafet HP bersinyal — mengikuti draf usulan `docs/rfc/RFC-0023-banyak-kasir-lan-dan-server.md`.)*
 - Pembayaran non-tunai manual bisa dipalsukan (misalnya bukti transfer palsu) sebelum diverifikasi pemilik.
 - Salah pilih sumber dana terima barang/setoran (`Kas Laci` vs `Kas Toko / Bank` vs `Tempo`) menyebabkan selisih saat tutup kasir.
 - Penyalahgunaan ubah harga per baris, potongan nota, atau *void* bila tidak diawasi lewat batas nilai, RBAC, persetujuan supervisor/PIN pemilik, dan jejak audit.
@@ -289,9 +289,9 @@ Setiap tahap dipecah menjadi tugas kecil yang teruji tuntas (*unit test* pembula
 
 ## Pembaruan cakupan MVP (2026-12-29 — Usulan)
 Sesuai keputusan arah pemilik terbaru, butir berikut **keluar dari daftar ditunda dan masuk MVP**:
-- **Retur barang sebagian sesudah transaksi lama / beda hari** (`SALE_RETURN = 8`, lihat `docs/rfc/RFC-0023-banyak-kasir-lan-dan-server.md` bagian 4.4 dan `docs/ROADMAP.md` tugas `4D.4`).
+- **Retur barang sebagian sesudah transaksi lama / beda hari** (`SALE_RETURN = 8`, lihat `docs/rfc/RFC-0023-banyak-kasir-lan-dan-server.md` bagian 3.4 dan `docs/ROADMAP.md` tugas `4D.4`).
 - **Cetak struk kertas** dengan printer termal yang diuji di alat asli (`docs/ROADMAP.md` tugas `4D.5`). Nota digital (teks/gambar WA) tetap tersedia sebagai pendamping.
-- **Banyak kasir aktif bersamaan** (>5 HP, rancang 10, uji 8; lihat `RFC-0023` dan `docs/ROADMAP.md` Fase `4M`).
+- **Banyak kasir aktif bersamaan** (>5 HP, rancang 10, uji 5–8; lokal dulu: LAN + Bluetooth + estafet HP bersinyal; lihat `RFC-0023` dan `docs/ROADMAP.md` Fase `4M`).
 
 ## Belum dibahas (ditunda ke Pengembangan / pasca-MVP)
 - Cicilan bertahap ke pemasok dan skema konsinyasi lanjutan (misalnya bagi hasil berbasis persentase bertingkat).
