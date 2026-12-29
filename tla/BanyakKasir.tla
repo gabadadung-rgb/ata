@@ -215,6 +215,7 @@ Next ==
 (* Weak fairness untuk sifat liveness EventuallyConverged *)
 Fairness ==
     /\ \A c \in Cmds : \A d \in Devices : WF_vars(RelayToServer(d, c))
+    /\ \A src, dst \in Devices, c \in Cmds : WF_vars(PeerSync(src, dst, c))
     /\ WF_vars(ServerBackupTick)
     /\ \A d \in Devices : WF_vars(ReceiveDurableSeq(d))
 
@@ -248,11 +249,18 @@ DurableImpliesBackedUp ==
             [origin |-> d, seq |-> s] \in serverBackup
 
 (* === SIFAT LIVENESS === *)
-(* Catatan jujur: perintah yang sudah dirusak kurir (cmdTampered) sengaja tidak diterima server. *)
+(* 1. Semua perintah sah (termasuk dari HP yang kemudian dicabut!) akhirnya masuk SafeOnServer (serverLog atau serverQuarantine). *)
+(* 2. Antar-HP yang tidak dicabut akhirnya menyatu pada perintah sah yang belum ter-prune di server. *)
 EventuallyConverged ==
-    \A d \in Devices :
+    /\ \A d \in Devices :
         \A s \in 1..MaxSeq :
             LET c == [origin |-> d, seq |-> s]
             IN []<> (s > made[d] \/ cmdTampered[c] \/ c \in SafeOnServer)
+    /\ \A d1, d2 \in Devices :
+        \A c \in Cmds :
+            []<> (c.seq > made[c.origin] \/ cmdTampered[c]
+                  \/ c.origin \in knownRevoked[d2]
+                  \/ (c \in held[d1] => c \in held[d2])
+                  \/ c \in SafeOnServer)
 
 =============================================================================
