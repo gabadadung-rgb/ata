@@ -14,8 +14,11 @@ use std::fmt;
 use ata_core::sinkron_turun::proto::downlink_change::Entity;
 use ata_core::sinkron_turun::proto::{
     BarcodeChange, ChangeOperation, DownlinkChange, DownlinkEnvelope, DownlinkPacket, PriceChange,
-    ProductChange, RoleChange, UserChange, UserRole,
+    ProductChange, RoleChange, ServerEncKeyChange, UserChange, UserRole,
 };
+
+/// Tag Protobuf `oneof entity` untuk `ServerEncKeyChange` (`RFC-0021`, `ADR-0044`).
+pub const TAG_SERVER_ENC_KEY: i32 = 16;
 use ata_core::sinkron_turun::{
     ALG_ED25519, BATAS_DEFAULT_PERUBAHAN_PAKET, BATAS_MAKS_BYTE_PAKET, BATAS_MAKS_PERUBAHAN_PAKET,
     ErrorUnduh, PemverifikasiTandaTangan, VERSI_FORMAT_UNDUH, hitung_hash_paket,
@@ -78,6 +81,7 @@ pub struct DownlinkQuery {
     pub limit: Option<usize>,
     pub epoch: Option<String>,
     pub cursor_token: Option<String>,
+    pub max_entity_tag: Option<i32>,
 }
 
 /// Parameter `GET /v1/sync/downlink` yang sudah divalidasi ketat.
@@ -89,6 +93,7 @@ pub struct DownlinkRequestValid {
     pub limit: usize,
     pub epoch: Option<Uuid>,
     pub cursor_token: Option<Uuid>,
+    pub max_entity_tag: Option<i32>,
 }
 
 impl DownlinkRequestValid {
@@ -108,6 +113,13 @@ impl DownlinkRequestValid {
         if q.cursor < 0 {
             return Err(ErrorValidasiDownlink::MasukanTidakValid(
                 "cursor tidak boleh negatif".to_owned(),
+            ));
+        }
+        if let Some(tag) = q.max_entity_tag
+            && tag < 0
+        {
+            return Err(ErrorValidasiDownlink::MasukanTidakValid(
+                "max_entity_tag tidak boleh negatif".to_owned(),
             ));
         }
         let limit = q.limit.unwrap_or(BATAS_DEFAULT_PERUBAHAN_PAKET);
@@ -140,6 +152,7 @@ impl DownlinkRequestValid {
             limit,
             epoch,
             cursor_token,
+            max_entity_tag: q.max_entity_tag,
         })
     }
 }
@@ -229,6 +242,15 @@ pub enum PerubahanAmanKasir {
         user_id: Uuid,
         role: String,
         store_id: Option<Uuid>,
+    },
+    /// Kunci publik enkripsi server bertanda tangan Ed25519 v2 (`RFC-0021` 2.1, `ADR-0044`).
+    /// Tanpa field `status` dan tanpa kunci privat.
+    ServerEncKey {
+        enc_key_id: Uuid,
+        alg_suite: u32,
+        x25519_pub: [u8; 32],
+        mlkem768_pub: Vec<u8>,
+        signature_ed25519: [u8; 64],
     },
 }
 
@@ -326,6 +348,36 @@ impl PerubahanAmanKasir {
                         "user_id": user_id.to_string(),
                         "role": role,
                         "store_id": store_str,
+                    }),
+                ))
+            }
+            Self::ServerEncKey {
+                enc_key_id,
+                alg_suite,
+                x25519_pub,
+                mlkem768_pub,
+                signature_ed25519,
+            } => {
+                if !matches!(*alg_suite, 1 | 2) {
+                    return Err(ErrorDownlink::MasukanTidakValid(format!(
+                        "alg_suite tidak valid: {alg_suite}"
+                    )));
+                }
+                if mlkem768_pub.is_empty() {
+                    return Err(ErrorDownlink::MasukanTidakValid(
+                        "mlkem768_pub tidak boleh kosong".to_owned(),
+                    ));
+                }
+                Ok((
+                    None,
+                    "server_enc_key",
+                    enc_key_id.to_string(),
+                    json!({
+                        "enc_key_id": enc_key_id.to_string(),
+                        "alg_suite": alg_suite,
+                        "x25519_pub_hex": ke_hex(x25519_pub),
+                        "mlkem768_pub_hex": ke_hex(mlkem768_pub),
+                        "signature_ed25519_hex": ke_hex(signature_ed25519),
                     }),
                 ))
             }
@@ -448,6 +500,43 @@ pub fn bangun_downlink_change(
                 store_id,
             })
         }
+        "server_enc_key" => {
+            let enc_key_id = ambil_uuid(payload, "enc_key_id")?;
+            let alg_raw = ambil_i64(payload, "alg_suite")?;
+            let alg_suite = u32::try_from(alg_raw).map_err(|_| {
+                ErrorDownlink::FormatPaket(format!("alg_suite tidak valid: {alg_raw}"))
+            })?;
+            if !matches!(alg_suite, 1 | 2) {
+                return Err(ErrorDownlink::FormatPaket(format!(
+                    "alg_suite tidak didukung: {alg_suite}"
+                )));
+            }
+            let x25519_pub = dari_hex(&ambil_string(payload, "x25519_pub_hex")?)?;
+            if x25519_pub.len() != 32 {
+                return Err(ErrorDownlink::FormatPaket(
+                    "x25519_pub wajib 32 byte".to_owned(),
+                ));
+            }
+            let mlkem768_pub = dari_hex(&ambil_string(payload, "mlkem768_pub_hex")?)?;
+            if mlkem768_pub.is_empty() {
+                return Err(ErrorDownlink::FormatPaket(
+                    "mlkem768_pub tidak boleh kosong".to_owned(),
+                ));
+            }
+            let signature_ed25519 = dari_hex(&ambil_string(payload, "signature_ed25519_hex")?)?;
+            if signature_ed25519.len() != 64 {
+                return Err(ErrorDownlink::FormatPaket(
+                    "signature_ed25519 wajib 64 byte".to_owned(),
+                ));
+            }
+            Entity::ServerEncKey(ServerEncKeyChange {
+                enc_key_id: enc_key_id.as_bytes().to_vec(),
+                alg_suite,
+                x25519_pub,
+                mlkem768_pub,
+                signature_ed25519,
+            })
+        }
         other => {
             return Err(ErrorDownlink::FormatPaket(format!(
                 "entity_type tidak dikenal di sync_change_log: {other}"
@@ -546,6 +635,46 @@ fn ambil_uuid(v: &serde_json::Value, key: &str) -> Result<Uuid, ErrorDownlink> {
         .map_err(|e| ErrorDownlink::FormatPaket(format!("kolom '{key}' bukan UUID valid: {e}")))
 }
 
+/// Mengubah irisan byte menjadi teks heksadesimal huruf kecil.
+#[must_use]
+pub fn ke_hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
+    for b in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+fn dari_hex(s: &str) -> Result<Vec<u8>, ErrorDownlink> {
+    if !s.len().is_multiple_of(2) {
+        return Err(ErrorDownlink::FormatPaket(
+            "panjang string hex harus genap".to_owned(),
+        ));
+    }
+    let mut out = Vec::with_capacity(s.len() / 2);
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        let hi = nilai_hex(b[i])?;
+        let lo = nilai_hex(b[i + 1])?;
+        out.push((hi << 4) | lo);
+        i += 2;
+    }
+    Ok(out)
+}
+
+fn nilai_hex(ch: u8) -> Result<u8, ErrorDownlink> {
+    match ch {
+        b'0'..=b'9' => Ok(ch - b'0'),
+        b'a'..=b'f' => Ok(ch - b'a' + 10),
+        b'A'..=b'F' => Ok(ch - b'A' + 10),
+        _ => Err(ErrorDownlink::FormatPaket(
+            "karakter hex tidak valid".to_owned(),
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -562,6 +691,7 @@ mod tests {
             limit: Some(10),
             epoch: epoch.map(str::to_owned),
             cursor_token: cursor_token.map(str::to_owned),
+            max_entity_tag: None,
         }
     }
 

@@ -139,3 +139,138 @@ pub async fn hapus_kunci_pensiun_aman(
         .map_err(|e| format!("gagal menandai kunci pensiun purged: {e}"))?;
     Ok(baris)
 }
+
+/// Menyimpan kunci publik enkripsi aktif baru dan langsung menulis `upsert` `server_enc_key`
+/// ke `sync_change_log` di dalam satu transaksi PostgreSQL ber-RLS.
+pub async fn simpan_dan_siarkan_kunci_aktif_tx(
+    tx: &deadpool_postgres::Transaction<'_>,
+    tenant_id: Uuid,
+    alg_suite: i32,
+    kunci_bertanda: &KunciPublikServerBertanda,
+) -> Result<i64, String> {
+    if kunci_bertanda.tenant_id != *tenant_id.as_bytes() {
+        return Err("tenant_id pada kunci bertanda tidak cocok dengan target tenant".to_owned());
+    }
+    let alg_u32 = u32::try_from(alg_suite)
+        .map_err(|_| format!("alg_suite tidak valid (negatif): {alg_suite}"))?;
+    if kunci_bertanda.alg_suite != alg_u32 {
+        return Err("alg_suite pada kunci bertanda tidak cocok dengan parameter".to_owned());
+    }
+    let enc_key_id = Uuid::from_bytes(kunci_bertanda.kunci_publik.enc_key_id);
+    tx.execute(
+        "INSERT INTO server_encryption_key \
+         (tenant_id, enc_key_id, alg_suite, x25519_pub, mlkem768_pub, signature_ed25519, status) \
+         VALUES ($1, $2, $3, $4, $5, $6, 'active')",
+        &[
+            &tenant_id,
+            &enc_key_id,
+            &alg_suite,
+            &kunci_bertanda.kunci_publik.x25519_pub.as_slice(),
+            &kunci_bertanda.kunci_publik.mlkem768_pub.as_slice(),
+            &kunci_bertanda.tanda_tangan_ed25519.as_slice(),
+        ],
+    )
+    .await
+    .map_err(|e| format!("gagal menyimpan kunci publik enkripsi server: {e}"))?;
+
+    let perubahan = crate::downlink::PerubahanAmanKasir::ServerEncKey {
+        enc_key_id,
+        alg_suite: alg_u32,
+        x25519_pub: kunci_bertanda.kunci_publik.x25519_pub,
+        mlkem768_pub: kunci_bertanda.kunci_publik.mlkem768_pub.clone(),
+        signature_ed25519: kunci_bertanda.tanda_tangan_ed25519,
+    };
+    let seq = crate::store::StorePg::catat_perubahan_sync_tx(
+        tx,
+        tenant_id,
+        crate::downlink::OperasiSync::Upsert,
+        &perubahan,
+    )
+    .await
+    .map_err(|e| format!("gagal mencatat upsert server_enc_key: {e}"))?;
+    Ok(seq)
+}
+
+/// Mengganti kunci publik enkripsi aktif dalam **satu transaksi atomik**:
+/// 1. Memensiunkan kunci lama (`active -> retired`) di `server_encryption_key`.
+/// 2. Menulis **`delete`** kunci lama ke `sync_change_log` **TERLEBIH DAHULU** (`seq_delete`).
+/// 3. Menyimpan kunci baru (`active`) di `server_encryption_key`.
+/// 4. Menulis **`upsert`** kunci baru ke `sync_change_log` **SESUDAHNYA** (`seq_upsert`).
+///
+/// Urutan `delete` sebelum `upsert` wajib agar HP yang memiliki indeks unik `active = 1`
+/// tidak pernah gagal saat menerapkan rotasi berurutan.
+pub async fn ganti_kunci_aktif_tx(
+    tx: &deadpool_postgres::Transaction<'_>,
+    tenant_id: Uuid,
+    kunci_lama_id: Uuid,
+    alg_suite_baru: i32,
+    kunci_baru: &KunciPublikServerBertanda,
+) -> Result<(i64, i64), String> {
+    let row_lama = tx
+        .query_opt(
+            "SELECT alg_suite, x25519_pub, mlkem768_pub, signature_ed25519 \
+             FROM server_encryption_key \
+             WHERE tenant_id = $1 AND enc_key_id = $2 AND status = 'active' \
+             FOR UPDATE",
+            &[&tenant_id, &kunci_lama_id],
+        )
+        .await
+        .map_err(|e| format!("gagal membaca kunci aktif lama: {e}"))?
+        .ok_or_else(|| "kunci aktif lama tidak ditemukan atau sudah pensiun".to_owned())?;
+
+    let alg_lama_i32: i32 = row_lama
+        .try_get("alg_suite")
+        .map_err(|e| format!("kolom alg_suite lama tidak terbaca: {e}"))?;
+    let alg_lama = u32::try_from(alg_lama_i32)
+        .map_err(|_| format!("alg_suite lama tidak valid: {alg_lama_i32}"))?;
+    let x_vec: Vec<u8> = row_lama
+        .try_get("x25519_pub")
+        .map_err(|e| format!("kolom x25519_pub lama tidak terbaca: {e}"))?;
+    let x25519_pub_lama: [u8; 32] = x_vec
+        .try_into()
+        .map_err(|_| "panjang x25519_pub lama bukan 32 byte".to_owned())?;
+    let mlkem768_pub_lama: Vec<u8> = row_lama
+        .try_get("mlkem768_pub")
+        .map_err(|e| format!("kolom mlkem768_pub lama tidak terbaca: {e}"))?;
+    let sig_vec: Vec<u8> = row_lama
+        .try_get("signature_ed25519")
+        .map_err(|e| format!("kolom signature_ed25519 lama tidak terbaca: {e}"))?;
+    let signature_ed25519_lama: [u8; 64] = sig_vec
+        .try_into()
+        .map_err(|_| "panjang signature_ed25519 lama bukan 64 byte".to_owned())?;
+
+    let pensiun = tx
+        .execute(
+            "UPDATE server_encryption_key \
+             SET status = 'retired', retired_at = now() \
+             WHERE tenant_id = $1 AND enc_key_id = $2 AND status = 'active'",
+            &[&tenant_id, &kunci_lama_id],
+        )
+        .await
+        .map_err(|e| format!("gagal memensiunkan kunci aktif lama: {e}"))?;
+    if pensiun != 1 {
+        return Err("gagal memensiunkan tepat satu kunci aktif lama".to_owned());
+    }
+
+    // Wajib tulis "delete" kunci lama SEBELUM "upsert" kunci baru.
+    let perubahan_hapus = crate::downlink::PerubahanAmanKasir::ServerEncKey {
+        enc_key_id: kunci_lama_id,
+        alg_suite: alg_lama,
+        x25519_pub: x25519_pub_lama,
+        mlkem768_pub: mlkem768_pub_lama,
+        signature_ed25519: signature_ed25519_lama,
+    };
+    let seq_delete = crate::store::StorePg::catat_perubahan_sync_tx(
+        tx,
+        tenant_id,
+        crate::downlink::OperasiSync::Delete,
+        &perubahan_hapus,
+    )
+    .await
+    .map_err(|e| format!("gagal mencatat delete server_enc_key lama: {e}"))?;
+
+    let seq_upsert =
+        simpan_dan_siarkan_kunci_aktif_tx(tx, tenant_id, alg_suite_baru, kunci_baru).await?;
+
+    Ok((seq_delete, seq_upsert))
+}

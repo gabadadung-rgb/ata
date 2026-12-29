@@ -358,3 +358,161 @@ async fn sync_change_log_tolak_key_terlarang_semua_kedalaman_dan_terima_payload_
 
     Ok(())
 }
+
+#[tokio::test]
+async fn ganti_kunci_tulis_delete_sebelum_upsert_dan_update_required_and() -> Result<(), String> {
+    use ata_core::sinkron_turun::{SumberPaket, verifikasi_dan_urai_amplop};
+    use ata_server::downlink::{ErrorDownlink, TAG_SERVER_ENC_KEY};
+    use ata_server::kunci_enkripsi::{ganti_kunci_aktif_tx, simpan_dan_siarkan_kunci_aktif_tx};
+    use ata_server::store::StorePg;
+
+    let admin = konek_direct("ATA_TEST_ADMIN_URL").await?;
+    let url =
+        env::var("ATA_TEST_APP_URL").map_err(|e| format!("env ATA_TEST_APP_URL wajib: {e}"))?;
+    let mut cfg = Config::new();
+    cfg.url = Some(url);
+    let pool = cfg
+        .create_pool(Some(Runtime::Tokio1), NoTls)
+        .map_err(|e| format!("gagal membuat pool ata_app: {e}"))?;
+    let store = StorePg::baru(pool.clone());
+
+    let tenant_dengan_kunci = buat_tenant(&admin, "Toko Dengan Kunci").await?;
+    let tenant_tanpa_kunci = buat_tenant(&admin, "Toko Tanpa Kunci").await?;
+    let store_a = Uuid::now_v7();
+    let store_b = Uuid::now_v7();
+    for (t, s, nama) in [
+        (tenant_dengan_kunci, store_a, "Cabang A"),
+        (tenant_tanpa_kunci, store_b, "Cabang B"),
+    ] {
+        admin
+            .execute(
+                "INSERT INTO store (tenant_id, store_id, name, store_code) VALUES ($1, $2, $3, $4)",
+                &[&t, &s, &nama, &nama],
+            )
+            .await
+            .map_err(|e| format!("gagal membuat store uji: {e}"))?;
+    }
+
+    // 1) Tenant BELUM punya server_enc_key: HP lama (max_entity_tag = None) tetap 200 OK.
+    let req_tanpa = ata_server::downlink::DownlinkRequestValid {
+        tenant_id: tenant_tanpa_kunci,
+        store_id: store_b,
+        cursor: 0,
+        limit: 10,
+        epoch: None,
+        cursor_token: None,
+        max_entity_tag: None,
+    };
+    let env_tanpa = store
+        .ambil_paket_unduh_req(&req_tanpa)
+        .await
+        .map_err(|e| format!("HP lama di tenant tanpa kunci harus lolos: {e}"))?;
+    let _pkt_tanpa = verifikasi_dan_urai_amplop(&env_tanpa, SumberPaket::Online, None)
+        .map_err(|e| e.to_string())?;
+
+    // 2) Pasang kunci aktif 1 + siarkan upsert dalam satu transaksi.
+    let (key_1, bertanda_1) = buat_kunci_bertanda(tenant_dengan_kunci, 1, 0xC1)?;
+    let (key_2, bertanda_2) = buat_kunci_bertanda(tenant_dengan_kunci, 2, 0xC2)?;
+    let mut client = pool
+        .get()
+        .await
+        .map_err(|e| format!("gagal ambil koneksi pool: {e}"))?;
+    let tx1 = client
+        .transaction()
+        .await
+        .map_err(|e| format!("gagal buka tx1: {e}"))?;
+    tx1.execute(
+        "SELECT set_config('app.tenant_id', $1, true)",
+        &[&tenant_dengan_kunci.to_string()],
+    )
+    .await
+    .map_err(|e| format!("gagal set tenant tx1: {e}"))?;
+    let seq_awal =
+        simpan_dan_siarkan_kunci_aktif_tx(&tx1, tenant_dengan_kunci, 1, &bertanda_1).await?;
+    tx1.commit()
+        .await
+        .map_err(|e| format!("gagal commit tx1: {e}"))?;
+
+    // 3) Ganti kunci aktif 1 -> 2 dalam SATU transaksi: wajib DELETE lama SEBELUM UPSERT baru.
+    let tx2 = client
+        .transaction()
+        .await
+        .map_err(|e| format!("gagal buka tx2: {e}"))?;
+    tx2.execute(
+        "SELECT set_config('app.tenant_id', $1, true)",
+        &[&tenant_dengan_kunci.to_string()],
+    )
+    .await
+    .map_err(|e| format!("gagal set tenant tx2: {e}"))?;
+    let (seq_delete, seq_upsert) =
+        ganti_kunci_aktif_tx(&tx2, tenant_dengan_kunci, key_1, 2, &bertanda_2).await?;
+    tx2.commit()
+        .await
+        .map_err(|e| format!("gagal commit tx2: {e}"))?;
+    assert!(seq_awal < seq_delete, "upsert awal harus sebelum delete");
+    assert!(
+        seq_delete < seq_upsert,
+        "delete kunci lama wajib ditulis SEBELUM upsert kunci baru"
+    );
+
+    // 4) Verifikasi urutan di sync_change_log: upsert(k1), delete(k1), upsert(k2).
+    let rows = client
+        .query(
+            "SELECT change_seq, entity_type, operation, entity_key \
+             FROM sync_change_log \
+             WHERE tenant_id = $1 \
+             ORDER BY change_seq ASC",
+            &[&tenant_dengan_kunci],
+        )
+        .await
+        .map_err(|e| format!("gagal baca sync_change_log: {e}"))?;
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0].get::<_, String>("operation"), "upsert");
+    assert_eq!(rows[0].get::<_, String>("entity_key"), key_1.to_string());
+    assert_eq!(rows[1].get::<_, String>("operation"), "delete");
+    assert_eq!(rows[1].get::<_, String>("entity_key"), key_1.to_string());
+    assert_eq!(rows[2].get::<_, String>("operation"), "upsert");
+    assert_eq!(rows[2].get::<_, String>("entity_key"), key_2.to_string());
+
+    // 5) HP lama (max_entity_tag None atau < 16) di tenant yang SUDAH punya kunci -> 409 UPDATE_REQUIRED.
+    for tag_lama in [None, Some(7), Some(15)] {
+        let req_lama = ata_server::downlink::DownlinkRequestValid {
+            tenant_id: tenant_dengan_kunci,
+            store_id: store_a,
+            cursor: 0,
+            limit: 10,
+            epoch: None,
+            cursor_token: None,
+            max_entity_tag: tag_lama,
+        };
+        let err = store
+            .ambil_paket_unduh_req(&req_lama)
+            .await
+            .err()
+            .ok_or_else(|| format!("HP lama tag {tag_lama:?} harus ditolak UPDATE_REQUIRED"))?;
+        assert!(
+            matches!(err, ErrorDownlink::UpdateWajib(_)),
+            "diharapkan UpdateWajib untuk tag {tag_lama:?}, dapat {err:?}"
+        );
+    }
+
+    // 6) HP baru (max_entity_tag = 16) -> TIDAK kena 409 dan menerima 3 perubahan.
+    let req_baru = ata_server::downlink::DownlinkRequestValid {
+        tenant_id: tenant_dengan_kunci,
+        store_id: store_a,
+        cursor: 0,
+        limit: 10,
+        epoch: None,
+        cursor_token: None,
+        max_entity_tag: Some(TAG_SERVER_ENC_KEY),
+    };
+    let env_baru = store
+        .ambil_paket_unduh_req(&req_baru)
+        .await
+        .map_err(|e| format!("HP baru harus diterima tanpa 409: {e}"))?;
+    let pkt_baru = verifikasi_dan_urai_amplop(&env_baru, SumberPaket::Online, None)
+        .map_err(|e| e.to_string())?;
+    assert_eq!(pkt_baru.changes.len(), 3);
+
+    Ok(())
+}
