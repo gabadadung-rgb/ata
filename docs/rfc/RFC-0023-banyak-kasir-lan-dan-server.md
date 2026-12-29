@@ -1,9 +1,9 @@
 # RFC-0023: Arsitektur Banyak Kasir (Lokal Dulu: LAN + Bluetooth, Lalu Cloud)
 
-- **Status:** Usulan — revisi PR #70 (belum disetujui pemilik; **jangan menulis kode** sebelum disetujui)
+- **Status:** **Disetujui** (2026-12-29, lihat `docs/adr/ADR-0039-banyak-kasir-lokal-dulu-tanpa-nats-raft.md`; `RFC-0019` s/d `RFC-0022` tetap **Usulan**)
 - **Tanggal:** 2026-12-29
 - **Acuan:** `docs/Rancangan_Ata_revisi.md` bagian 4, 5, 6, 7, 10, 13; `docs/Rancangan_Ata_teknis.md` bagian 1–2; `docs/rfc/RFC-0019-kebutuhan-sembako.md` (draf PR #61); `docs/rfc/RFC-0021-spek-wire-format-dan-migrasi-sembako.md` (draf PR #61); `docs/rfc/RFC-0022-spek-sesi-pemilik-dan-enkripsi-offline.md` (draf PR #61)
-- **Pendamping:** `docs/rencana-pembuktian-banyak-kasir.md` (model TLA+ dan uji wajib 5–8 HP asli)
+- **Pendamping:** `docs/rencana-pembuktian-banyak-kasir.md` (Disetujui — model TLA+ dan uji wajib 5–8 HP asli)
 
 > **Perubahan arah dari rancangan lama dan draf awal RFC-0023:**
 > - **Lokal dulu, baru cloud:** toko sasaran sering mati listrik dan hilang sinyal.
@@ -52,7 +52,7 @@ Keputusan arah pemilik:
 - **Offline / tidak tersambung ke server:**
   - **Kasbon, retur, dan saldo agen** tidak dijalankan bebas tanpa izin. Usulan dua tingkat persetujuan offline:
     1. **PIN pemilik** (tanpa batas tambahan dari sistem, tetap tercatat di log audit dan ditandai bila nanti bentrok di server).
-    2. **Usulan: PIN supervisor dengan batas nominal yang diatur pemilik** (misalnya maksimal Rp X per transaksi dan/atau per shift, dapat disetel `Rp 0` untuk mematikan hak supervisor offline). Bila nominal **di atas batas**, aplikasi tetap **wajib meminta PIN pemilik**.
+    2. **PIN supervisor dengan batas nominal yang diatur pemilik** *(disetujui `ADR-0039`: **aktif sebagai fitur, bawaan `Rp 0`** / mati sampai pemilik menaikkannya; berlaku per transaksi dan/atau per shift)*. Bila nominal **di atas batas**, aplikasi tetap **wajib meminta PIN pemilik**.
   - Layar selalu menampilkan peringatan jelas: *"Tidak terhubung ke server. Data sisa utang/retur/saldo mungkin belum terbaru."*
   - Tidak ada jatah offline otomatis di MVP.
   - Jika nanti saat data masuk ke server ternyata terjadi **bentrok** (misalnya kasbon menembus batas, saldo agen minus, atau retur dobel), server **tidak menghapus transaksi uang nyata** — server mencatat faktanya secara jujur dan membuat **peringatan/tugas periksa** bagi pemilik.
@@ -126,8 +126,8 @@ Seluruh pilihan di bawah ini dibandingkan untuk kebutuhan MVP (**LAN router/hots
    - ADR: **Pilihan API/library Bluetooth & Wi-Fi Android** (hasil perbandingan uji `4M.1`).
    - ADR: **Aturan retur lintas HP, bentrok kasbon/saldo agen saat offline, dan batas nominal PIN supervisor offline.**
 
-## 6. Pertanyaan Terbuka untuk Pemilik
+## 6. Keputusan Pemilik (Disetujui 2026-12-29, `ADR-0039`)
 
-1. Apakah setuju **PIN pemilik** (tanpa batas tambahan) atau juga mengaktifkan usulan **PIN supervisor berbatas nominal** (diatur pemilik, bawaan boleh `Rp 0` / mati) untuk kasbon, retur, dan saldo agen saat offline?
-2. Apakah HP percobaan `4M.1` boleh menggunakan **gabungan bawaan OS** (tanpa Google Play Services) dulu sebagai kandidat utama dibanding `Google Nearby Connections`?
-3. Apakah pemilik setuju **NATS, Raft, dan jatah offline** seluruhnya dicatat keluar dari MVP ke **Pengembangan** lewat ADR baru setelah tinjauan ini?
+1. **PIN supervisor offline:** **aktif sebagai fitur** dengan nilai **bawaan `Rp 0`** (mati sampai pemilik menaikkannya); di atas batas wajib PIN pemilik.
+2. **Kandidat Bluetooth/Wi-Fi untuk uji `4M.1`:** bandingkan **bawaan Android** (`NSD/Socket LAN` + `Bluetooth Classic/BLE`) dengan **`Google Nearby Connections`** pada purwarupa buangan di luar repo utama.
+3. **NATS, Raft, dan jatah offline:** **keluar dari MVP**, dipindah ke **Pengembangan**.

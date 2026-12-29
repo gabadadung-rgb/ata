@@ -1,8 +1,8 @@
 # Rencana Pembuktian Banyak Kasir (Lokal Dulu: LAN + Bluetooth + Estafet)
 
-- **Status:** Usulan — revisi PR #70 (**jangan menulis kode percobaan sebelum disetujui pemilik**)
+- **Status:** **Disetujui** (2026-12-29, lihat `docs/adr/ADR-0039-banyak-kasir-lokal-dulu-tanpa-nats-raft.md`; urutan: **model TLA+ dulu**, lalu **lapor rencana purwarupa buangan** sebelum menulis kode purwarupa)
 - **Tanggal:** 2026-12-29
-- **Terkait:** `docs/rfc/RFC-0023-banyak-kasir-lan-dan-server.md` (Usulan), `docs/ROADMAP.md`
+- **Terkait:** `docs/rfc/RFC-0023-banyak-kasir-lan-dan-server.md` (Disetujui), `docs/ROADMAP.md`
 - **Target arah pemilik:** lebih dari 5 HP kasir aktif bersamaan (**rancang untuk 10 HP, uji 5–8 HP asli**)
 
 > **Gerbang wajib:** percobaan fisik **5–8 HP asli** (termasuk **router mati**, **tanpa sinyal**, dan **layar mati**) **wajib lulus sebelum skema stok, kasbon, dan retur dikunci.**

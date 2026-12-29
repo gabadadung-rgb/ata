@@ -94,7 +94,7 @@ Perintah 2.2–2.5: "Buat layar ini saja. UI tidak boleh menghitung apa pun." Ce
 
 ## Status RFC Acuan (Tahap Sembako & Banyak Kasir)
 
-Semua RFC di bawah ini masih berstatus **Usulan** dan **belum boleh dikodekan** sebelum disetujui pemilik dan dibuatkan ADR terkait:
+`RFC-0019` s/d `RFC-0022` masih berstatus **Usulan** dan **belum boleh dikodekan** sebelum disetujui pemilik. `RFC-0023` dan rencana pembuktian sudah **Disetujui (`ADR-0039`)** untuk memulai `4M.1` setelah PR #61 dan #70 di-merge.
 
 | RFC | Topik | Lokasi | Status |
 |---|---|---|---|
@@ -102,7 +102,7 @@ Semua RFC di bawah ini masih berstatus **Usulan** dan **belum boleh dikodekan** 
 | `RFC-0020` | Spesifikasi bagan akun (COA), pemetaan jurnal `4B`, dan 5 kasus harga beli terlambat | PR #61 (draf) | **Usulan** |
 | `RFC-0021` | Spesifikasi *wire format* (`perintah.proto`, `unduh.proto`, `format_version = 2`) dan migrasi `0013+`/`0009+` | PR #61 (draf) | **Usulan** |
 | `RFC-0022` | Sesi pemilik, `device_seq` A1, *envelope encryption* offline, dan uji Android kripto | PR #61 (draf) | **Usulan** |
-| `RFC-0023` | Arsitektur banyak kasir lokal dulu (LAN + Bluetooth otomatis + estafet HP bersinyal; tanpa Raft & tanpa jatah offline di MVP) | `docs/rfc/RFC-0023-banyak-kasir-lan-dan-server.md` | **Usulan** |
+| `RFC-0023` | Arsitektur banyak kasir lokal dulu (LAN + Bluetooth otomatis + estafet HP bersinyal; tanpa Raft & tanpa jatah offline di MVP) | `docs/rfc/RFC-0023-banyak-kasir-lan-dan-server.md` | **Disetujui (`ADR-0039`)** |
 
 > **Gerbang wajib sebelum skema dikunci:** **`RFC-0023` disetujui pemilik DAN percobaan fisik `4M.1` (5–8 HP asli, router mati, tanpa sinyal, layar mati) wajib LULUS sebelum skema stok, kasbon, dan retur dikunci.**
 
@@ -189,18 +189,18 @@ Semua RFC di bawah ini masih berstatus **Usulan** dan **belum boleh dikodekan** 
 ## Fase 4M: Banyak Kasir (MVP — Lokal Dulu: Pembuktian → Server → LAN & Bluetooth)
 > Seluruh tiga langkah di bawah ini masuk **MVP** (dirancang untuk **10 HP**, diuji **5–8 HP asli**). **NATS, Raft/koordinator LAN, dan jatah offline tidak dipakai di MVP** (dipindah ke Bagian B Pengembangan).
 
-- [ ] **4M.1 Pembuktian banyak kasir (TLA+ dan uji wajib 5–8 HP asli).** Jalankan rencana pada `docs/rencana-pembuktian-banyak-kasir.md`: buat model `tla/BanyakKasir.tla` (estafet multi-jalur, putus-sambung, retur dobel/bentrok offline, HP dicabut, `durable_seq` hanya dari server) dan percobaan fisik **5–8 HP asli** memakai **purwarupa buangan di luar repo utama** dengan **data palsu** dan **server tiruan penerima titipan** (**router mati**, **listrik padam beberapa jam**, **tanpa sinyal + 1 HP kurir**, **layar mati**, **konsumsi baterai**, **HP mati mendadak saat sinkron**, **sambung Bluetooth tanpa *pairing* satu per satu**, hotspot, isolasi klien, serta perbandingan kandidat API Bluetooth/Wi-Fi Android **tanpa menambah library dulu**).
+- [ ] **4M.1 Pembuktian banyak kasir (TLA+ dan uji wajib 5–8 HP asli).** Jalankan rencana pada `docs/rencana-pembuktian-banyak-kasir.md`: buat model `tla/BanyakKasir.tla` (estafet multi-jalur, putus-sambung, retur dobel/bentrok offline, HP dicabut, `durable_seq` hanya dari server) dan percobaan fisik **5–8 HP asli** memakai **purwarupa buangan di luar repo utama** dengan **data palsu** dan **server tiruan penerima titipan** (**router mati**, **listrik padam beberapa jam**, **tanpa sinyal + 1 HP kurir**, **layar mati**, **konsumsi baterai**, **HP mati mendadak saat sinkron**, **sambung Bluetooth tanpa *pairing* satu per satu**, hotspot, isolasi klien, serta perbandingan kandidat **bawaan Android** vs **`Google Nearby Connections`** **tanpa menambah library dulu**).
   - **Cek:** 6 sifat TLA+ lolos TLC dan seluruh 10 kriteria lulus (Go/No-Go) di `docs/rencana-pembuktian-banyak-kasir.md` Bagian 3 terpenuhi (atau aktifkan rencana mundur ke hub bila gagal). **Wajib lulus sebelum skema stok, kasbon, dan retur dikunci.**
-  - **Ketergantungan:** **`RFC-0023` dan `docs/rencana-pembuktian-banyak-kasir.md` disetujui pemilik** (jangan menulis kode percobaan sebelum disetujui).
-  - **Status RFC/ADR:** `RFC-0023` (Usulan — ADR untuk mengeluarkan NATS, Raft, dan jatah offline dari MVP dibuat setelah disetujui).
+  - **Ketergantungan:** PR #61 lalu PR #70 di-merge. Urutan: **model TLA+ dulu**, lalu **lapor rencana purwarupa buangan** sebelum menulis kode purwarupa.
+  - **Status RFC/ADR:** `RFC-0023` & rencana pembuktian **Disetujui (`ADR-0039`)**.
 - [ ] **4M.2 Banyak kasir lewat server (wasit online + terima estafet).** Dukung >5 HP aktif bersamaan (rancang 10, uji 8) yang terhubung ke server: `store_device_roster` bertanda tangan server, tanda tangan Ed25519 per perintah, terima catatan **titipan dari HP lain** (validasi tanda tangan perangkat asal + balas `durable_seq` per `device_id` asal), stok dihitung dari mutasi *append-only*, pencabutan perangkat, serta deteksi & penandaan bentrok (kasbon, saldo agen, retur dobel).
   - **Cek:** uji paralel 8 perangkat ke PostgreSQL 19 asli membuktikan tidak ada transaksi hilang/ganda, catatan estafet valid diterima sekali, *ciphertext* tidak terbaca di kurir, bentrok offline ditandai jujur, dan perangkat dicabut langsung ditolak.
   - **Ketergantungan:** `4M.1` lulus, `4D.1`, `4D.4`, `4E.1`.
-  - **Status RFC/ADR:** `RFC-0023` (Usulan — butuh ADR format tanda tangan per perintah, estafet server, & `store_device_roster`).
+  - **Status RFC/ADR:** `RFC-0023` **Disetujui (`ADR-0039`)** — butuh ADR lanjutan untuk format tanda tangan per perintah, estafet server, & `store_device_roster`.
 - [ ] **4M.3 Pertukaran otomatis LAN (router/hotspot) & Bluetooth + estafet HP bersinyal.** Pertukaran catatan peer-to-peer otomatis lewat *version vector* `device_seq`, autentikasi & enkripsi saluran berbasis `store_device_roster`, penemuan otomatis LAN + Bluetooth (cadangan QR), deteksi isolasi klien, pengikatan socket Wi-Fi tanpa internet, serta penerusan otomatis catatan HP tanpa sinyal lewat HP yang kebetulan bersinyal. **Penjualan tunai biasa tidak menunggu siapa pun.**
   - **Cek:** uji 5–8 HP asli di router normal, router mati (Bluetooth), tanpa sinyal + 1 HP kurir, layar mati, hotspot, dan isolasi klien lulus kriteria `docs/rencana-pembuktian-banyak-kasir.md`; antrean HP tetap hanya dibuang jika `device_seq <= durable_seq` dari server.
   - **Ketergantungan:** `4M.1` lulus, `4M.2`.
-  - **Status RFC/ADR:** `RFC-0023` (Usulan — butuh ADR pilihan API/library Bluetooth & Wi-Fi Android berdasarkan hasil `4M.1`).
+  - **Status RFC/ADR:** `RFC-0023` **Disetujui (`ADR-0039`)** — butuh ADR pilihan API/library Bluetooth & Wi-Fi Android berdasarkan hasil `4M.1`.
 
 ## Fase 5: Siap dipakai
 - [ ] **5.1 Cadangan dan pemulihan** dengan `device_id` baru. Antrean lama tetap terkirim (`draining`). Modelkan dulu di TLA+.
