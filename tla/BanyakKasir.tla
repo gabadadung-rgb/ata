@@ -10,7 +10,8 @@ CONSTANTS Devices,      \* mis. {"d1", "d2", "d3"}
           CheckSig,     \* TRUE: verifikasi tanda tangan Ed25519 aktif
           CheckRevoke,  \* TRUE: tolak pesan baru dari HP yg sudah diketahui dicabut
           SafePrune,    \* TRUE: buang antrean hanya jika <= durableSeq server
-          AllowSupPin   \* TRUE: fitur PIN supervisor offline aktif (bawaan batas Rp 0)
+          AllowSupPin,  \* TRUE: fitur PIN supervisor offline aktif (bawaan batas Rp 0)
+          AllowPeerSync \* TRUE: pertukaran antar-HP (LAN/Bluetooth) aktif
 
 Sym == Permutations(Devices)
 
@@ -98,6 +99,7 @@ CreateCmd(d, k, a) ==
 
 (* 2. Pertukaran catatan antar-HP (LAN / Bluetooth) *)
 PeerSync(src, dst, c) ==
+    /\ AllowPeerSync
     /\ src # dst
     /\ c \in held[src]
     /\ c \notin held[dst]
@@ -260,7 +262,6 @@ EventuallyConverged ==
         \A c \in Cmds :
             []<> (c.seq > made[c.origin] \/ cmdTampered[c]
                   \/ c.origin \in knownRevoked[d2]
-                  \/ (c \in held[d1] => c \in held[d2])
-                  \/ c \in SafeOnServer)
+                  \/ (c \in held[d1] => c \in held[d2]))
 
 =============================================================================
