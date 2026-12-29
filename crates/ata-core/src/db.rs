@@ -414,11 +414,14 @@ mod tests {
             "role_assignment",
             "sale",
             "sale_line",
+            "server_enc_public_key",
+            "server_enc_verify_key",
             "stock_local",
             "sync_staging_barcode",
             "sync_staging_price",
             "sync_staging_product",
             "sync_staging_role",
+            "sync_staging_server_enc_key",
             "sync_staging_user",
         ];
 
