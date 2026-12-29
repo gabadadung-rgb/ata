@@ -319,3 +319,38 @@ fn sesi_pemilik_idle_lock_kedaluwarsa_dan_jam_mundur() {
     assert!(sesi3.terkunci());
     assert_eq!(sesi3.ambil_token(1_100), None);
 }
+
+#[test]
+fn sesi_pemilik_jam_dinding_dimundurkan_ke_sesudah_aktivitas_terakhir() {
+    // Skenario: aktivitas terakhir pada t_mono = 10_000 ms (jam dinding 100_000 ms),
+    // batas_idle = 5_000 ms, umur_maks = 60_000 ms.
+    let t0_mono = 10_000_i64;
+    let batas_idle = 5_000_i64;
+    let mut sesi = SesiPemilik::buka(
+        [11u8; 16],
+        b"tok-mono".to_vec(),
+        t0_mono,
+        batas_idle,
+        60_000,
+    );
+
+    // 6.000 ms berlalu menurut jam monotonik (elapsedRealtime = 16_000 ms),
+    // meskipun pengguna memundurkan jam dinding ke 101_000 ms (masih "sesudah"
+    // aktivitas terakhir jam dinding 100_000 ms).
+    let _jam_dinding_dimundurkan = 101_000_i64;
+    let t_sekarang_mono = t0_mono + 6_000;
+    assert_eq!(sesi.ambil_token(t_sekarang_mono), None);
+    assert!(sesi.terkunci());
+
+    // Sebagai pembanding, jika pemanggil salah memakai jam dinding yang dimundurkan
+    // (101_000 masih di antara terakhir_aktif=100_000 dan batas idle 105_000), sesi akan
+    // tetap terbuka lebih lama dari seharusnya — inilah alasan wajib memakai elapsedRealtime.
+    let mut sesi_salah_sumber = SesiPemilik::buka(
+        [12u8; 16],
+        b"tok-wall".to_vec(),
+        100_000,
+        batas_idle,
+        60_000,
+    );
+    assert!(sesi_salah_sumber.ambil_token(101_000).is_some());
+}

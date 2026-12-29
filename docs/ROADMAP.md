@@ -123,8 +123,9 @@ Seluruh `RFC-0019` s/d `RFC-0024` sudah **Disetujui**. Khusus `RFC-0019` s/d `RF
   - **Cek:** ADR disetujui pemilik (`ADR-0042` sudah ada); uji jalan di HP/emulator Android asli dan bentrok simbol dengan OpenSSL SQLCipher (`ADR-0009`) dicek di `4P.2`.
   - **Ketergantungan:** `RFC-0019`–`RFC-0022` disetujui pemilik.
   - **Status RFC/ADR:** `RFC-0021`, `RFC-0022` **Disetujui**; `ADR-0042` (Disetujui).
-- [ ] **4P.2 Token sesi pemilik & *envelope encryption* antrean offline.** Implementasi token sesi pemilik berumur pendek (*idle lock*), kunci publik enkripsi server bertanda tangan Ed25519 di data turun, dan pembungkus *ciphertext* memakai **`aws-lc-rs 1.20.0`** (tanpa pustaka AEAD baru, `ADR-0042`) untuk `harga_beli` dan `harga_setor` (AAD per baris sesuai `RFC-0022`).
+- [ ] **4P.2 Token sesi pemilik & *envelope encryption* antrean offline.** Implementasi token sesi pemilik berumur pendek (*idle lock* wajib jam monotonik `elapsedRealtime`), kunci publik enkripsi server bertanda tangan Ed25519 di data turun, dan pembungkus *ciphertext* memakai **`aws-lc-rs 1.20.0`** (tanpa pustaka AEAD baru, `ADR-0042`) untuk `harga_beli` dan `harga_setor` (AAD per baris sesuai `RFC-0022`).
   - **Cek:** kasir tidak pernah bisa membaca `harga_beli`/`harga_setor` di antrean maupun data turun; anti-bocor `BUG-0007` lolos tes otomatis; cek tidak ada bentrok simbol dengan SQLCipher OpenSSL (`ADR-0009`) di `ata-ffi`.
+  - **Sisa wajib `4P.2` (belum selesai):** (1) **kunci pensiun tidak boleh dihapus selama masih ada HP yang mungkin memakainya** (verifikasi semua perangkat aktif / masa transisi aman sebelum `hapus_pensiun`), (2) **jalur HP hanya boleh memakai enkripsi yang terverifikasi** (`enkripsi_nominal_rupiah_terverifikasi`), serta (3) integrasi server + migrasi `0014+` (`server_encryption_key`, anti-bocor `sync_change_log`) dan uji jalan di HP/emulator Android asli.
   - **Ketergantungan:** `4P.1`.
   - **Status RFC/ADR:** `RFC-0022` **Disetujui**; `ADR-0042` (Disetujui).
 

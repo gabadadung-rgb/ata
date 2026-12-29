@@ -189,7 +189,13 @@ impl RotasiKunciServer {
     }
 }
 
-/// Token sesi pemilik berumur pendek dengan *idle lock* dan penguncian otomatis bila jam mundur.
+/// Token sesi pemilik berumur pendek dengan *idle lock*.
+///
+/// **WAJIB memakai jam monotonik:** seluruh parameter `*_ms` harus berasal dari sumber monotonik
+/// (`android.os.SystemClock.elapsedRealtime()` di Android, `std::time::Instant` di Rust/tes) —
+/// **bukan** jam dinding (`System.currentTimeMillis()` / `SystemTime::now()`).
+/// Sebagai pengaman tambahan (*fail-closed*), jika nilai yang masuk ternyata mundur di bawah
+/// `terakhir_aktif_ms`, sesi langsung dikunci dan token dihapus dari memori (`zeroize`).
 pub struct SesiPemilik {
     actor_user_id: [u8; 16],
     token: Option<Zeroizing<Vec<u8>>>,
@@ -199,21 +205,21 @@ pub struct SesiPemilik {
 }
 
 impl SesiPemilik {
-    /// Membuat sesi pemilik aktif baru.
+    /// Membuat sesi pemilik aktif baru memakai stempel **jam monotonik** (`elapsedRealtime`).
     #[must_use]
     pub fn buka(
         actor_user_id: [u8; 16],
         token: Vec<u8>,
-        sekarang_ms: i64,
+        sekarang_monotonik_ms: i64,
         batas_idle_ms: i64,
         umur_maks_ms: i64,
     ) -> Self {
         Self {
             actor_user_id,
             token: Some(Zeroizing::new(token)),
-            terakhir_aktif_ms: sekarang_ms,
+            terakhir_aktif_ms: sekarang_monotonik_ms,
             batas_idle_ms: batas_idle_ms.max(0),
-            kadaluarsa_ms: sekarang_ms.saturating_add(umur_maks_ms.max(0)),
+            kadaluarsa_ms: sekarang_monotonik_ms.saturating_add(umur_maks_ms.max(0)),
         }
     }
 
@@ -224,13 +230,14 @@ impl SesiPemilik {
     }
 
     /// Mengembalikan token bila sesi masih aktif, atau mengunci & menghapus token jika:
-    /// - jam mundur (`sekarang_ms < terakhir_aktif_ms`),
-    /// - token sudah kedaluwarsa (`sekarang_ms >= kadaluarsa_ms`), atau
-    /// - melewati batas idle (`sekarang_ms - terakhir_aktif_ms >= batas_idle_ms`).
-    pub fn ambil_token(&mut self, sekarang_ms: i64) -> Option<&[u8]> {
-        let jam_mundur = sekarang_ms < self.terakhir_aktif_ms;
-        let habis_umur = sekarang_ms >= self.kadaluarsa_ms;
-        let idle_lewat = sekarang_ms.saturating_sub(self.terakhir_aktif_ms) >= self.batas_idle_ms;
+    /// - jam mundur (`sekarang_monotonik_ms < terakhir_aktif_ms`),
+    /// - token sudah kedaluwarsa (`sekarang_monotonik_ms >= kadaluarsa_ms`), atau
+    /// - melewati batas idle (`sekarang_monotonik_ms - terakhir_aktif_ms >= batas_idle_ms`).
+    pub fn ambil_token(&mut self, sekarang_monotonik_ms: i64) -> Option<&[u8]> {
+        let jam_mundur = sekarang_monotonik_ms < self.terakhir_aktif_ms;
+        let habis_umur = sekarang_monotonik_ms >= self.kadaluarsa_ms;
+        let idle_lewat =
+            sekarang_monotonik_ms.saturating_sub(self.terakhir_aktif_ms) >= self.batas_idle_ms;
         if jam_mundur || habis_umur || idle_lewat {
             self.kunci();
             return None;
@@ -238,10 +245,10 @@ impl SesiPemilik {
         self.token.as_deref().map(Vec::as_slice)
     }
 
-    /// Memperbarui waktu aktivitas bila sesi belum terkunci, tidak mundur, dan belum kedaluwarsa.
-    pub fn sentuh(&mut self, sekarang_ms: i64) -> bool {
-        if self.ambil_token(sekarang_ms).is_some() {
-            self.terakhir_aktif_ms = sekarang_ms;
+    /// Memperbarui waktu aktivitas (jam monotonik) bila sesi belum terkunci dan belum kedaluwarsa.
+    pub fn sentuh(&mut self, sekarang_monotonik_ms: i64) -> bool {
+        if self.ambil_token(sekarang_monotonik_ms).is_some() {
+            self.terakhir_aktif_ms = sekarang_monotonik_ms;
             true
         } else {
             false
