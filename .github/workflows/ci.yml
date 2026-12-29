@@ -344,3 +344,60 @@ jobs:
             exit 1
           fi
           echo "OK: uji negatif menemukan pelanggaran NoLoss seperti yang diharapkan."
+
+      - name: Jalankan TLC pada BanyakKasir.tla (liveness & konvergensi antar-HP, wajib lolos)
+        run: |
+          set -euo pipefail
+          java -XX:+UseParallelGC -cp /tmp/tla2tools.jar tlc2.TLC -workers auto -config tla/BanyakKasirLiveness.cfg tla/BanyakKasir.tla
+
+      - name: Jalankan TLC uji negatif BanyakKasir.tla (CheckSig = FALSE, wajib melanggar RelayCannotForgeOrTamper)
+        run: |
+          set -euo pipefail
+          set +e
+          OUTPUT="$(java -XX:+UseParallelGC -cp /tmp/tla2tools.jar tlc2.TLC -workers auto -config tla/BanyakKasirTanpaSig.cfg tla/BanyakKasir.tla 2>&1)"
+          STATUS=$?
+          set -e
+          echo "$OUTPUT"
+          if [[ "$STATUS" -ne 12 ]] || ! grep -q "Invariant RelayCannotForgeOrTamper is violated" <<< "$OUTPUT"; then
+            echo "GAGAL: uji negatif diharapkan exit 12 dan pelanggaran RelayCannotForgeOrTamper (dapat exit ${STATUS})." >&2
+            exit 1
+          fi
+
+      - name: Jalankan TLC uji negatif BanyakKasir.tla (CheckRevoke = FALSE, wajib melanggar RevokedDeviceBlockedAfterRoster)
+        run: |
+          set -euo pipefail
+          set +e
+          OUTPUT="$(java -XX:+UseParallelGC -cp /tmp/tla2tools.jar tlc2.TLC -workers auto -config tla/BanyakKasirTanpaCabut.cfg tla/BanyakKasir.tla 2>&1)"
+          STATUS=$?
+          set -e
+          echo "$OUTPUT"
+          if [[ "$STATUS" -ne 12 ]] || ! grep -q "Invariant RevokedDeviceBlockedAfterRoster is violated" <<< "$OUTPUT"; then
+            echo "GAGAL: uji negatif diharapkan exit 12 dan pelanggaran RevokedDeviceBlockedAfterRoster (dapat exit ${STATUS})." >&2
+            exit 1
+          fi
+
+      - name: Jalankan TLC uji negatif BanyakKasir.tla (SafePrune = FALSE, wajib melanggar NoLossBeforeServerDurable)
+        run: |
+          set -euo pipefail
+          set +e
+          OUTPUT="$(java -XX:+UseParallelGC -cp /tmp/tla2tools.jar tlc2.TLC -workers auto -config tla/BanyakKasirTanpaSafePrune.cfg tla/BanyakKasir.tla 2>&1)"
+          STATUS=$?
+          set -e
+          echo "$OUTPUT"
+          if [[ "$STATUS" -ne 12 ]] || ! grep -q "Invariant NoLossBeforeServerDurable is violated" <<< "$OUTPUT"; then
+            echo "GAGAL: uji negatif diharapkan exit 12 dan pelanggaran NoLossBeforeServerDurable (dapat exit ${STATUS})." >&2
+            exit 1
+          fi
+
+      - name: Jalankan TLC uji negatif BanyakKasir.tla (AllowPeerSync = FALSE, wajib melanggar EventuallyConverged)
+        run: |
+          set -euo pipefail
+          set +e
+          OUTPUT="$(java -XX:+UseParallelGC -cp /tmp/tla2tools.jar tlc2.TLC -workers auto -config tla/BanyakKasirTanpaPeerSync.cfg tla/BanyakKasir.tla 2>&1)"
+          STATUS=$?
+          set -e
+          echo "$OUTPUT"
+          if [[ "$STATUS" -ne 13 ]] || ! grep -q "Temporal property EventuallyConverged was violated" <<< "$OUTPUT"; then
+            echo "GAGAL: uji negatif diharapkan exit 13 dan pelanggaran EventuallyConverged (dapat exit ${STATUS})." >&2
+            exit 1
+          fi
