@@ -163,6 +163,7 @@ jobs:
           cargo test -p ata-server --test uji_gangguan_pg --features pg-tests -- --nocapture
           cargo test -p ata-server --test buku_besar_pg --features pg-tests -- --nocapture
           cargo test -p ata-server --test buku_besar_periode_pg --features pg-tests -- --nocapture
+          cargo test -p ata-server --test buku_besar_bootstrap_pg --features pg-tests -- --nocapture
           cargo test -p ata-server --test restore_epoch_pg --features pg-tests -- --nocapture --test-threads=1
           export ATA_PG_CONTAINER="${{ job.services.postgres.id }}"
           docker exec "${ATA_PG_CONTAINER}" pg_dump --version

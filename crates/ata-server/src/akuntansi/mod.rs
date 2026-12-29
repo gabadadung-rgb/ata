@@ -6,16 +6,29 @@
 //! Semua operasi database wajib memakai transaksi dengan `app.tenant_id` lokal
 //! agar RLS *fail-closed* selalu aktif.
 
+use crate::bootstrap::pastikan_peran_bukan_admin;
 use std::fmt;
+use tokio_postgres::Client;
 use uuid::Uuid;
 
 pub mod coa;
 pub mod jurnal;
 pub mod periode;
 
-pub use coa::{AKUN_MVP, DefinisiAkun, seed_akun_mvp};
+pub use coa::{AKUN_MVP, DefinisiAkun, seed_akun_mvp, seed_akun_mvp_tx};
 pub use jurnal::{BarisJurnalInput, JurnalInput, catat_jurnal_seimbang};
-pub use periode::{buat_periode_terbuka, tutup_periode};
+pub use periode::{
+    MAKS_JUMLAH_BULAN, buat_periode_terbuka, pastikan_periode_bulanan_dari_tz_tx,
+    pastikan_periode_bulanan_tx, rentang_bulan, tambah_bulan, tutup_periode,
+};
+
+/// Ringkasan hasil penyiapan bagan akun dan periode bulanan untuk satu tenant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HasilSiapkanBukuBesar {
+    pub tenant_id: Uuid,
+    pub akun_ditambah: u64,
+    pub periode_ditambah: u64,
+}
 
 /// Kesalahan operasi buku besar akuntansi.
 #[derive(Debug)]
@@ -62,4 +75,54 @@ pub(crate) async fn set_tenant_lokal(
     )
     .await?;
     Ok(())
+}
+
+/// Menyiapkan 13 akun awal dan `jumlah_bulan` periode bulanan terbuka untuk satu tenant lama.
+///
+/// Wajib dijalankan memakai peran non-admin (`ata_app`) agar RLS *fail-closed* tetap berlaku.
+/// Jika `bulan_awal` kosong, bulan berjalan diambil dari zona waktu toko pertama milik tenant.
+pub async fn siapkan_buku_besar_tenant(
+    client: &mut Client,
+    tenant_id: Uuid,
+    bulan_awal: Option<(i32, u32)>,
+    jumlah_bulan: u32,
+) -> Result<HasilSiapkanBukuBesar, ErrorAkuntansi> {
+    pastikan_peran_bukan_admin(client)
+        .await
+        .map_err(|e| ErrorAkuntansi::InputTidakValid(e.to_string()))?;
+
+    let tx = client.transaction().await?;
+    set_tenant_lokal(&tx, tenant_id).await?;
+
+    let tz_row = tx
+        .query_opt(
+            "SELECT timezone FROM store WHERE tenant_id = $1 ORDER BY store_code ASC LIMIT 1",
+            &[&tenant_id],
+        )
+        .await?;
+    let timezone: String = match tz_row {
+        Some(row) => row.get(0),
+        None => {
+            return Err(ErrorAkuntansi::InputTidakValid(
+                "tenant tidak ditemukan atau belum memiliki toko".to_owned(),
+            ));
+        }
+    };
+
+    let akun_ditambah = seed_akun_mvp_tx(&tx, tenant_id).await?;
+    let periode_ditambah = match bulan_awal {
+        Some((tahun, bulan)) => {
+            pastikan_periode_bulanan_tx(&tx, tenant_id, tahun, bulan, jumlah_bulan).await?
+        }
+        None => {
+            pastikan_periode_bulanan_dari_tz_tx(&tx, tenant_id, &timezone, jumlah_bulan).await?
+        }
+    };
+
+    tx.commit().await?;
+    Ok(HasilSiapkanBukuBesar {
+        tenant_id,
+        akun_ditambah,
+        periode_ditambah,
+    })
 }

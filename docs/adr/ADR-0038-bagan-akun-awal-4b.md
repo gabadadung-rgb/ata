@@ -68,8 +68,17 @@ Di `docs/Rancangan_Ata_akuntansi.md` bagian 1, kategori kas keluar `LAINNYA` waj
 
 Karena `server/migrations/0012_buku_besar.sql` dipakai untuk `4B.1`, seluruh rancangan nomor migrasi server di `RFC-0021` (PR #61) bergeser dari `0012+` menjadi `0013+`. Catatan pergeseran ini sudah ditambahkan ke PR #61.
 
+### 5. Penyiapan bagan akun & periode bulanan, syarat `4B.2`, dan usulan kiriman terlambat
+
+- **Toko baru (`ata-bootstrap-toko`):** di dalam transaksi yang sama saat `tenant` dan `store` dibuat, server menanam 13 akun awal dan membuat 2 periode bulanan terbuka (**bulan berjalan + 1 bulan ke depan** berdasarkan `store.timezone`). Aman diulang (`ON CONFLICT DO NOTHING`).
+- **Toko lama (`ata-siapkan-buku-besar`):** perintah operator hanya menerima **`--tenant-id <uuid>`** (tanpa `--semua-tenant`), wajib memakai peran non-admin (`ata_app`), dan tidak melonggarkan RLS *fail-closed*. Aman dijalankan ulang tanpa membuka kembali periode yang sudah ditutup.
+- **Syarat wajib untuk `4B.2`:** saat mesin jurnal berjalan, periode bulan berjalan dibuat otomatis secara idempoten (aman diulang, dan periode yang sudah ditutup tidak pernah dibuka kembali).
+- **Usulan aturan untuk kiriman terlambat (untuk dibahas & dikunci di `4B.2`):**
+  - Jika bulan asal kejadian (`source_date`) masih memiliki periode **terbuka**, bukukan di periode bulan asal tersebut (`posting_date = source_date`).
+  - Jika periode bulan asal sudah **ditutup** atau **tidak pernah dibuat**, bukukan di periode **bulan berjalan** yang terbuka dengan tetap menyimpan `source_date` asli kejadian.
+
 ## Akibat
 
 - Buku besar siap menampung jurnal seimbang, berurutan, dan tidak bisa diubah langsung di tingkat database PostgreSQL 19.
 - Data lintas tenant atau lintas toko ditolak oleh *foreign key* dan RLS *fail-closed*.
-- `4B.1` tidak menambah ketergantungan library baru di `Cargo.toml` / `Cargo.lock`. Tanggal periode dan tanggal jurnal dikirim sebagai teks ISO (`YYYY-MM-DD`) dan diubah menjadi `::date` di SQL.
+- `4B.1` tidak menambah ketergantungan library baru di `Cargo.toml` / `Cargo.lock`. Tanggal periode dan tanggal jurnal dikirim sebagai teks ISO (`YYYY-MM-DD`) dan diubah menjadi `::text::date` di SQL.

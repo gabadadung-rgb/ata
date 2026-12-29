@@ -84,13 +84,11 @@ pub const AKUN_MVP: [DefinisiAkun; 13] = [
     },
 ];
 
-/// Menanam 13 akun awal untuk satu tenant secara idempoten (`ON CONFLICT DO NOTHING`).
-///
-/// Mengembalikan jumlah baris akun yang baru dimasukkan.
-pub async fn seed_akun_mvp(client: &mut Client, tenant_id: Uuid) -> Result<u64, ErrorAkuntansi> {
-    let tx = client.transaction().await?;
-    set_tenant_lokal(&tx, tenant_id).await?;
-
+/// Menanam 13 akun awal di dalam transaksi aktif yang sudah menyetel `app.tenant_id`.
+pub async fn seed_akun_mvp_tx(
+    tx: &tokio_postgres::Transaction<'_>,
+    tenant_id: Uuid,
+) -> Result<u64, ErrorAkuntansi> {
     let mut ditambah = 0u64;
     for akun in AKUN_MVP {
         let hasil = tx
@@ -103,7 +101,16 @@ pub async fn seed_akun_mvp(client: &mut Client, tenant_id: Uuid) -> Result<u64, 
             .await?;
         ditambah = ditambah.saturating_add(hasil);
     }
+    Ok(ditambah)
+}
 
+/// Menanam 13 akun awal untuk satu tenant secara idempoten (`ON CONFLICT DO NOTHING`).
+///
+/// Mengembalikan jumlah baris akun yang baru dimasukkan.
+pub async fn seed_akun_mvp(client: &mut Client, tenant_id: Uuid) -> Result<u64, ErrorAkuntansi> {
+    let tx = client.transaction().await?;
+    set_tenant_lokal(&tx, tenant_id).await?;
+    let ditambah = seed_akun_mvp_tx(&tx, tenant_id).await?;
     tx.commit().await?;
     Ok(ditambah)
 }

@@ -301,6 +301,24 @@ impl StorePg {
         .await
         .map_err(|e| ErrorBootstrapToko::Database(format!("gagal menyimpan store: {e}")))?;
 
+        // Siapkan 13 bagan akun awal dan 2 periode bulanan terbuka (bulan ini + bulan depan)
+        // di dalam transaksi yang sama agar toko baru selalu siap mencatat jurnal.
+        crate::akuntansi::seed_akun_mvp_tx(&tx, data.tenant_id)
+            .await
+            .map_err(|e| {
+                ErrorBootstrapToko::Database(format!("gagal menanam bagan akun awal: {e}"))
+            })?;
+        crate::akuntansi::pastikan_periode_bulanan_dari_tz_tx(
+            &tx,
+            data.tenant_id,
+            &data.timezone,
+            2,
+        )
+        .await
+        .map_err(|e| {
+            ErrorBootstrapToko::Database(format!("gagal membuat periode akuntansi awal: {e}"))
+        })?;
+
         tx.execute(
             "INSERT INTO app_user (tenant_id, user_id, name, pin_hash, active) \
              VALUES ($1, $2, $3, $4, true)",
