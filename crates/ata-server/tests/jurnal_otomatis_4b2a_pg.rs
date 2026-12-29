@@ -652,7 +652,8 @@ async fn jalankan_pekerja_jurnal_berjalan_dan_berhenti_rapi() -> Result<(), Stri
     ));
 
     let mut ketemu = false;
-    for _ in 0..40 {
+    // Batas tunggu 10 detik (200 x 50 ms) agar tidak gagal palsu saat runner CI sibuk.
+    for _ in 0..200 {
         if hitung_jurnal_source(&admin, tenant_id, "opening_stock", src).await? == 1 {
             ketemu = true;
             break;
