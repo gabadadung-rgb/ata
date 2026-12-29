@@ -5,14 +5,19 @@
 
 ## 1. Rancangan Perintah CLI `ata-kunci` (Belum Ditulis)
 
-Semua perintah menulis berkas baru dengan izin ketat **`0600`** (`O_CREAT | O_EXCL` / tolak jika berkas tujuan sudah ada) agar **tidak pernah menimpa berkas kunci yang sudah ada**. Saat memperbarui daftar kunci privat, alat menulis ke berkas sementara baru di direktori yang sama (`<path>.tmp.<uuid>` izin `0600`), melakukan `fsync`, lalu mengganti secara atomik setelah salinan cadangan bertanggal dibuat (`<path>.bak.<timestamp>` izin `0600`) **tanpa menghapus kunci pensiun**.
+Semua perintah menulis berkas baru dengan izin ketat **`0600`** (`O_CREAT | O_EXCL` / tolak jika berkas tujuan sudah ada) agar **tidak pernah menimpa berkas kunci yang sudah ada**. Saat memperbarui daftar kunci privat, alat:
+1. Memegang **kunci file eksklusif** (mis. `<keys-file>.lock` via `flock(LOCK_EX)`) dari **sebelum membaca berkas kunci** sampai **transaksi PostgreSQL selesai (commit/rollback)**.
+2. Menulis ke berkas sementara baru di direktori yang sama (`<path>.tmp.<uuid>` izin `0600`), melakukan **`fsync` berkas sementara**.
+3. Membuat salinan cadangan bertanggal (`<path>.bak.<timestamp>` izin `0600`) **tanpa menghapus kunci pensiun**.
+4. Mengganti berkas secara atomik (`rename`), lalu melakukan **`fsync` pada direktori induk** agar perubahan metadata *rename* dijamin tersimpan ke disk.
+5. **Tes wajib saat kode CLI ditulis:** uji **dua proses `rotasi` berjalan bersamaan** (kunci eksklusif mencegah saling timpa/kehilangan kunci pensiun dan hanya satu yang boleh maju berurutan).
 
 | Subperintah | Tugas | Pengaman wajib |
 |---|---|---|
 | `ata-kunci buat-seed --out <path>` | Membuat *seed* Ed25519 baru (32 byte acak dari CSPRNG `aws-lc-rs`) untuk penandatanganan kunci publik v2. | Tolak jika `<path>` sudah ada. Izin `0600`. Cetak **hanya** `verify_key_ed25519_hex` (kunci publik), **tidak pernah** mencetak *seed*. |
 | `ata-kunci buat-kunci --out <path>` | Membuat pasangan kunci privat `X25519`/`ML-KEM-768` pertama dengan `enc_key_id` UUIDv7 baru. | Tolak jika `<path>` sudah ada. Izin `0600`. Cetak hanya `enc_key_id`, `x25519_pub_hex`, dan ukuran `mlkem768_pub`. |
-| `ata-kunci pasang --tenant-id <uuid> --alg-suite <1|2> --keys-file <path> --seed-file <path> --key-id <uuid>` | Menandatangani kunci publik v2 (`ata.server_enc_key.v2`), lalu memanggil `simpan_dan_siarkan_kunci_aktif_tx` (simpan ke `server_encryption_key` + `upsert` di `sync_change_log` dalam 1 transaksi). | Wajib cek izin `0600`, cek kecocokan *seed* terhadap *trust anchor* (lihat bag. 2), dan pratinjau wajib sebelum `--ya`. |
-| `ata-kunci rotasi --tenant-id <uuid> --alg-suite <1|2> --keys-file <path> --seed-file <path> --kunci-lama-id <uuid>` | Membuat kunci baru, **menyimpannya bersama seluruh kunci lama (kunci pensiun tetap disimpan)**, menandatangani v2, lalu memanggil `ganti_kunci_aktif_tx` (`delete` kunci lama **sebelum** `upsert` kunci baru dalam 1 transaksi). | Tolak jika ada kunci yang hilang dari daftar baru. Wajib pratinjau sebelum `--ya`. Cadangan `<path>.bak.<timestamp>` dibuat sebelum berkas diganti. |
+| `ata-kunci pasang --tenant-id <uuid> --alg-suite <1|2> --keys-file <path> --seed-file <path> --key-id <uuid> [--expected-verify-key <hex>]` | Menandatangani kunci publik v2 (`ata.server_enc_key.v2`), lalu memanggil `simpan_dan_siarkan_kunci_aktif_tx` (simpan ke `server_encryption_key` + `upsert` di `sync_change_log` dalam 1 transaksi). | Wajib pegang **kunci file eksklusif** dari sebelum baca berkas sampai transaksi DB selesai, cek izin `0600`, cek kecocokan *seed* terhadap *trust anchor* (`--expected-verify-key` **WAJIB** bila belum ada baris kunci di DB), dan pratinjau wajib sebelum `--ya`. |
+| `ata-kunci rotasi --tenant-id <uuid> --alg-suite <1|2> --keys-file <path> --seed-file <path> --kunci-lama-id <uuid> [--expected-verify-key <hex>]` | Membuat kunci baru, **menyimpannya bersama seluruh kunci lama (kunci pensiun tetap disimpan)**, menandatangani v2, lalu memanggil `ganti_kunci_aktif_tx` (`delete` kunci lama **sebelum** `upsert` kunci baru dalam 1 transaksi). | Wajib pegang **kunci file eksklusif** dari sebelum baca berkas sampai transaksi DB selesai. Tulis temp + `fsync` + `rename` + **`fsync` direktori**. Tolak jika ada kunci yang hilang dari daftar baru. Wajib pratinjau sebelum `--ya`. |
 | `ata-kunci cek --keys-file <path> --seed-file <path> [--tenant-id <uuid>]` | Memeriksa izin `0600`, integritas berkas, menurunkan `verify_key_ed25519_hex`, dan (bila `--tenant-id` diisi) memverifikasi tanda tangan v2 baris `active`/`retired` di PostgreSQL. | Hanya membaca; **tidak pernah** mengubah berkas/DB maupun mencetak byte rahasia. |
 
 ## 2. Mencegah *Seed* Ed25519 Salah Dipakai Menandatangani
@@ -21,7 +26,7 @@ Masalah: bila operator tanpa sengaja menunjuk berkas *seed* yang salah, HP yang 
 
 Pengaman yang dirancang (wajib di `pasang` dan `rotasi`):
 1. **Cocokkan dengan baris DB yang sudah ada (sumber kebenaran saat ini):** sebelum menandatangani kunci baru, CLI membaca baris `active` / `retired` terakhir untuk `tenant_id` di `server_encryption_key`, lalu **memverifikasi ulang tanda tangan v2 baris tersebut** menggunakan kunci publik yang diturunkan dari `--seed-file`. Jika gagal cocok → **berhenti dan tolak**.
-2. **Konfirmasi opsional `--expected-verify-key <hex>`:** operator juga boleh (dan dianjurkan pada pemasangan pertama atau sesudah *restore*) menyertakan `verify_key_ed25519_hex` yang tercatat di catatan aman pemilik. Jika berbeda → **berhenti dan tolak**.
+2. **`--expected-verify-key <hex>`:** **WAJIB diisi bila belum ada baris kunci untuk `tenant_id` di database** (mis. pemasangan pertama kali), dan tetap dianjurkan sesudah *restore*. Nilai diambil dari catatan aman pemilik saat `buat-seed`. Jika tidak diisi saat DB kosong, atau jika nilainya berbeda dari kunci publik hasil penurunan `--seed-file` → **berhenti dan tolak**.
 3. **Verifikasi langsung kunci baru sebelum commit:** setelah menandatangani kunci baru dengan *seed*, CLI wajib memverifikasi ulang hasil tanda tangannya memakai `KunciPublikServerBertanda::verifikasi` (`verify_strict`).
 
 ## 3. Penanganan Gagal di Tengah Jalan
@@ -29,7 +34,7 @@ Pengaman yang dirancang (wajib di `pasang` dan `rotasi`):
 | Skenario gagal | Keadaan setelah gagal | Tindakan pemulihan |
 |---|---|---|
 | **A. File kunci baru sudah tertulis, transaksi DB gagal / di-*rollback*** | Kunci baru ada di file (bersama seluruh kunci lama & pensiun), tetapi DB masih aktif pada kunci lama. Server dan HP tetap aman karena kunci lama tidak hilang. | Periksa penyebab error DB. Operator bisa (1) menjalankan ulang `rotasi` memakai `--use-existing-key-id <id_baru>` (tanpa membuat kunci baru lagi), atau (2) membiarkannya — kunci yang tidak pernah dipakai di DB tidak membahayakan data. |
-| **B. Transaksi DB sudah commit, tetapi penggantian file gagal** | **Keadaan berbahaya** bila kunci baru sampai dipakai HP sebelum file privatnya tersimpan di disk. | **Urutan wajib `rotasi`:** **tulis & `fsync` file kunci baru TERLEBIH DAHULU** (bersama seluruh kunci lama), **baru buka & commit transaksi DB**. Dengan urutan ini, skenario B secara normal tidak bisa terjadi. Jika listrik mati tepat setelah file ter-`fsync` dan sebelum DB commit, sistem jatuh ke skenario A yang aman. |
+| **B. Transaksi DB sudah commit, tetapi penggantian file gagal** | **Keadaan berbahaya** bila kunci baru sampai dipakai HP sebelum file privatnya tersimpan di disk. | **Urutan wajib `rotasi`:** **tulis, `fsync` file, `rename`, dan `fsync` direktori TERLEBIH DAHULU** (bersama seluruh kunci lama, di dalam kunci file eksklusif), **baru buka & commit transaksi DB**. Dengan urutan ini, skenario B secara normal tidak bisa terjadi. Jika listrik mati tepat setelah file & direktori ter-`fsync` dan sebelum DB commit, sistem jatuh ke skenario A yang aman. |
 | **C. Gagal sebelum kedua langkah selesai** | File lama utuh, DB lama utuh. | Perbaiki penyebab (izin file / koneksi DB) lalu ulangi. |
 
 ## 4. Apakah Server Perlu *Restart* Setelah Rotasi?
@@ -37,7 +42,8 @@ Pengaman yang dirancang (wajib di `pasang` dan `rotasi`):
 - **Ya, pada rancangan saat ini (`PR-3` / `PR-3b`), server WAJIB di-*restart* (atau diberi sinyal *reload* terencana di tugas terpisah nanti) setelah `rotasi`**, karena:
   - `main.rs` saat ini memuat `ATA_SERVER_ENC_KEYS_FILE` dan `ATA_SERVER_ED25519_SEED_FILE` **sekali saat startup**.
   - `verify_key_ed25519` (*trust anchor*) tidak berubah selama hanya kunci enkripsi `X25519`/`ML-KEM-768` yang dirotasi, tetapi saat fitur dekripsi data server diaktifkan nanti, proses server wajib memuat kunci privat baru dari berkas agar bisa mendekripsi amplop baru.
-- Karena server saat ini **belum** mendekripsi data dengan kunci privat (`ROADMAP.md` sisa `4P.2` butir 4), selama belum ada pemakaian dekripsi, *restart* tidak memutus transaksi kasir. Saat dekripsi sudah diaktifkan nanti, *restart* terjadwal wajib dijalankan **segera setelah `rotasi` berhasil** (atau memakai *hot-reload* yang disetujui lewat ADR terpisah).
+- **Catatan wajib untuk fase `4E` (penerimaan barang / koreksi harga beli terenkripsi):** karena kunci baru ditulis ke `sync_change_log` saat `rotasi`, HP dapat mengunduh kunci baru dan mengirim data berkunci baru **sebelum server sempat di-*restart***. Karena itu pada `4E`, **data berkunci dengan `enc_key_id` yang belum dikenal proses server yang sedang berjalan WAJIB ditahan (antrean tunggu / retry sesudah *restart*), bukan ditolak atau dibuang.**
+- Selama server belum mendekripsi data dengan kunci privat (`ROADMAP.md` sisa `4P.2` butir 4), *restart* tidak memutus transaksi kasir. Saat dekripsi sudah diaktifkan nanti, *restart* terjadwal wajib dijalankan **segera setelah `rotasi` berhasil**.
 
 ## 5. Runbook Cadangan (*Backup*) dan Pemulihan (*Restore*)
 
@@ -46,32 +52,41 @@ Pengaman yang dirancang (wajib di `pasang` dan `rotasi`):
 2. **Apa yang dicadangkan:**
    - Berkas `ATA_SERVER_ED25519_SEED_FILE` (32 byte).
    - Berkas `ATA_SERVER_ENC_KEYS_FILE` (memuat **seluruh** kunci aktif dan pensiun).
-3. **Cara mencadangkan (terpisah dari dump PostgreSQL):**
+3. **Cara mencadangkan (terpisah dari dump PostgreSQL; satu variabel `TS`, aman walau kedua berkas berbeda folder):**
    ```bash
-   # Contoh enkripsi memakai age (atau GPG) dengan kunci publik pemulihan offline pemilik.
-   tar -C "$(dirname "$ATA_SERVER_ENC_KEYS_FILE")" -cf - \
-     "$(basename "$ATA_SERVER_ENC_KEYS_FILE")" \
-     "$(basename "$ATA_SERVER_ED25519_SEED_FILE")" \
-     | age -r "$ATA_BACKUP_AGE_RECIPIENT" -o "ata-kunci-$(date -u +%Y%m%dT%H%M%SZ).tar.age"
+   umask 077
+   TS="$(date -u +%Y%m%dT%H%M%SZ)"
+   BACKUP_DIR="/var/backups/ata-kunci"
+   mkdir -p "$BACKUP_DIR"
+   ARSIP="${BACKUP_DIR}/ata-kunci-${TS}.tar.gpg"
+   CHECKSUM="${BACKUP_DIR}/ata-kunci-${TS}.sha256"
 
-   sha256sum ata-kunci-*.tar.age > ata-kunci-$(date -u +%Y%m%dT%H%M%SZ).sha256
+   tar -cf - \
+     -C "$(dirname "$ATA_SERVER_ENC_KEYS_FILE")" "$(basename "$ATA_SERVER_ENC_KEYS_FILE")" \
+     -C "$(dirname "$ATA_SERVER_ED25519_SEED_FILE")" "$(basename "$ATA_SERVER_ED25519_SEED_FILE")" \
+     | gpg --batch --yes --symmetric --cipher-algo AES256 \
+         --passphrase-file "$ATA_BACKUP_PASSPHRASE_FILE" -o "$ARSIP"
+
+   (cd "$BACKUP_DIR" && sha256sum "$(basename "$ARSIP")" > "$(basename "$CHECKSUM")")
    ```
+   *(Catatan: `gpg` dipilih karena sudah tersedia bawaan di Ubuntu; bila `age` terpasang, bagian pipe `gpg` boleh diganti `age -r "$ATA_BACKUP_AGE_RECIPIENT" -o "${BACKUP_DIR}/ata-kunci-${TS}.tar.age"` dengan pola variabel `TS` dan `tar -C ... -C ...` yang sama.)*
    - **Jangan** menyimpan arsip kunci di dalam folder backup database PostgreSQL yang sama dan **jangan** memasukkannya ke repo git.
-   - Simpan arsip terenkripsi + `.sha256` di **dua lokasi aman terpisah** milik pemilik. Kunci dekripsi pemulihan disimpan offline oleh pemilik.
+   - Simpan arsip terenkripsi + `.sha256` di **dua lokasi aman terpisah** milik pemilik. Berkas passphrase/kunci dekripsi pemulihan disimpan offline oleh pemilik.
    - Seluruh kunci **pensiun** tetap wajib ada di backup sampai benar-benar berstatus `purged`.
 
 ### 5.2 Pemulihan (*Restore*)
 1. Verifikasi *checksum*:
    ```bash
-   sha256sum -c ata-kunci-<timestamp>.sha256
+   (cd "$BACKUP_DIR" && sha256sum -c "$(basename "$CHECKSUM")")
    ```
 2. Dekripsi **hanya** di host server tujuan dengan `umask 077` ke lokasi baru (jangan menimpa berkas lama bila masih ada):
    ```bash
    umask 077
-   mkdir -p /var/lib/ata/kunci-restore
-   age -d -i /path/kunci-pemulihan-offline.txt ata-kunci-<timestamp>.tar.age \
-     | tar -C /var/lib/ata/kunci-restore -xf -
-   chmod 0600 /var/lib/ata/kunci-restore/*
+   RESTORE_DIR="/var/lib/ata/kunci-restore"
+   mkdir -p "$RESTORE_DIR"
+   gpg --batch --yes --decrypt --passphrase-file "$ATA_BACKUP_PASSPHRASE_FILE" "$ARSIP" \
+     | tar -C "$RESTORE_DIR" -xf -
+   chmod 0600 "$RESTORE_DIR"/*
    ```
 3. Jalankan `ata-kunci cek` terhadap berkas hasil restore dan PostgreSQL (`active`/`retired`) untuk memastikan tanda tangan v2 dan seluruh `enc_key_id` cocok.
 4. Arahkan `ATA_SERVER_ENC_KEYS_FILE` dan `ATA_SERVER_ED25519_SEED_FILE` ke berkas hasil restore, lalu *restart* `ata-server`.
