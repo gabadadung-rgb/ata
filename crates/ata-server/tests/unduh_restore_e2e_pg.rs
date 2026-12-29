@@ -1322,7 +1322,7 @@ async fn e2e_pg_dump_dan_pg_restore_19_penuh_rekonsiliasi() -> TestResult {
         admin_src
             .execute(
                 "INSERT INTO price (tenant_id, store_id, product_id, valid_at, amount) \
-                 VALUES ($1, $2, $3, tstzrange(to_timestamp($4::double precision / 1000.0), NULL, '[)'), 5000)",
+                 VALUES ($1, $2, $3, tstzrange(to_timestamp($4::bigint / 1000.0), NULL, '[)'), 5000)",
                 &[&ctx.tenant_a, &ctx.store_a, &prod_a, &(WAKTU_MS - 1_000)],
             )
             .await?;
@@ -1360,7 +1360,7 @@ async fn e2e_pg_dump_dan_pg_restore_19_penuh_rekonsiliasi() -> TestResult {
         let waktu_ubah_harga = WAKTU_MS + 5_000;
         admin_src
             .execute(
-                "UPDATE price SET valid_at = tstzrange(lower(valid_at), to_timestamp($4::double precision / 1000.0), '[)') \
+                "UPDATE price SET valid_at = tstzrange(lower(valid_at), to_timestamp($4::bigint / 1000.0), '[)') \
                  WHERE tenant_id = $1 AND store_id = $2 AND product_id = $3 AND upper(valid_at) IS NULL",
                 &[&ctx.tenant_a, &ctx.store_a, &prod_a, &waktu_ubah_harga],
             )
@@ -1368,7 +1368,7 @@ async fn e2e_pg_dump_dan_pg_restore_19_penuh_rekonsiliasi() -> TestResult {
         admin_src
             .execute(
                 "INSERT INTO price (tenant_id, store_id, product_id, valid_at, amount) \
-                 VALUES ($1, $2, $3, tstzrange(to_timestamp($4::double precision / 1000.0), NULL, '[)'), 7500)",
+                 VALUES ($1, $2, $3, tstzrange(to_timestamp($4::bigint / 1000.0), NULL, '[)'), 7500)",
                 &[&ctx.tenant_a, &ctx.store_a, &prod_a, &waktu_ubah_harga],
             )
             .await?;
