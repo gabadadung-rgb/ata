@@ -93,5 +93,17 @@ required-features = ["pg-tests"]
 name = "karantina_operator_pg"
 required-features = ["pg-tests"]
 
+[[test]]
+name = "buku_besar_pg"
+required-features = ["pg-tests"]
+
+[[test]]
+name = "buku_besar_periode_pg"
+required-features = ["pg-tests"]
+
+[[test]]
+name = "buku_besar_bootstrap_pg"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true
