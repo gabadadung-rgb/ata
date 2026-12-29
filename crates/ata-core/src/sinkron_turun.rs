@@ -133,6 +133,7 @@ pub enum ErrorUnduh {
     CursorMelompat { lokal: i64, diterima: i64 },
     PaketTidakKonsisten(String),
     PerangkatSudahTerdaftar,
+    TrustAnchorBelumAda,
     Database(String),
 }
 
@@ -196,6 +197,10 @@ impl fmt::Display for ErrorUnduh {
                     "device_state sudah ada; identitas perangkat tidak boleh ditimpa"
                 )
             }
+            Self::TrustAnchorBelumAda => write!(
+                f,
+                "trust anchor Ed25519 server belum terpasang di HP; seluruh downlink menunggu tanpa memajukan cursor"
+            ),
             Self::Database(pesan) => write!(f, "kesalahan database lokal: {pesan}"),
         }
     }
@@ -499,7 +504,17 @@ pub fn terapkan_paket_unduh(
             continue;
         }
 
-        terapkan_satu_perubahan(&tx, perubahan, &store_lokal, &mut user_terdampak_peran)?;
+        let tenant_lokal_arr: [u8; 16] = tenant_lokal
+            .as_slice()
+            .try_into()
+            .map_err(|_| ErrorUnduh::Database("tenant_id device_state bukan 16 byte".to_owned()))?;
+        terapkan_satu_perubahan(
+            &tx,
+            perubahan,
+            &tenant_lokal_arr,
+            &store_lokal,
+            &mut user_terdampak_peran,
+        )?;
         diterapkan = diterapkan.saturating_add(1);
     }
 
@@ -544,6 +559,7 @@ fn tandai_unduhan_awal_selesai_tx(tx: &Transaction<'_>) -> Result<(), ErrorUnduh
 fn terapkan_satu_perubahan(
     tx: &Transaction<'_>,
     perubahan: &DownlinkChange,
+    tenant_lokal: &[u8; 16],
     store_lokal: &[u8],
     user_terdampak_peran: &mut HashSet<Vec<u8>>,
 ) -> Result<(), ErrorUnduh> {
@@ -578,9 +594,13 @@ fn terapkan_satu_perubahan(
             user_terdampak_peran.insert(r.user_id.clone());
             Ok(())
         }
-        Entity::ServerEncKey(_) => Err(ErrorUnduh::PaketTidakKonsisten(
-            "ServerEncKeyChange belum diaktifkan pada tahap PR-2".to_owned(),
-        )),
+        Entity::ServerEncKey(k) => crate::kunci_server_lokal::terapkan_server_enc_key_tx(
+            tx,
+            op,
+            k,
+            tenant_lokal,
+            crate::kunci_server_lokal::TabelKunciPublik::Aktif,
+        ),
     }
 }
 
@@ -1028,6 +1048,12 @@ pub trait PengunduhSinkron: Send + Sync {
         epoch: Option<[u8; 16]>,
         cursor_token: Option<[u8; 16]>,
     ) -> Result<Vec<u8>, ErrorUnduhJaringan>;
+
+    /// Mengambil kunci verifikasi publik Ed25519 (*trust anchor*) dari server lewat TLS
+    /// (`GET /v1/devices/trust-anchor`). Default `Ok(None)` menjaga kompatibilitas pemanggil lama.
+    fn ambil_trust_anchor(&self) -> Result<Option<[u8; 32]>, ErrorUnduhJaringan> {
+        Ok(None)
+    }
 }
 
 /// Parameter satu permintaan halaman unduh yang dibaca dari `device_state`.
@@ -1523,7 +1549,11 @@ pub fn terapkan_paket_staging(
         if perubahan.change_seq <= resync_cursor_lokal {
             continue;
         }
-        terapkan_satu_perubahan_staging(&tx, perubahan)?;
+        let tenant_lokal_arr: [u8; 16] =
+            st.tenant_lokal.as_slice().try_into().map_err(|_| {
+                ErrorUnduh::Database("tenant_id device_state bukan 16 byte".to_owned())
+            })?;
+        terapkan_satu_perubahan_staging(&tx, perubahan, &tenant_lokal_arr)?;
         diterapkan = diterapkan.saturating_add(1);
     }
 
@@ -1646,6 +1676,7 @@ fn kosongkan_staging_tx(tx: &Transaction<'_>) -> Result<(), ErrorUnduh> {
         "DELETE FROM sync_staging_role",
         "DELETE FROM sync_staging_product",
         "DELETE FROM sync_staging_user",
+        "DELETE FROM sync_staging_server_enc_key",
     ] {
         tx.execute(sql, [])
             .map_err(|e| ErrorUnduh::Database(format!("gagal mengosongkan staging: {e}")))?;
@@ -1656,6 +1687,7 @@ fn kosongkan_staging_tx(tx: &Transaction<'_>) -> Result<(), ErrorUnduh> {
 fn terapkan_satu_perubahan_staging(
     tx: &Transaction<'_>,
     perubahan: &DownlinkChange,
+    tenant_lokal: &[u8; 16],
 ) -> Result<(), ErrorUnduh> {
     let op = ChangeOperation::try_from(perubahan.operation).map_err(|_| {
         ErrorUnduh::PaketTidakKonsisten(format!(
@@ -1852,10 +1884,14 @@ fn terapkan_satu_perubahan_staging(
                 }
             }
         }
-        Entity::ServerEncKey(_) => {
-            return Err(ErrorUnduh::PaketTidakKonsisten(
-                "ServerEncKeyChange belum diaktifkan pada jalur staging PR-2".to_owned(),
-            ));
+        Entity::ServerEncKey(k) => {
+            crate::kunci_server_lokal::terapkan_server_enc_key_tx(
+                tx,
+                op,
+                k,
+                tenant_lokal,
+                crate::kunci_server_lokal::TabelKunciPublik::Staging,
+            )?;
         }
     }
     Ok(())
@@ -1944,5 +1980,8 @@ fn tukar_staging_ke_aktif_tx(tx: &Transaction<'_>, store_lokal: &[u8]) -> Result
     for user_id in daftar_user {
         sinkronkan_peran_pengguna(tx, &user_id, store_lokal)?;
     }
+
+    // 5. Salin kunci publik enkripsi server dari staging secara atomik.
+    crate::kunci_server_lokal::tukar_staging_kunci_ke_aktif_tx(tx)?;
     Ok(())
 }

@@ -224,6 +224,38 @@ impl IntiMesin {
                 }
             }
 
+            // Pastikan trust anchor sudah terpasang sebelum downlink berjalan.
+            // Bila belum ada dan gagal diambil dari server, seluruh downlink menunggu
+            // tanpa memajukan cursor (penjualan dan uplink tetap berjalan di worker terpisah).
+            let ada_trust_anchor = {
+                let dalam = self.dalam.lock().map_err(|_| "INTERNAL_LOCK".to_owned())?;
+                crate::kunci_server_lokal::muat_trust_anchor(dalam.db.conn())
+                    .map_err(|_| "DB_ERROR".to_owned())?
+                    .is_some()
+            };
+            if !ada_trust_anchor {
+                match pengunduh.ambil_trust_anchor() {
+                    Ok(Some(verify_key)) => {
+                        let dalam = self.dalam.lock().map_err(|_| "INTERNAL_LOCK".to_owned())?;
+                        crate::kunci_server_lokal::simpan_trust_anchor(
+                            dalam.db.conn(),
+                            &req.tenant_id,
+                            &verify_key,
+                            self.jam.sekarang_ms(),
+                        )
+                        .map_err(|_| "DB_ERROR".to_owned())?;
+                    }
+                    Ok(None) => {
+                        // Server/penguji belum mengaktifkan fitur trust anchor.
+                        // Bila paket ternyata memuat ServerEncKeyChange, inti akan tetap
+                        // menolak dengan ErrorUnduh::TrustAnchorBelumAda tanpa memajukan cursor.
+                    }
+                    Err(_) => {
+                        return Err("TRUST_ANCHOR_MISSING".to_owned());
+                    }
+                }
+            }
+
             // Seluruh kunci dilepas selama menunggu jaringan.
             let bytes = match pengunduh.unduh_halaman(
                 req.tenant_id,
@@ -335,6 +367,9 @@ impl IntiMesin {
                         {
                             HasilLangkah::Gagal("CURSOR_STALLED")
                         }
+                        Err(ErrorUnduh::TrustAnchorBelumAda) => {
+                            HasilLangkah::Gagal("TRUST_ANCHOR_MISSING")
+                        }
                         Err(ErrorUnduh::Database(_)) => HasilLangkah::Gagal("DB_ERROR"),
                         Err(_) => HasilLangkah::Gagal("INVALID_PACKET"),
                     }
@@ -392,6 +427,9 @@ impl IntiMesin {
                             if pesan.contains("cursor tidak maju") =>
                         {
                             HasilLangkah::Gagal("CURSOR_STALLED")
+                        }
+                        Err(ErrorUnduh::TrustAnchorBelumAda) => {
+                            HasilLangkah::Gagal("TRUST_ANCHOR_MISSING")
                         }
                         Err(ErrorUnduh::Database(_)) => HasilLangkah::Gagal("DB_ERROR"),
                         Err(_) => HasilLangkah::Gagal("INVALID_PACKET"),
