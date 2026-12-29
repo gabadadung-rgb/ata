@@ -585,6 +585,26 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Keputusan pemilik:** Disetujui saat tinjauan rencana tugas `4.4` — alat CLI `cabut-akses` dikerjakan sebagai **PR terpisah** dan **wajib selesai sebelum pilot `5.5`**.
 - **Status:** Terbuka (tingkat risiko **Tinggi**; **wajib selesai sebelum pilot `5.5`**).
 
+## BUG-0064: `KunciDb` (kunci SQLCipher 32 byte) belum memakai `zeroize` saat `Drop`
+- **Gejala:** Struct `KunciDb([u8; 32])` menyimpan kunci enkripsi database SQLCipher dalam array byte biasa dengan `#[derive(Clone, PartialEq, Eq)]`, belum membungkus dengan `zeroize::Zeroizing` dan belum mengimplementasikan `Drop` untuk menolkan isi memori. *(Berbeda dari `BUG-0045` yang hanya membahas seed Ed25519 di `ata-ffi`.)*
+- **Lokasi:** `crates/ata-core/src/db.rs:51-52` (`pub struct KunciDb([u8; 32])`).
+- **Dampak:** **Rendah–Sedang** (kunci database lokal berpotensi tersisa lebih lama di memori setelah `KunciDb` selesai dipakai, mis. bila terjadi *memory dump* pada perangkat yang sudah di-*root*).
+- **Pilihan perbaikan:**
+  - **(A)** Bungkus field dalam `zeroize::Zeroizing<[u8; 32]>` (atau implementasikan `Drop` dengan `Zeroize` + `ZeroizeOnDrop`), dan tinjau hasil `ke_hex()` (`String`) agar juga memakai `Zeroizing<String>`.
+  - **(B)** Biarkan sementara sampai audit keamanan pra-pilot `5.5`.
+- **Keputusan pemilik:** Menunggu keputusan pemilik (belum dikerjakan di PR dokumen ini).
+- **Status:** Terbuka.
+
+## BUG-0065: Verifikasi tanda tangan Ed25519 di `ata-core` memakai `verify`, belum `verify_strict`
+- **Gejala:** Verifikasi tanda tangan Ed25519 atas kunci publik server di `ata-core` memanggil `ed25519_dalek::VerifyingKey::verify(&payload, &sig)`, bukan `verify_strict(&payload, &sig)`. Pada `ed25519-dalek`, `verify` dapat menerima beberapa variasi tanda tangan non-kanonis (*malleability*). *(Catatan: di `ata-server`, `enroll.rs:213` dan `downlink.rs:525` memakai `aws_lc_rs::signature::UnparsedPublicKey::new(&ED25519, ...).verify(...)` yang tidak memiliki metode `verify_strict` terpisah; perlu diverifikasi terpisah apakah aturan RFC 8032 ketat sudah aktif bawaan di `aws-lc-rs 1.20.0`.)*
+- **Lokasi:** `crates/ata-core/src/enkripsi_sesi_dan_rotasi.rs:103` (`vk.verify(&payload, &sig)`).
+- **Dampak:** **Rendah–Sedang** (risiko *signature malleability* / penerimaan tanda tangan non-kanonis jika pemanggil menganggap representasi byte tanda tangan unik).
+- **Pilihan perbaikan:**
+  - **(A)** Ganti `vk.verify(&payload, &sig)` menjadi `vk.verify_strict(&payload, &sig)` di `crates/ata-core/src/enkripsi_sesi_dan_rotasi.rs:103` beserta tes negatif tanda tangan non-kanonis.
+  - **(B)** Kerjakan bersamaan saat menaikkan tanda tangan kunci server ke format v2 (`ADR-0044`).
+- **Keputusan pemilik:** Menunggu keputusan pemilik (belum dikerjakan di PR dokumen ini).
+- **Status:** Terbuka.
+
 ---
 
 ## Catatan keputusan lain (dibiarkan)
