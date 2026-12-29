@@ -5,6 +5,7 @@ use super::error::{UiError, UiErrorCode, peta_error_sesi, peta_error_sqlite};
 use crate::perintah::PANJANG_ID;
 
 impl MesinKasir {
+    /// Mengisi data contoh toko, perangkat, dan dua akun uji untuk mode pengembangan saja.
     ///
     /// Bersifat idempoten: bila `device_state` sudah ada, tidak mengubah apa pun.
     ///
