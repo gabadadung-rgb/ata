@@ -34,7 +34,7 @@ MVP ditujukan untuk grosir sembako dan warung eceran agar benar-benar siap dipak
 14. Pencatatan `Beban Gaji & Upah` (gaji harian/uang makan) dan `Piutang Karyawan` (kasbon karyawan) terpisah dari beban operasional umum.
 15. Arus kas dan pengambilan pemilik dipisah tegas menjadi `Beban Operasional`, `Beban Non-Operasional / Sosial` (misalnya sumbangan Agustusan), `Prive Barang`, `Prive Uang`, `Setor / Pindah Kas`, dan `Modal / Setoran Pemilik`.
 16. Potongan/pembulatan nota, ubah harga per baris untuk tawar-menawar grosir (dengan izin RBAC), dan batal transaksi salah input (*void* dengan persetujuan supervisor) masuk MVP.
-17. Ringkasan **nota penjualan** dan **kasbon** dapat dibagikan dalam format teks/gambar (misalnya ke WhatsApp) sebelum printer didukung, serta tersedia kolom opsional **lokasi penyimpanan barang (rak/gudang)** pada master barang.
+17. Ringkasan **nota penjualan** dan **kasbon** dapat dibagikan dalam format teks/gambar (misalnya ke WhatsApp) sebagai pendamping **cetak struk kertas** (printer termal masuk MVP sesuai pembaruan 2026-12-29), serta tersedia kolom opsional **lokasi penyimpanan barang (rak/gudang)** pada master barang.
 
 ### B. Keputusan teknis yang dikunci (prasyarat sebelum kode)
 1. **Identitas sesi & antrean terenkripsi:** Permintaan sensitif pemilik ke server wajib membawa identitas perangkat sekaligus token sesi pemilik berumur pendek; antrean offline berisi `harga_beli` dan `harga_setor` dibungkus *envelope encryption* ke kunci publik server agar dapat dikirim oleh sinkronisasi latar belakang tanpa bisa dibaca sesi kasir (detail pada bagian 8.4).
@@ -81,7 +81,7 @@ MVP ditujukan untuk grosir sembako dan warung eceran agar benar-benar siap dipak
 - MVP mencatat QRIS, transfer, dan EDC secara manual dengan tanda `"belum diverifikasi"` (disetujui pemilik). Ini menyimpang dari `docs/Rancangan_Ata_revisi.md` bagian 7.
 - Saat pemilik mencocokkan transaksi non-tunai dengan mutasi bank dan menandainya `"terverifikasi"`, tersedia kolom opsional **biaya admin/MDR** (misalnya potongan QRIS 0,7%) agar saldo rekening bank di pembukuan tetap cocok.
 - Integrasi otomatis menyusul lewat RFC terpisah setelah penyedia dipilih, dan tidak boleh ditiru dengan hasil palsu.
-- **Nota dan bukti ringkas digital:** Sebelum printer didukung, sistem dapat membagikan ringkasan **nota penjualan** (penting bagi pembeli grosir untuk cek barang dan hitung harga jual ulang) serta ringkasan **kasbon/cicilan dan sisa utang** dalam format teks/gambar (misalnya ke WhatsApp).
+- **Nota dan bukti ringkas digital:** Mendampingi cetak struk kertas (printer termal masuk MVP sesuai pembaruan 2026-12-29), sistem juga dapat membagikan ringkasan **nota penjualan** (penting bagi pembeli grosir untuk cek barang dan hitung harga jual ulang) serta ringkasan **kasbon/cicilan dan sisa utang** dalam format teks/gambar (misalnya ke WhatsApp).
 - **Arus kas laci, gaji karyawan, dan kejelasan pengeluaran:**
   - Setiap uang masuk/keluar laci di luar penjualan wajib memilih kategori yang tegas dan mengisi catatan/alasan, serta tunduk pada izin RBAC (pengeluaran non-operasional, gaji/kasbon karyawan, dan *prive* uang memakai izin/PIN pemilik):
     1. **Modal Awal Laci (*Opening Float*):** uang recehan yang ditaruh dari `Kas Toko / Bank` ke laci saat buka shift.
@@ -98,7 +98,7 @@ MVP ditujukan untuk grosir sembako dan warung eceran agar benar-benar siap dipak
 - **Batal transaksi (*void*) salah input:**
   - Transaksi penjualan maupun transaksi agen yang salah input (salah kuantitas, salah nominal, salah metode bayar, atau pembeli batal di tempat) dapat dibatalkan dengan persetujuan supervisor dan alasan wajib, mengikuti aturan *edge case* pada bagian 8.2.
   - Pembatalan dibuat sebagai catatan balik (*reversal*, tidak menghapus transaksi asli) yang otomatis mengembalikan stok (milik sendiri maupun titipan), piutang, utang titipan, saldo agen, dan perhitungan kas.
-  - Penukaran barang rusak sejenis dari transaksi lama sementara ditangani lewat mutasi `Rusak`; fitur retur sebagian tetap ditunda ke pasca-MVP.
+  - Penukaran barang rusak sejenis dapat ditangani lewat mutasi `Rusak`. *(Pembaruan arah pemilik 2026-12-29: **retur sebagian dan beda hari masuk MVP** — `SALE_RETURN = 8`, lihat `docs/rfc/RFC-0023-banyak-kasir-lan-dan-server.md` bagian 4.4 dan `docs/ROADMAP.md` tugas `4D.4`.)*
 
 ### 5. Terima barang, tempo sederhana, dan sumber dana
 - Catat barang masuk (milik toko): jumlah, satuan, harga beli, dan status/sumber pembayaran:
@@ -278,7 +278,7 @@ Setiap tahap dipecah menjadi tugas kecil yang teruji tuntas (*unit test* pembula
 - Pada layanan agen, salah ketik antara nominal saldo agen dan uang tunai laci dapat langsung menggeser saldo laci dan saldo agen bila tidak segera dikoreksi lewat *void*.
 - Data lokasi rak menjadi tidak akurat bila penataan fisik barang dipindah tanpa memperbarui catatan lokasi di aplikasi.
 - Pemilik lupa mencatat konsumsi pribadi (*prive* barang) atau salah memilih kategori antara `Pindah Kas`, `Prive Uang`, `Beban Gaji`, `Kasbon Karyawan`, dan `Beban Non-Operasional` sehingga saldo kas/ekuitas atau Laba Bersih menjadi tidak akurat.
-- Bila kasir lebih dari satu dan sedang offline, sisa utang, stok, dan saldo agen bisa belum mutakhir. MVP tetap diasumsikan satu kasir aktif.
+- Bila kasir lebih dari satu dan sedang offline atau tanpa sinyal, sisa utang, stok, dan saldo agen bisa belum mutakhir. *(Pembaruan arah pemilik 2026-12-29: **banyak kasir masuk MVP** — rancang 10 HP, uji 5–8 HP, lokal dulu lewat LAN + Bluetooth + estafet HP bersinyal — mengikuti draf usulan `docs/rfc/RFC-0023-banyak-kasir-lan-dan-server.md`.)*
 - Pembayaran non-tunai manual bisa dipalsukan (misalnya bukti transfer palsu) sebelum diverifikasi pemilik.
 - Salah pilih sumber dana terima barang/setoran (`Kas Laci` vs `Kas Toko / Bank` vs `Tempo`) menyebabkan selisih saat tutup kasir.
 - Penyalahgunaan ubah harga per baris, potongan nota, atau *void* bila tidak diawasi lewat batas nilai, RBAC, persetujuan supervisor/PIN pemilik, dan jejak audit.
@@ -287,8 +287,13 @@ Setiap tahap dipecah menjadi tugas kecil yang teruji tuntas (*unit test* pembula
 - Saat offline, angka stok, modal, untung, saldo laci, saldo agen, utang titipan, dan sisa utang pelanggan/karyawan di HP bersifat sementara. Angka resmi adalah hasil di server sesudah sinkron.
 - Data yang belum terkirim hilang bila HP rusak atau hilang. Cadangan lokal (tugas `5.1`) perlu dipertimbangkan sebelum pilot.
 
-## Belum dibahas (ditunda ke pasca-MVP / pilot)
-- Retur barang sebagian sesudah transaksi lama / beda hari.
+## Pembaruan cakupan MVP (2026-12-29 — Usulan)
+Sesuai keputusan arah pemilik terbaru, butir berikut **keluar dari daftar ditunda dan masuk MVP**:
+- **Retur barang sebagian sesudah transaksi lama / beda hari** (`SALE_RETURN = 8`, lihat `docs/rfc/RFC-0023-banyak-kasir-lan-dan-server.md` bagian 3.4 dan `docs/ROADMAP.md` tugas `4D.4`).
+- **Cetak struk kertas** dengan printer termal yang diuji di alat asli (`docs/ROADMAP.md` tugas `4D.5`). Nota digital (teks/gambar WA) tetap tersedia sebagai pendamping.
+- **Banyak kasir aktif bersamaan** (>5 HP, rancang 10, uji 5–8; lokal dulu: LAN + Bluetooth + estafet HP bersinyal; lihat `RFC-0023` dan `docs/ROADMAP.md` Fase `4M`).
+
+## Belum dibahas (ditunda ke Pengembangan / pasca-MVP)
 - Cicilan bertahap ke pemasok dan skema konsinyasi lanjutan (misalnya bagi hasil berbasis persentase bertingkat).
 - Pelacakan jumlah stok terpisah per rak/gudang (*multi-bin* / WMS penuh).
 - Harga grosir otomatis berdasarkan jumlah beli (*tier pricing*).
@@ -296,5 +301,5 @@ Setiap tahap dipecah menjadi tugas kecil yang teruji tuntas (*unit test* pembula
 - Pencatatan pinjam-meminjam wadah (tabung gas, galon air, krat botol).
 - Poin pelanggan, promo bertahap, dan bonus barang untuk pembeli (misalnya beli 10 gratis 1).
 - Integrasi otomatis QRIS, transfer, EDC, dan API agen/PPOB (RFC terpisah).
-- Cetak struk dan cetak label barcode (sesudah dukungan printer masuk).
+- Cetak label barcode (cetak struk kertas sudah dipindah ke MVP).
 - Daftar ini perlu dicek ulang dengan mengamati operasional toko sungguhan saat pilot.
