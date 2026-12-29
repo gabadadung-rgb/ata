@@ -18,7 +18,7 @@ use ata_server::downlink::{
 use ata_server::kunci_enkripsi::tandatangani_kunci_publik_ed25519;
 use ata_server::kunci_file::{
     kunci_verifikasi_dari_seed, muat_kunci_privat_dari_file, muat_seed_ed25519_dari_file,
-    simpan_kunci_privat_0600, simpan_seed_ed25519_0600,
+    simpan_kunci_privat_baru_0600, simpan_seed_ed25519_baru_0600,
 };
 use uuid::Uuid;
 
@@ -29,7 +29,7 @@ fn simpan_dan_muat_seed_ed25519_dan_kunci_privat_0600() {
     let keys_path = dir.path().join("enc_keys.bin");
 
     let seed = [0x33u8; 32];
-    simpan_seed_ed25519_0600(&seed_path, &seed).unwrap();
+    simpan_seed_ed25519_baru_0600(&seed_path, &seed).unwrap();
     let seed_baca = muat_seed_ed25519_dari_file(&seed_path).unwrap();
     assert_eq!(*seed_baca, seed);
     let vk = kunci_verifikasi_dari_seed(&seed_baca).unwrap();
@@ -37,7 +37,7 @@ fn simpan_dan_muat_seed_ed25519_dan_kunci_privat_0600() {
 
     let (pub1, priv1) = KunciPrivatServer::buat_pasangan([0x11u8; 16]).unwrap();
     let (_pub2, priv2) = KunciPrivatServer::buat_pasangan([0x22u8; 16]).unwrap();
-    simpan_kunci_privat_0600(&keys_path, &[priv1, priv2]).unwrap();
+    simpan_kunci_privat_baru_0600(&keys_path, &[priv1, priv2]).unwrap();
 
     let dimuat = muat_kunci_privat_dari_file(&keys_path).unwrap();
     assert_eq!(dimuat.len(), 2);
@@ -69,7 +69,7 @@ fn tolak_berkas_kunci_berizin_terlalu_longgar_dan_symlink() {
     let seed_path = dir.path().join("seed_0644.bin");
     let keys_path = dir.path().join("keys_0644.bin");
 
-    simpan_seed_ed25519_0600(&seed_path, &[0x44u8; 32]).unwrap();
+    simpan_seed_ed25519_baru_0600(&seed_path, &[0x44u8; 32]).unwrap();
     fs::set_permissions(&seed_path, fs::Permissions::from_mode(0o644)).unwrap();
     assert!(
         muat_seed_ed25519_dari_file(&seed_path).is_err(),
@@ -77,7 +77,7 @@ fn tolak_berkas_kunci_berizin_terlalu_longgar_dan_symlink() {
     );
 
     let (_pub1, priv1) = KunciPrivatServer::buat_pasangan([0x12u8; 16]).unwrap();
-    simpan_kunci_privat_0600(&keys_path, &[priv1]).unwrap();
+    simpan_kunci_privat_baru_0600(&keys_path, &[priv1]).unwrap();
     fs::set_permissions(&keys_path, fs::Permissions::from_mode(0o640)).unwrap();
     assert!(
         muat_kunci_privat_dari_file(&keys_path).is_err(),
@@ -87,7 +87,7 @@ fn tolak_berkas_kunci_berizin_terlalu_longgar_dan_symlink() {
     // Symlink wajib ditolak meskipun target berizin 0600.
     let target_ok = dir.path().join("seed_ok.bin");
     let link = dir.path().join("seed_link.bin");
-    simpan_seed_ed25519_0600(&target_ok, &[0x55u8; 32]).unwrap();
+    simpan_seed_ed25519_baru_0600(&target_ok, &[0x55u8; 32]).unwrap();
     std::os::unix::fs::symlink(&target_ok, &link).unwrap();
     assert!(
         muat_seed_ed25519_dari_file(&link).is_err(),
@@ -110,7 +110,7 @@ fn tolak_berkas_kunci_rusak_dan_id_duplikat() {
     let dup_path = dir.path().join("dup.bin");
     let (_p1, k1) = KunciPrivatServer::buat_pasangan([0xAAu8; 16]).unwrap();
     let (_p2, k2) = KunciPrivatServer::buat_pasangan([0xAAu8; 16]).unwrap();
-    assert!(simpan_kunci_privat_0600(&dup_path, &[k1, k2]).is_err());
+    assert!(simpan_kunci_privat_baru_0600(&dup_path, &[k1, k2]).is_err());
 }
 
 #[test]
@@ -199,9 +199,9 @@ fn muat_konfig_kunci_dari_env_lengkap_setengah_dan_debug_aman() {
     let seed_path = dir.path().join("ed25519.seed");
     let keys_path = dir.path().join("enc_keys.bin");
     let seed = [0x91u8; 32];
-    simpan_seed_ed25519_0600(&seed_path, &seed).unwrap();
+    simpan_seed_ed25519_baru_0600(&seed_path, &seed).unwrap();
     let (_pub1, priv1) = KunciPrivatServer::buat_pasangan([0x92u8; 16]).unwrap();
-    simpan_kunci_privat_0600(&keys_path, &[priv1]).unwrap();
+    simpan_kunci_privat_baru_0600(&keys_path, &[priv1]).unwrap();
 
     let keys_str = keys_path.to_str().unwrap();
     let seed_str = seed_path.to_str().unwrap();

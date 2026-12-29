@@ -112,42 +112,6 @@ pub fn cek_izin_file_0600(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Membuka/membuat berkas baru dengan izin ketat `0600` di Unix.
-fn buat_file_0600(path: &Path) -> Result<fs::File, String> {
-    let mut opts = OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    let file = opts
-        .open(path)
-        .map_err(|e| format!("gagal membuat berkas kunci {}: {e}", path.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let perms = fs::Permissions::from_mode(0o600);
-        fs::set_permissions(path, perms)
-            .map_err(|e| format!("gagal mengatur izin 0600 pada {}: {e}", path.display()))?;
-    }
-    Ok(file)
-}
-
-/// Menyimpan *seed* Ed25519 (32 byte) ke berkas berizin `0600`.
-pub fn simpan_seed_ed25519_0600(path: &Path, seed: &[u8; 32]) -> Result<(), String> {
-    let mut file = buat_file_0600(path)?;
-    file.write_all(seed)
-        .map_err(|e| format!("gagal menulis seed Ed25519 ke {}: {e}", path.display()))?;
-    file.sync_all().map_err(|e| {
-        format!(
-            "gagal sinkronisasi disk seed Ed25519 {}: {e}",
-            path.display()
-        )
-    })?;
-    Ok(())
-}
-
 /// Memuat *seed* Ed25519 (32 byte) dari berkas berizin `0600`.
 pub fn muat_seed_ed25519_dari_file(path: &Path) -> Result<Zeroizing<[u8; 32]>, String> {
     cek_izin_file_0600(path)?;
@@ -178,21 +142,6 @@ pub fn kunci_verifikasi_dari_seed(seed: &[u8; 32]) -> Result<[u8; 32], ErrorEnkr
     let mut out = [0u8; 32];
     out.copy_from_slice(pk);
     Ok(out)
-}
-
-/// Menyimpan daftar kunci privat `X25519`/`ML-KEM-768` ke berkas biner berizin `0600`.
-pub fn simpan_kunci_privat_0600(path: &Path, daftar: &[KunciPrivatServer]) -> Result<(), String> {
-    let buf = kodekan_daftar_kunci_privat(daftar)?;
-    let mut file = buat_file_0600(path)?;
-    file.write_all(&buf)
-        .map_err(|e| format!("gagal menulis berkas kunci {}: {e}", path.display()))?;
-    file.sync_all().map_err(|e| {
-        format!(
-            "gagal sinkronisasi disk berkas kunci {}: {e}",
-            path.display()
-        )
-    })?;
-    Ok(())
 }
 
 /// Memuat daftar kunci privat `X25519`/`ML-KEM-768` dari berkas berizin `0600`.
