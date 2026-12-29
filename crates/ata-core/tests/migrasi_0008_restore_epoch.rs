@@ -129,7 +129,10 @@ fn upgrade_dari_v7_ke_v8_menjaga_seluruh_data_lama_dan_membuat_tabel_staging() {
 
     let kunci = KunciDb::dari_bytes(KUNCI_UJI);
     let db = buka_db(&path, &kunci).unwrap();
-    assert_eq!(db.versi_skema().unwrap(), 8, "user_version harus naik ke 8");
+    assert!(
+        db.versi_skema().unwrap() >= 8,
+        "user_version harus naik minimal ke 8"
+    );
     drop(db);
 
     let conn = Connection::open(&path).unwrap();
@@ -144,7 +147,7 @@ fn upgrade_dari_v7_ke_v8_menjaga_seluruh_data_lama_dan_membuat_tabel_staging() {
     let versi: u32 = conn
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(versi, 8, "user_version harus tersimpan permanen di disk");
+    assert!(versi >= 8, "user_version harus tersimpan permanen di disk");
 
     struct StatusPerangkatLokal {
         server_restore_epoch: Option<Vec<u8>>,

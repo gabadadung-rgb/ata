@@ -578,6 +578,9 @@ fn terapkan_satu_perubahan(
             user_terdampak_peran.insert(r.user_id.clone());
             Ok(())
         }
+        Entity::ServerEncKey(_) => Err(ErrorUnduh::PaketTidakKonsisten(
+            "ServerEncKeyChange belum diaktifkan pada tahap PR-2".to_owned(),
+        )),
     }
 }
 
@@ -1848,6 +1851,11 @@ fn terapkan_satu_perubahan_staging(
                     ));
                 }
             }
+        }
+        Entity::ServerEncKey(_) => {
+            return Err(ErrorUnduh::PaketTidakKonsisten(
+                "ServerEncKeyChange belum diaktifkan pada jalur staging PR-2".to_owned(),
+            ));
         }
     }
     Ok(())
