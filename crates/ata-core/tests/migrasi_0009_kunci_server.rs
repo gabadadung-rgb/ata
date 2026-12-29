@@ -210,6 +210,65 @@ fn tabel_kunci_publik_menyimpan_tenant_alg_dan_tanda_tangan() {
 }
 
 #[test]
+fn hanya_satu_kunci_publik_aktif_yang_diizinkan() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("satu_aktif.db");
+    let db = buka_db(&path, &kunci_uji()).unwrap();
+    let conn = db.conn();
+
+    let tenant_id = vec![0x41u8; 16];
+    let x_pub = vec![0x51u8; 32];
+    let kem_pub = vec![0x61u8; 1184];
+    let sig = vec![0x71u8; 64];
+    let key_1 = vec![0x11u8; 16];
+    let key_2 = vec![0x22u8; 16];
+
+    // Kunci aktif pertama diterima.
+    conn.execute(
+        "INSERT INTO server_enc_public_key \
+         (enc_key_id, tenant_id, alg_suite, x25519_pub, mlkem768_pub, signature_ed25519, active) \
+         VALUES (?1, ?2, 1, ?3, ?4, ?5, 1)",
+        params![key_1, tenant_id, x_pub, kem_pub, sig],
+    )
+    .unwrap();
+
+    // Kunci aktif kedua wajib ditolak oleh unique index parsial.
+    assert!(
+        conn.execute(
+            "INSERT INTO server_enc_public_key \
+             (enc_key_id, tenant_id, alg_suite, x25519_pub, mlkem768_pub, signature_ed25519, active) \
+             VALUES (?1, ?2, 2, ?3, ?4, ?5, 1)",
+            params![key_2, tenant_id, x_pub, kem_pub, sig],
+        )
+        .is_err(),
+        "kunci aktif kedua wajib ditolak"
+    );
+
+    // Setelah kunci lama dinonaktifkan (active = 0), kunci aktif baru diterima.
+    conn.execute(
+        "UPDATE server_enc_public_key SET active = 0 WHERE enc_key_id = ?1",
+        params![key_1],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO server_enc_public_key \
+         (enc_key_id, tenant_id, alg_suite, x25519_pub, mlkem768_pub, signature_ed25519, active) \
+         VALUES (?1, ?2, 2, ?3, ?4, ?5, 1)",
+        params![key_2, tenant_id, x_pub, kem_pub, sig],
+    )
+    .unwrap();
+
+    let jumlah_aktif: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM server_enc_public_key WHERE active = 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(jumlah_aktif, 1);
+}
+
+#[test]
 fn proto_server_enc_key_change_roundtrip() {
     let asli = DownlinkChange {
         change_seq: 42,

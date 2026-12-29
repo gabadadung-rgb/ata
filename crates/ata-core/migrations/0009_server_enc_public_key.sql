@@ -48,6 +48,11 @@ CREATE TABLE server_enc_public_key (
   active            INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1))
 ) STRICT;
 
+-- Paling banyak satu kunci publik enkripsi aktif di database HP lokal.
+CREATE UNIQUE INDEX server_enc_public_key_one_active
+  ON server_enc_public_key (active)
+  WHERE active = 1;
+
 CREATE TABLE sync_staging_server_enc_key (
   enc_key_id        BLOB PRIMARY KEY CHECK (length(enc_key_id) = 16),
   tenant_id         BLOB NOT NULL CHECK (length(tenant_id) = 16),

@@ -605,6 +605,16 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Keputusan pemilik:** Pilihan (B) — diselesaikan bersamaan dengan tanda tangan v2 (`ADR-0044`) pada PR #81 (`feat/4p2-pr1-tanda-tangan-v2`).
 - **Status:** **Tertutup sebagian (bagian `ata-core` selesai di PR #81):** `KunciPublikServerBertanda::verifikasi` kini memakai `VerifyingKey::verify_strict` beserta tes negatif tanda tangan non-kanonis (titik identitas/torsion) yang lulus. **Verifikasi `aws-lc-rs` di `ata-server` (`enroll.rs:213`, `downlink.rs:525`) BELUM diperiksa dan jangan dianggap sudah tertutup.**
 
+## BUG-0066: Prosedur "daftar ulang" saat rotasi kunci penanda tangan Ed25519 (*trust anchor*) belum jelas
+- **Gejala:** Pada migrasi lokal `0009_server_enc_public_key.sql`, tabel `server_enc_verify_key` dilindungi trigger database agar tidak bisa diubah (`UPDATE`), dihapus (`DELETE`), atau ditimpa (`INSERT` ulang / `INSERT OR REPLACE`). Ini bagus untuk keamanan, tetapi jika server suatu saat harus mengganti kunci penanda tangan Ed25519 (*trust anchor*), prosedur "daftar ulang" (*re-enroll*) perangkat belum dirancang — termasuk bagaimana nasib antrean penjualan yang belum terkirim di database lokal HP.
+- **Lokasi:** `crates/ata-core/migrations/0009_server_enc_public_key.sql` (`server_enc_verify_key`), `docs/rfc/RFC-0022-spek-sesi-pemilik-dan-enkripsi-offline.md` (bagian 7), `docs/adr/ADR-0044-distribusi-kunci-publik-server-dan-tanda-tangan-v2.md`.
+- **Dampak:** **Sedang–Tinggi** (saat rotasi darurat/kompromi kunci penanda tangan Ed25519, perangkat lama tidak dapat memverifikasi kunci enkripsi baru tanpa prosedur *re-enroll* yang aman dan bebas kehilangan antrean penjualan).
+- **Pilihan perbaikan:**
+  - **(A)** Rancang prosedur *re-enroll* di RFC/ADR terpisah yang memastikan seluruh antrean `command` belum terkirim diselesaikan/dicadangkan terlebih dahulu sebelum database lokal baru dibuat (atau menautkan identitas perangkat baru tanpa memutus rantai audit).
+  - **(B)** Gunakan *root key* / sertifikat berantai (*cross-sign*) untuk merotasi *signing key* Ed25519 tanpa perlu *re-enroll* HP.
+- **Keputusan pemilik:** Dicatat lewat PR #82; **jangan dikerjakan sekarang**.
+- **Status:** Terbuka (ditunda untuk perancangan prosedur terpisah).
+
 ---
 
 ## Catatan keputusan lain (dibiarkan)
