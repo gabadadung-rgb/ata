@@ -106,16 +106,17 @@ Field tambahan pada `ProductChange` (`unduh.proto:61-66`):
 
 **Aturan wajib:** migrasi lama tidak pernah diedit; seluruh perubahan masuk file migrasi baru. Server diperbarui lebih dulu daripada aplikasi HP.
 
-### 3.1 Server PostgreSQL 19 (mulai `0012_...`)
+### 3.1 Server PostgreSQL 19 (mulai `0013_...`, bergeser dari `0012`)
 *(Catatan: dokumen rancangan lama masih menulis PostgreSQL 18; server aktual memakai PostgreSQL 19 sesuai `ADR-0014`.)*
-- **Migrasi `0012` — Keamanan & anti-bocor `harga_setor`:**
+*(Catatan pergeseran 2026-12-29: nomor `0012` dipakai oleh tugas `4B.1` sebagai `0012_buku_besar.sql`. Karena itu seluruh rancangan migrasi server di bawah ini bergeser satu nomor: `0012` → `0013`, `0013` → `0014`, `0014` → `0015` — sesuaikan nomor akhirnya dengan migrasi terbaru di `main` saat mulai dikerjakan.)*
+- **Migrasi `0013` (sebelumnya `0012`) — Keamanan & anti-bocor `harga_setor`:**
   - Perluas `CHECK` pada `sync_change_log.entity_type` (dari `0006_sync_downlink.sql:39`) untuk entitas baru.
   - Perluas `CHECK` anti-bocor pada `sync_change_log.payload` (`0006_sync_downlink.sql:44`) agar ikut melarang `'harga_setor'`, `'consignment_cost'`, `'supplier_cost'`.
   - Buat tabel kunci enkripsi server (`server_encryption_key`) dengan `key_id`, algoritma, kunci publik, masa berlaku, status aktif/rotasi.
-- **Migrasi `0013` — Master barang, satuan, lokasi rak, konsinyasi:**
+- **Migrasi `0014` (sebelumnya `0013`) — Master barang, satuan, lokasi rak, konsinyasi:**
   - Kolom baru di `product` (`ownership_kind`, `primary_location`, `backup_location`, `track_expiry`, `min_stock_milli`).
   - Tabel baru: `product_unit`, `price_tier`, `product_tier_price`, `quick_item`, `consignor`, `consignment_item_cost` (kolom sensitif `harga_setor`, RLS *fail-closed*, tidak pernah masuk `sync_change_log`).
-- **Migrasi `0014` — Transaksi, multipembayaran, *void*, inventori, & layanan agen:**
+- **Migrasi `0015` (sebelumnya `0014`) — Transaksi, multipembayaran, *void*, inventori, & layanan agen:**
   - Perluas `CHECK` pada `payment.method` (`0001_skema_inti.sql:204`) untuk `'transfer'` dan `'kasbon'`.
   - Perluas `CHECK` pada `payment_event.status` (`0001_skema_inti.sql:227-228`) untuk `'unverified'` dan `'verified'`, tambah kolom `mdr_fee_rp`.
   - Perluas `CHECK` pada `stock_movement.reason` (`0001_skema_inti.sql:252-253`) untuk `'prive_barang'`, `'saldo_awal'`, `'terima_titipan'`, `'retur_titipan'`, `'hilang_titipan'`.
