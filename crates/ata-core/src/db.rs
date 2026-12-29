@@ -157,8 +157,8 @@ impl Database {
 /// Mengembalikan [`DbError`] jika kunci salah, file rusak, versi skema lebih baru,
 /// atau migrasi gagal.
 pub fn buka_db(jalur: &Path, kunci: &KunciDb) -> Result<Database, DbError> {
-    let conn = Connection::open(jalur).map_err(DbError::Sqlite)?;
-    siapkan_dan_migrasi(conn, kunci, true)
+    let conn = buka_dan_kunci_koneksi(|| Connection::open(jalur), kunci)?;
+    siapkan_dan_migrasi(conn, true)
 }
 
 /// Membuka database SQLCipher di memori (untuk pengujian cepat) dan menjalankan migrasi.
@@ -166,24 +166,25 @@ pub fn buka_db(jalur: &Path, kunci: &KunciDb) -> Result<Database, DbError> {
 /// # Errors
 /// Mengembalikan [`DbError`] jika pengaturan pragma atau migrasi gagal.
 pub fn buka_db_memori(kunci: &KunciDb) -> Result<Database, DbError> {
-    let conn = Connection::open_in_memory().map_err(DbError::Sqlite)?;
-    siapkan_dan_migrasi(conn, kunci, false)
+    let conn = buka_dan_kunci_koneksi(Connection::open_in_memory, kunci)?;
+    siapkan_dan_migrasi(conn, false)
 }
 
-fn siapkan_dan_migrasi(
-    conn: Connection,
-    kunci: &KunciDb,
-    pakai_wal: bool,
-) -> Result<Database, DbError> {
-    // 1. Kunci enkripsi mentah 32 byte harus disetel sebelum membaca atau menulis apa pun.
-    // 2. Pastikan file benar-benar bisa didekripsi dengan kunci yang diberikan.
-    //    Pada panggilan pertama di proses ini, lindungi dengan mutex agar SQLCipher
-    //    selesai diinisialisasi sebelum thread lain ikut memanggil `PRAGMA key` (`BUG-0058`).
+/// Membuka koneksi SQLCipher dan menyetel `PRAGMA key` + baca pertama `sqlite_master`.
+///
+/// Pada panggilan pertama di proses ini, seluruh langkah — termasuk `Connection::open` /
+/// `Connection::open_in_memory` — diserialisasi oleh `SQLCIPHER_SUDAH_SIAP` agar dua thread
+/// tidak beradu saat SQLCipher baru diinisialisasi (`BUG-0058` Opsi C).
+fn buka_dan_kunci_koneksi<F>(buka: F, kunci: &KunciDb) -> Result<Connection, DbError>
+where
+    F: FnOnce() -> Result<Connection, rusqlite::Error>,
+{
     let pragma_kunci = format!("PRAGMA key = \"x'{}'\";", kunci.ke_hex());
     let mut sudah_siap = SQLCIPHER_SUDAH_SIAP
         .lock()
         .map_err(|_| DbError::MigrasiTidakValid("kunci inisialisasi SQLCipher rusak".to_owned()))?;
     if !*sudah_siap {
+        let conn = buka().map_err(DbError::Sqlite)?;
         conn.execute_batch(&pragma_kunci)
             .map_err(DbError::KunciSalahAtauBukanDb)?;
         conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
@@ -191,16 +192,21 @@ fn siapkan_dan_migrasi(
         })
         .map_err(DbError::KunciSalahAtauBukanDb)?;
         *sudah_siap = true;
+        Ok(conn)
     } else {
         drop(sudah_siap);
+        let conn = buka().map_err(DbError::Sqlite)?;
         conn.execute_batch(&pragma_kunci)
             .map_err(DbError::KunciSalahAtauBukanDb)?;
         conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
             r.get::<_, i64>(0)
         })
         .map_err(DbError::KunciSalahAtauBukanDb)?;
+        Ok(conn)
     }
+}
 
+fn siapkan_dan_migrasi(conn: Connection, pakai_wal: bool) -> Result<Database, DbError> {
     // 3. Pengaturan wajib sesuai docs/Rancangan_Ata_teknis.md bagian 3.
     conn.execute_batch("PRAGMA foreign_keys = ON;")
         .map_err(DbError::Sqlite)?;

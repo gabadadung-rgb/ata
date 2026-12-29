@@ -524,8 +524,13 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
   called `Result::unwrap()` on an `Err` value: "DbError"
   ```
   Gejala identik dengan `BUG-0058` (`ERROR CORE sqlcipherCodecAttach: sqlcipher not initialized 1`). Saat `cargo test -p ata-ffi --features dev-seed --all-targets` dijalankan ulang, hasilnya 14/14 lolos.
-- **Keputusan pemilik:** Belum diputuskan untuk perbaikan ulang (jangan diperbaiki dulu sebelum dipilih).
-- **Status:** **Dibuka kembali** (muncul lagi di VM saat tes paralel `ata-ffi --features dev-seed` tugas `4.6`).
+- **Percobaan reproduksi sebelum perbaikan (2026-12-29):**
+  - `jual_keranjang` (`--features dev-seed`) dijalankan ulang 30 kali: **0/30 gagal**.
+  - `crates/ata-core/tests/bug_0058_sqlcipher_init.rs` (30 proses baru × 16 thread DB memori + 30 proses baru × 16 thread DB file): **0/60 proses gagal** (`ok. 2 passed; 0 failed`).
+  - Jadi reproduksi sebelum perbaikan **belum terbukti**.
+- **Keputusan pemilik:** Perbaiki dengan **opsi C** di PR terpisah tanpa `--test-threads=1` dan tanpa melemahkan enkripsi.
+- **Perbaikan (opsi C):** `buka_dan_kunci_koneksi` di `crates/ata-core/src/db.rs` memindahkan `Connection::open` / `Connection::open_in_memory` ke dalam penjaga mutex `SQLCIPHER_SUDAH_SIAP` saat `!*sudah_siap`. Pengaturan enkripsi tidak diubah.
+- **Status:** **Diperbaiki dengan opsi C (belum terbukti dapat dimunculkan ulang)** — menunggu pemantauan di CI dan pemakaian selanjutnya.
 
 ## BUG-0059: Antrean berstatus tertahan tidak pernah dikirim ulang otomatis di Android sejak tombol "Kirim sekarang" dihapus
 - **Gejala:** Ketika antrean masuk status tertahan (`Quarantined`, `DeviceRejected`, `HashMismatch`, atau `UnsupportedVersion`), `siapkan_tanya_status` di `crates/ata-core/src/sinkron_naik.rs` hanya mengizinkan `PemicuSinkron::Manual` untuk mencoba ulang, sedangkan `simpan_tahan` mengatur `sync_retry_count = 0` dan `sync_next_retry_at_ms = NULL`. Sejak tombol **"Kirim sekarang"** dihapus di aplikasi Android (`ADR-0030`), tidak ada lagi pemicu `Manual` di layar. Akibatnya, walaupun masalah di server sudah diperbaiki (misalnya produk hilang sesudah restore sudah dipulihkan atau perangkat sudah diaktifkan lagi), antrean di HP tetap macet selamanya tanpa dicoba ulang otomatis.
