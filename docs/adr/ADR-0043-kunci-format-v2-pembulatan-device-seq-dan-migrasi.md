@@ -1,7 +1,7 @@
 # ADR-0043: Kunci `format_version = 2`, Pembulatan Setengah Menjauhi Nol, `device_seq` A1, Amplop Enkripsi, dan Nomor Migrasi `0014+`/`0009+`
 
 - **Tanggal:** 2026-12-29
-- **Status:** Usulan ADR (PR draf `4P.1` — menunggu persetujuan pemilik)
+- **Status:** **Disetujui pemilik** (2026-12-29)
 - **Acuan:** `docs/ROADMAP.md` (`4P.1`), `docs/rfc/RFC-0019-kebutuhan-sembako.md` (Disetujui), `docs/rfc/RFC-0020-spek-coa-dan-jurnal-4b.md` (Disetujui), `docs/rfc/RFC-0021-spek-wire-format-dan-migrasi-sembako.md` (Disetujui), `docs/rfc/RFC-0022-spek-sesi-pemilik-dan-enkripsi-offline.md` (Disetujui), `docs/adr/ADR-0042-enkripsi-antrean-offline-aws-lc-rs.md` (Disetujui)
 
 ## Konteks
