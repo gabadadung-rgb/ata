@@ -559,6 +559,15 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Keputusan pemilik:** Dicatat sekarang dan **wajib diselesaikan sebelum `durable_seq > 0` diaktifkan di tugas `5.5`**.
 - **Status:** Terbuka (tingkat risiko **Tinggi**; **wajib diselesaikan sebelum `durable_seq > 0` diaktifkan di tugas `5.5`**).
 
+## BUG-0063: Belum ada alat CLI `cabut-akses` yang memperbarui `app_user`/`role_assignment` sekaligus menulis `sync_change_log`
+- **Gejala:** Saat ini belum ada alat CLI khusus untuk mencabut akses pengguna (`app_user`/`role_assignment`) maupun perangkat (`device`). Jika operator hanya menjalankan SQL `UPDATE app_user` atau `DELETE role_assignment`, perubahan tersebut **tidak sampai ke HP kasir** karena HP hanya mengunduh perubahan lewat `sync_change_log` (yang diurutkan oleh `sync_tenant_cursor`).
+- **Lokasi:** `crates/ata-server/src/bin/` (belum ada binary `cabut-akses`), `docs/runbook/restore-server.md`.
+- **Dampak:** **Tinggi** (setelah restore server atau saat kasir/staf harus dicabut, akun yang seharusnya nonaktif berisiko tetap bisa login di HP bila `sync_change_log` lupa ditulis dalam satu transaksi yang sama).
+- **Pilihan perbaikan:**
+  - **(A)** Bangun alat CLI `cabut-akses` dalam PR terpisah sebelum pilot `5.5` yang dalam **satu transaksi atomik** memperbarui `app_user`/`role_assignment` (atau `device.status`), menaikkan `sync_tenant_cursor`, dan menulis `sync_change_log`, dengan persetujuan ganda (`executed_by_operator` + `approved_by` + `approval_note`).
+- **Keputusan pemilik:** Disetujui saat tinjauan rencana tugas `4.4` — alat CLI `cabut-akses` dikerjakan sebagai **PR terpisah** dan **wajib selesai sebelum pilot `5.5`**.
+- **Status:** Terbuka (tingkat risiko **Tinggi**; **wajib selesai sebelum pilot `5.5`**).
+
 ---
 
 ## Catatan keputusan lain (dibiarkan)

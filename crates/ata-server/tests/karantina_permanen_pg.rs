@@ -692,7 +692,9 @@ async fn bug0013_body_rusak_business_date_session_close_dan_efek_berantai() {
     let op = Uuid::now_v7();
     srv.admin
         .execute(
-            "UPDATE quarantined_command SET skipped_by = $3, skipped_at = now() \
+            "UPDATE quarantined_command SET skipped_by = $3, skipped_at = now(), \
+             executed_by_operator = 'ops-uji@ata', skip_reason = 'simulasi tombstone uji 1', \
+             approval_note = 'uji otomatis lokal' \
              WHERE tenant_id = $1 AND device_id = $2 AND device_seq = 1",
             &[&fx.tenant_id, &fx.device_id, &op],
         )
@@ -737,7 +739,9 @@ async fn bug0013_body_rusak_business_date_session_close_dan_efek_berantai() {
     // Lewati seq=2 (simulasi SESSION_OPEN dilewati) -> uji seq=3 SALE_COMPLETE (23503 FK session_id)
     srv.admin
         .execute(
-            "UPDATE quarantined_command SET skipped_by = $3, skipped_at = now() \
+            "UPDATE quarantined_command SET skipped_by = $3, skipped_at = now(), \
+             executed_by_operator = 'ops-uji@ata', skip_reason = 'simulasi tombstone uji 2', \
+             approval_note = 'uji otomatis lokal' \
              WHERE tenant_id = $1 AND device_id = $2 AND device_seq = 2",
             &[&fx.tenant_id, &fx.device_id, &op],
         )
@@ -790,7 +794,9 @@ async fn bug0013_body_rusak_business_date_session_close_dan_efek_berantai() {
     // Lewati seq=3 -> uji seq=4 SESSION_CLOSE tanpa sesi (3A -> 422 QUARANTINED)
     srv.admin
         .execute(
-            "UPDATE quarantined_command SET skipped_by = $3, skipped_at = now() \
+            "UPDATE quarantined_command SET skipped_by = $3, skipped_at = now(), \
+             executed_by_operator = 'ops-uji@ata', skip_reason = 'simulasi tombstone uji 3', \
+             approval_note = 'uji otomatis lokal' \
              WHERE tenant_id = $1 AND device_id = $2 AND device_seq = 3",
             &[&fx.tenant_id, &fx.device_id, &op],
         )
