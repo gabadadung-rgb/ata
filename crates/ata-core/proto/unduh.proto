@@ -53,6 +53,7 @@ message DownlinkChange {
     PriceChange price = 5;
     UserChange user = 6;
     RoleChange role = 7;
+    ServerEncKeyChange server_enc_key = 16;
   }
 }
 
@@ -92,4 +93,15 @@ message RoleChange {
   bytes user_id = 1;    // 16 byte UUID
   UserRole role = 2;
   bytes store_id = 3;   // 16 byte UUID, atau kosong = semua toko
+}
+
+// Kunci publik enkripsi antrean server bertanda tangan Ed25519 v2 (RFC-0021 2.1, ADR-0044).
+// Tidak memakai field status: CHANGE_OP_UPSERT = aktif, CHANGE_OP_DELETE = dipensiunkan.
+// tenant_id tidak diulang karena sudah ada di DownlinkPacket.tenant_id.
+message ServerEncKeyChange {
+  bytes enc_key_id = 1;         // 16 byte UUID kunci enkripsi server
+  uint32 alg_suite = 2;         // 1 = AES_256_GCM, 2 = CHACHA20_POLY1305
+  bytes x25519_pub = 3;         // 32 byte kunci publik X25519
+  bytes mlkem768_pub = 4;       // kunci publik ML-KEM-768
+  bytes signature_ed25519 = 5;  // 64 byte tanda tangan Ed25519 v2 (ata.server_enc_key.v2)
 }
