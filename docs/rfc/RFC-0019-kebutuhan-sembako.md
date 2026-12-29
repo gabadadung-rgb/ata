@@ -8,7 +8,7 @@
 > 1. **Pembelian/terima barang dan batal transaksi (*void*) resmi masuk MVP** (menggeser sebagian item pilot pada rancangan awal; usulan perubahan `docs/ROADMAP.md` dirinci di `RFC-0021`).
 > 2. **Harga beli boleh diinput offline di HP kasir**, dienkripsi ke kunci publik server sebelum disimpan. Kasir tidak boleh melihat harga beli maupun HPP, dan **server tidak pernah mengirim harga beli atau HPP ke HP** (batas perlindungan dijelaskan jujur di `RFC-0022`).
 > 3. **Harga beli terlambat:** jurnal lama tidak pernah diubah; koreksi dilakukan lewat jurnal baru (*append-only*) untuk kasus stok masih ada, stok minus, modal belum pernah diisi, dan periode sudah ditutup (contoh angka di `RFC-0020`).
-> 4. **Batal transaksi (*void*):** cukup dengan **persetujuan supervisor** (termasuk untuk *void* lintas shift, dengan **sumber kas pengembalian wajib dicatat**), dibuat sebagai transaksi baru (*reversal*), dan memakai **`SALE_VOID = 9`** yang sudah dicadangkan di `perintah.proto`. *(Catatan perbedaan: teks asli `RFC-0019` di bawah pada beberapa titik masih menyebut "PIN pemilik" untuk *void*; keputusan terbaru memakai persetujuan supervisor, yang rincian offline-nya dijelaskan di `RFC-0022`.)*
+> 4. **Batal transaksi (*void* penjualan dan agen):** cukup dengan **persetujuan supervisor** (termasuk untuk *void* lintas shift, dengan **sumber kas pengembalian wajib dicatat**), dibuat sebagai transaksi baru (*reversal*), dan memakai **`SALE_VOID = 9`** (atau **`AGENT_VOID = 21`** untuk transaksi agen). Teks lama di bawah yang bertentangan telah diselaraskan ke keputusan ini; rincian offline-nya dijelaskan di `RFC-0022`.
 > 5. **Usulan perubahan `docs/ROADMAP.md` dan daftar ADR yang dibutuhkan** ditulis di `RFC-0021`.
 > 6. **Pembulatan:** mengikuti `crates/ata-core/src/uang.rs` (*setengah menjauhi nol*). **Antrean offline:** tidak dihapus sebelum `durable_seq`; pembatalan lewat perintah baru. **`device_seq`:** memakai A1 (satu rantai per perangkat). **Library enkripsi:** belum diputuskan (lihat `RFC-0022`).
 
@@ -33,12 +33,12 @@ MVP ditujukan untuk grosir sembako dan warung eceran agar benar-benar siap dipak
 13. Layanan agen (tarik tunai BRILink/e-wallet, transfer, top-up e-wallet, pulsa/token) masuk MVP dengan kantong `Saldo Agen / E-Wallet` terpisah agar dana pokok tidak mengotori omzet sembako dan saldo laci tetap akurat. Menu dapat dinyalakan atau dimatikan oleh pemilik.
 14. Pencatatan `Beban Gaji & Upah` (gaji harian/uang makan) dan `Piutang Karyawan` (kasbon karyawan) terpisah dari beban operasional umum.
 15. Arus kas dan pengambilan pemilik dipisah tegas menjadi `Beban Operasional`, `Beban Non-Operasional / Sosial` (misalnya sumbangan Agustusan), `Prive Barang`, `Prive Uang`, `Setor / Pindah Kas`, dan `Modal / Setoran Pemilik`.
-16. Potongan/pembulatan nota, ubah harga per baris untuk tawar-menawar grosir (dengan izin RBAC), dan batal transaksi salah input (*void* dengan PIN pemilik) masuk MVP.
+16. Potongan/pembulatan nota, ubah harga per baris untuk tawar-menawar grosir (dengan izin RBAC), dan batal transaksi salah input (*void* dengan persetujuan supervisor) masuk MVP.
 17. Ringkasan **nota penjualan** dan **kasbon** dapat dibagikan dalam format teks/gambar (misalnya ke WhatsApp) sebelum printer didukung, serta tersedia kolom opsional **lokasi penyimpanan barang (rak/gudang)** pada master barang.
 
 ### B. Keputusan teknis yang dikunci (prasyarat sebelum kode)
 1. **Identitas sesi & antrean terenkripsi:** Permintaan sensitif pemilik ke server wajib membawa identitas perangkat sekaligus token sesi pemilik berumur pendek; antrean offline berisi `harga_beli` dan `harga_setor` dibungkus *envelope encryption* ke kunci publik server agar dapat dikirim oleh sinkronisasi latar belakang tanpa bisa dibaca sesi kasir (detail pada bagian 8.4).
-2. **Representasi angka & pembulatan:** Kuantitas memakai integer `i64` berskala $10^{-3}$, uang dalam `i64` Rupiah penuh, HPP rata-rata berskala $10^{-4}$ Rupiah, dengan aturan pembulatan `HALF_UP` yang identik di `ata-core` dan server (detail pada bagian 8.1).
+2. **Representasi angka & pembulatan:** Kuantitas memakai integer `i64` berskala $10^{-3}$, uang dalam `i64` Rupiah penuh, HPP rata-rata berskala $10^{-4}$ Rupiah, dengan aturan pembulatan **setengah menjauhi nol (*half away from zero*)** yang identik dengan `crates/ata-core/src/uang.rs` dan server (detail pada bagian 8.1).
 3. **Aturan *void* & transaksi campuran:** *Void* lintas shift tidak mengubah laporan laci shift lama; kasbon yang sudah teralokasi cicilan tidak boleh di-*void* langsung sebelum cicilannya dibatalkan; potongan nota pada transaksi campuran ditanggung penuh oleh toko tanpa mengurangi `Utang Titipan` (detail pada bagian 8.2).
 4. **Tanggal jurnal penyesuaian menyusul:** Jurnal penyesuaian HPP atau *prive* barang yang tertunda diterbitkan pada tanggal kelengkapan harga beli (*append-only*, tidak mengubah buku periode terdahulu) dengan referensi ke transaksi asal (detail pada bagian 8.3).
 
@@ -96,7 +96,7 @@ MVP ditujukan untuk grosir sembako dan warung eceran agar benar-benar siap dipak
     `Modal Awal + Penjualan Tunai + Cicilan Tunai + Setor/Top-Up Agen Tunai + Pengembalian Kasbon Karyawan Tunai + Tarik Saldo Agen ke Laci + Suntik Modal ke Laci - Pengembalian Tunai Void di Shift Aktif - Pembelian/Pelunasan Pemasok dari Laci - Setoran Titipan dari Laci - Tarik Tunai Agen dari Laci - Isi Ulang Saldo Agen dari Laci - Beban Operasional dari Laci - Gaji & Kasbon Karyawan dari Laci - Beban Non-Operasional/Sosial dari Laci - Prive Uang dari Laci - Setor/Pindah Kas ke Kas Toko/Bank`.
   - Pengeluaran, gaji, dan kasbon karyawan yang dibayar dari `Kas Toko / Bank` (di luar laci, misalnya lewat transfer) juga dapat dicatat dari layar pemilik dengan kategori yang sama.
 - **Batal transaksi (*void*) salah input:**
-  - Transaksi penjualan maupun transaksi agen yang salah input (salah kuantitas, salah nominal, salah metode bayar, atau pembeli batal di tempat) dapat dibatalkan dengan PIN pemilik dan alasan wajib, mengikuti aturan *edge case* pada bagian 8.2.
+  - Transaksi penjualan maupun transaksi agen yang salah input (salah kuantitas, salah nominal, salah metode bayar, atau pembeli batal di tempat) dapat dibatalkan dengan persetujuan supervisor dan alasan wajib, mengikuti aturan *edge case* pada bagian 8.2.
   - Pembatalan dibuat sebagai catatan balik (*reversal*, tidak menghapus transaksi asli) yang otomatis mengembalikan stok (milik sendiri maupun titipan), piutang, utang titipan, saldo agen, dan perhitungan kas.
   - Penukaran barang rusak sejenis dari transaksi lama sementara ditangani lewat mutasi `Rusak`; fitur retur sebagian tetap ditunda ke pasca-MVP.
 
@@ -165,7 +165,7 @@ MVP ditujukan untuk grosir sembako dan warung eceran agar benar-benar siap dipak
   1. **Tarik Tunai (BRILink / e-wallet):** kasir menginput `Dana masuk ke Saldo Agen` (misalnya Rp 505.000) dan `Uang tunai keluar dari Kas Laci` (misalnya Rp 500.000). Selisihnya (Rp 5.000) otomatis dicatat sebagai `Pendapatan Jasa Agen`. Skema ini bekerja baik saat admin ikut ditransfer maupun saat admin dipotong dari uang tunai yang diserahkan.
   2. **Transfer / Top-Up E-Wallet / Pulsa & Token:** kasir menginput `Uang diterima dari pelanggan` (tunai, non-tunai, atau kasbon pelanggan terdaftar; misalnya Rp 103.000) dan `Saldo Agen yang terpotong` (termasuk biaya bank/server bila ada; misalnya Rp 101.000). Selisih bersihnya (Rp 2.000) dicatat sebagai `Pendapatan Jasa Agen`.
   3. **Isi Ulang / Tarik Saldo Agen:** perpindahan dana internal antara `Kas Laci` atau `Kas Toko / Bank` ↔ `Saldo Agen / E-Wallet` (bukan omzet dan bukan beban).
-- Transaksi agen yang salah input dapat dibatalkan (*void*) dengan PIN pemilik dan alasan wajib.
+- Transaksi agen yang salah input dapat dibatalkan (*void*) dengan persetujuan supervisor dan alasan wajib.
 - Di MVP seluruh pencatatan dilakukan manual tanpa integrasi API bank/PPOB otomatis.
 
 ### 6. Satu HP, tampilan menurut peran
@@ -201,7 +201,7 @@ MVP ditujukan untuk grosir sembako dan warung eceran agar benar-benar siap dipak
 | Transfer / top-up e-wallet / pulsa-token | Kas Laci / Piutang Non-Tunai / Piutang Pelanggan | Saldo Agen / E-Wallet & Pendapatan Jasa Agen | Dana pokok memotong saldo agen; hanya margin jadi pendapatan |
 | Isi ulang saldo agen | Saldo Agen / E-Wallet | Kas Laci atau Kas Toko / Bank | Pindah kantong internal, bukan beban |
 | Tarik saldo agen ke kas toko / laci | Kas Toko / Bank atau Kas Laci | Saldo Agen / E-Wallet | Pindah kantong internal, bukan omzet |
-| Batal (*void*) transaksi agen | Jurnal balik penuh sesuai jenis transaksi | Jurnal balik penuh sesuai jenis transaksi | Wajib PIN pemilik + alasan |
+| Batal (*void*) transaksi agen | Jurnal balik penuh sesuai jenis transaksi | Jurnal balik penuh sesuai jenis transaksi | Wajib persetujuan supervisor + alasan |
 | Saldo awal stok (milik sendiri) | Persediaan | Ekuitas Saldo Awal | Migrasi awal |
 | Saldo awal piutang (pelanggan / karyawan) | Piutang Pelanggan atau Piutang Karyawan | Ekuitas Saldo Awal | Migrasi awal, bukan penjualan |
 | Saldo awal kas toko / saldo agen | Kas Toko / Bank atau Saldo Agen / E-Wallet | Ekuitas Saldo Awal | Migrasi awal |
@@ -232,13 +232,13 @@ MVP ditujukan untuk grosir sembako dan warung eceran agar benar-benar siap dipak
 - **Kuantitas:** seluruh stok, keranjang, struk, dan mutasi disimpan sebagai integer bertanda `i64` dengan skala tetap **3 angka desimal ($10^{-3}$)** dalam satuan dasar (contoh: `1` satuan dasar = `1_000`; `0,25` = `250`). *Floating-point* (`f32`/`f64`) dilarang di seluruh perhitungan stok, harga, dan pembukuan.
 - **Nominal uang:** seluruh transaksi, pembayaran, saldo kas, piutang, utang, dan jurnal disimpan sebagai integer `i64` dalam **Rupiah penuh** (tanpa sen).
 - **HPP rata-rata bergerak (*moving average*):** disimpan pada server dengan skala **4 angka desimal ($10^{-4}$ Rupiah)** per satuan dasar (perhitungan antara menggunakan integer 128-bit `i128` agar bebas *overflow* dan terhindar dari erosi pembulatan pada satuan gram/mililiter).
-- **Pembulatan baku (`HALF_UP`):** seluruh konversi ke Rupiah penuh (subtotal baris, HPP transaksi, biaya MDR) menggunakan pembulatan **`HALF_UP` ($\ge 0,5$ dibulatkan ke atas)** yang identik di `ata-core` dan server.
-- **Beli curah berdasarkan nominal uang:** saat kasir menginput nominal (misalnya *"gula Rp 5.000"* pada harga Rp 17.500/kg), kuantitas dihitung ke 3 desimal terdekat (`HALF_UP`), sedangkan **subtotal baris dikunci tepat sebesar nominal input pelanggan (Rp 5.000)**—tidak dihitung ulang dari `qty_terbulatkan × harga`—agar total belanja dan kembalian selalu pas.
+- **Pembulatan baku (setengah menjauhi nol / *half away from zero*):** seluruh konversi ke Rupiah penuh (subtotal baris, HPP transaksi, biaya MDR) menggunakan pembulatan **setengah menjauhi nol** (`4,5` → `5`, `-4,5` → `-5`) yang identik dengan `crates/ata-core/src/uang.rs` (`bagi_bulat_setengah_jauh_dari_nol`) dan server.
+- **Beli curah berdasarkan nominal uang:** saat kasir menginput nominal (misalnya *"gula Rp 5.000"* pada harga Rp 17.500/kg), kuantitas dihitung ke 3 desimal terdekat (setengah menjauhi nol), sedangkan **subtotal baris dikunci tepat sebesar nominal input pelanggan (Rp 5.000)**—tidak dihitung ulang dari `qty_terbulatkan × harga`—agar total belanja dan kembalian selalu pas.
 - **Determinisme sinkronisasi:** setiap baris struk mengirimkan kuantitas *fixed-point*, harga satuan, dan subtotal Rupiah final yang sudah dikunci saat transaksi sehingga tidak pernah terjadi selisih Rp 1 antara HP dan server.
 
 #### 8.2 Aturan *void* lintas shift, kasbon terlanjur dicicil, dan keranjang campuran
 - ***Void* dalam shift aktif:** pengembalian tunai memotong `Kas Laci` shift aktif secara langsung; stok, piutang, utang titipan, dan saldo agen dikembalikan secara atomik.
-- ***Void* lintas shift (transaksi dari shift yang sudah ditutup):** tetap diizinkan hanya oleh pemilik dengan PIN selama periode pembukuan belum ditutup, namun **tidak mengubah laporan tutup kasir shift lama**. Pengembalian tunai dicatat sebagai arus kas keluar pada **shift aktif saat ini** atau dari **`Kas Toko / Bank`** sesuai pilihan pemilik, dan jurnal baliknya bertanggal saat *void* dibuat.
+- ***Void* lintas shift (transaksi dari shift yang sudah ditutup):** cukup dengan **persetujuan supervisor** selama periode pembukuan belum ditutup, namun **tidak mengubah laporan tutup kasir shift lama**. Pengembalian tunai **wajib** mencatat sumber kas keluar pada **shift aktif saat ini** atau dari **`Kas Toko / Bank`**, dan jurnal baliknya bertanggal saat *void* dibuat.
 - ***Void* kasbon yang sudah dicicil sebagian/penuh:** ditolak secara langsung oleh `ata-core` dan server agar rantai alokasi FIFO cicilan tetap utuh dan tidak menyisakan cicilan tanpa utang induk. Untuk membatalkannya, cicilan terkait harus di-*void* lebih dulu (atau diselesaikan lewat penyesuaian piutang pemilik).
 - **Potongan nota pada keranjang campuran (milik sendiri + titipan):** kewajiban `Utang Titipan` ke penitip **selalu 100% sebesar `harga_setor`**; seluruh potongan/pembulatan nota dicatat penuh pada `Potongan Penjualan` dan ditanggung toko. Saat transaksi campuran di-*void*, seluruh komponen dibalik penuh secara atomik.
 
@@ -249,10 +249,10 @@ MVP ditujukan untuk grosir sembako dan warung eceran agar benar-benar siap dipak
 #### 8.4 Pembuktian identitas pemilik pada satu HP & enkripsi antrean offline
 - **Pemisahan identitas perangkat vs pengguna:** identitas perangkat hanya membuktikan HP yang terdaftar. Setiap aksi sensitif pemilik ke server (laporan modal/laba, ubah RBAC, verifikasi non-tunai, terima barang dengan harga beli, setoran titipan, tutup/koreksi buku) wajib menyertakan **token sesi pemilik berumur pendek** yang diterbitkan server setelah autentikasi pemilik (login/PIN pemilik), dilengkapi *idle timeout* (otomatis mengunci layar pemilik bila ditinggal dan menghapus token sesi dari memori).
 - **Perlindungan antrean offline (*envelope encryption*):** saat pemilik menginput `harga_beli` atau `harga_setor` dalam kondisi offline, `ata-core` mengenkripsi bidang sensitif tersebut menggunakan kunci simetris acak per catatan yang dibungkus **kunci publik server**, mencatat `actor_user_id` beserta bukti otorisasi pelaku, lalu segera membersihkan teks terbuka dari memori saat layar pemilik terkunci.
-- **Sinkronisasi latar belakang yang aman:** karena data antrean sudah berbentuk *ciphertext* menuju server, proses sinkronisasi dapat mengirim antrean tersebut segera setelah HP online meskipun sesi yang aktif di layar adalah kasir—tanpa kasir pernah bisa membaca harga beli/`harga_setor` dan tanpa menunggu pemilik login ulang. Bila pemilik salah ketik saat offline, koreksi dilakukan dengan membatalkan catatan antrean sebelum terkirim (bila masih di layar pemilik) atau mengirim koreksi harga beli sesudah sinkron.
+- **Sinkronisasi latar belakang yang aman:** karena data antrean sudah berbentuk *ciphertext* menuju server, proses sinkronisasi dapat mengirim antrean tersebut segera setelah HP online meskipun sesi yang aktif di layar adalah kasir—tanpa kasir pernah bisa membaca harga beli/`harga_setor` dan tanpa menunggu pemilik login ulang. Bila pemilik salah ketik saat offline, catatan antrean lama **tidak dihapus** sebelum `durable_seq`; koreksi dilakukan dengan mengirim **perintah baru** (`QUEUE_ITEM_CANCEL = 22` untuk membatalkan catatan sebelumnya, atau `COST_CORRECT = 17` untuk mengoreksi harga beli).
 
 ## Dampak teknis
-- **Representasi kuantitas & uang:** Kunci tipe *fixed-point* `i64` ($10^{-3}$), Rupiah `i64`, dan HPP `i64` ($10^{-4}$) dengan aritmetika `i128` dan pembulatan `HALF_UP` di `ata-core` dan server sebelum skema stok dibuat.
+- **Representasi kuantitas & uang:** Kunci tipe *fixed-point* `i64` ($10^{-3}$), Rupiah `i64`, dan HPP `i64` ($10^{-4}$) dengan aritmetika `i128` dan pembulatan **setengah menjauhi nol** (`uang.rs`) di `ata-core` dan server sebelum skema stok dibuat.
 - **Migrasi server dan HP:** Tambahan tabel/kolom untuk satuan bertingkat, golongan harga, daftar barang cepat, lokasi rak (lokasi utama & cadangan pada master barang), pelanggan, piutang pelanggan & karyawan (*append-only*), potongan nota, ubah harga per baris (audit), *void/reversal* (termasuk sumber kas lintas shift), kategori arus kas (`opening_float`, `beban_operasional`, `beban_gaji`, `kasbon_karyawan`, `kembali_kasbon_karyawan`, `beban_non_operasional`, `prive_uang`, `pindah_kas`, `suntik_modal`), akun `saldo_agen` & transaksi layanan agen (`tarik_tunai_agen`, `transfer_topup_agen`, `isi_saldo_agen`, `tarik_saldo_agen`), alasan mutasi stok (`opname`, `rusak`, `kedaluwarsa`, `prive_barang`, `saldo_awal`, `terima_titipan`, `retur_titipan`, `hilang_titipan`), status kepemilikan barang (`milik_sendiri` vs `titipan`), data penitip & *ciphertext* `harga_setor`, `utang_titipan` (*append-only*), status pembayaran terima barang (`lunas_laci`, `lunas_kas_toko`, `tempo`) beserta `utang_pemasok` sederhana, status verifikasi non-tunai beserta biaya MDR, serta metode `transfer`, `QRIS`, `EDC`, dan `kasbon`.
 - **Autentikasi & enkripsi:** Alur token sesi pemilik berumur pendek pada server/HP serta *envelope encryption* kunci publik server untuk `harga_beli` dan `harga_setor` di antrean offline.
 - **Protokol kiriman (*wire format*):** Hanya menambah nomor kolom/field baru. Server harus diperbarui lebih dulu daripada aplikasi.
@@ -261,7 +261,7 @@ MVP ditujukan untuk grosir sembako dan warung eceran agar benar-benar siap dipak
 
 ## Urutan pengerjaan
 0. **Spesifikasi teknis pendamping (wajib selesai sebelum kode):** daftar kode akun baku (COA) untuk `4B`, rancangan migrasi tabel server & HP, kontrak token sesi pemilik & *envelope encryption*, serta alokasi nomor field *wire format*.
-1. `4.5` dan `4.6` (rapikan modul + kunci tipe *fixed-point* `i64`/`i128` dan fungsi pembulatan `HALF_UP` di `ata-core` & server).
+1. `4.5` dan `4.6` (rapikan modul + kunci tipe *fixed-point* `i64`/`i128` dan fungsi pembulatan **setengah menjauhi nol** di `ata-core` & server).
 2. Autentikasi sesi pemilik, *idle lock*, dan *envelope encryption* antrean offline.
 3. Barang (termasuk penanda barang milik sendiri vs titipan dan lokasi rak), satuan bertingkat/curah, harga per golongan, dan daftar barang cepat.
 4. Inventori (termasuk stok boleh minus), saldo awal stok, terima barang (lunas/tempo, bonus `Rp 0`), alur konsinyasi ringan (terima, tarik sisa, setor penitip), opname, *prive* barang, dan kedaluwarsa.
@@ -281,7 +281,7 @@ Setiap tahap dipecah menjadi tugas kecil yang teruji tuntas (*unit test* pembula
 - Bila kasir lebih dari satu dan sedang offline, sisa utang, stok, dan saldo agen bisa belum mutakhir. MVP tetap diasumsikan satu kasir aktif.
 - Pembayaran non-tunai manual bisa dipalsukan (misalnya bukti transfer palsu) sebelum diverifikasi pemilik.
 - Salah pilih sumber dana terima barang/setoran (`Kas Laci` vs `Kas Toko / Bank` vs `Tempo`) menyebabkan selisih saat tutup kasir.
-- Penyalahgunaan ubah harga per baris, potongan nota, atau *void* bila tidak diawasi lewat batas nilai, RBAC, PIN pemilik, dan jejak audit.
+- Penyalahgunaan ubah harga per baris, potongan nota, atau *void* bila tidak diawasi lewat batas nilai, RBAC, persetujuan supervisor/PIN pemilik, dan jejak audit.
 
 ## Catatan ketepatan data
 - Saat offline, angka stok, modal, untung, saldo laci, saldo agen, utang titipan, dan sisa utang pelanggan/karyawan di HP bersifat sementara. Angka resmi adalah hasil di server sesudah sinkron.

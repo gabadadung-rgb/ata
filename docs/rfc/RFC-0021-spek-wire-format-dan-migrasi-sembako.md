@@ -138,6 +138,30 @@ Field tambahan pada `ProductChange` (`unduh.proto:61-66`):
   - `6 = bytes session_id` (shift aktif saat pembatalan dibuat)
   - `7 = VoidCashSource refund_cash_source` (**wajib** dicatat untuk *void* lintas shift: `CURRENT_SHIFT_DRAWER = 1` atau `STORE_CASH_BANK = 2`)
 
+### 1.7 Rincian field tambahan `CashMoveBody` (gaji & kasbon karyawan)
+Di `perintah.proto:109-115`, `CashMoveBody` saat ini berakhir di field `5` (`reason`). Usulan tambahan:
+- `6 = bytes employee_id` (UUID karyawan; **wajib** untuk `GAJI = 2`, `KASBON_KARYAWAN = 10`, dan `KEMBALI_KASBON_KARYAWAN = 11`)
+- `7 = int64 advance_deduct_rp` (opsional, untuk bayar gaji sekaligus potong kasbon karyawan; `>= 0`)
+- `8 = CashFundingSource funding_source` (`CURRENT_SHIFT_DRAWER = 1` atau `STORE_CASH_BANK = 2`, agar arus kas di luar laci juga dapat dicatat dengan kategori yang sama)
+
+### 1.8 Rincian isi perintah baru `12–22` (usulan)
+
+> Semua bidang sensitif (`harga_beli` / `harga_setor`) selalu dikirim sebagai `EncryptedBlob` (amplop terenkripsi sesuai `RFC-0022`: `enc_key_id`, `alg_suite`, `kem_ciphertext`, `nonce`, `ciphertext_and_tag`).
+
+| No | `CommandType` | Isi utama body (usulan) |
+|---|---|---|
+| `12` | `STOCK_RECEIVE` | `receive_id`, `store_id`, `session_id` (opsional jika dari laci), `supplier_name`/`supplier_id` (opsional), `payment_status` (`lunas_laci` / `lunas_kas_toko` / `tempo`), `due_date` (opsional), `lines[]` (`product_id`, `unit_id`, `qty_milli`, `conversion_milli`, `expiry_date` opsional, `is_bonus_zero` bool, `encrypted_cost` opsional), `offline_auth_proof` |
+| `13` | `SUPPLIER_SETTLE` | `settle_id`, `ref_receive_id`, `amount_rp`, `funding_source` (`lunas_laci` / `lunas_kas_toko`), `session_id` (bila dari laci), `note` |
+| `14` | `STOCK_OPENING` | `opening_id`, `store_id`, `lines[]` (`product_id`, `qty_milli`, `encrypted_unit_cost` opsional / `"modal belum diisi"`), `offline_auth_proof` |
+| `15` | `STOCK_ADJUST` | `adjust_id`, `store_id`, `reason` (`opname` / `rusak` / `kedaluwarsa` / `prive_barang` / `terima_titipan` / `retur_titipan` / `hilang_titipan`), `lines[]` (`product_id`, `qty_delta_milli`, `expiry_date` opsional), `consignor_id` (opsional), `approved_by` (wajib untuk `prive_barang`/opname), `note` |
+| `16` | `CONSIGNMENT_PAYOUT` | `payout_id`, `consignor_id`, `amount_rp`, `funding_source` (`lunas_laci` / `lunas_kas_toko`), `session_id` (bila dari laci), `note` |
+| `17` | `COST_CORRECT` | `correction_id`, `ref_command_id` (perintah penerimaan/saldo awal/titipan asal yang dilengkapi atau dikoreksi), `product_id`, `encrypted_cost` (`harga_beli` atau `harga_setor` baru), `reason`, `offline_auth_proof` |
+| `18` | `RECEIVABLE_OPENING` | `opening_id`, `party_kind` (`customer` / `employee`), `party_id` (`customer_id` atau `employee_id`), `amount_rp`, `note` |
+| `19` | `RECEIVABLE_PAYMENT` | `payment_id`, `customer_id`, `session_id`, `payments[]` (`method`, `amount_rp`, `provider_ref` opsional), `note` (melunasi kasbon paling lama dulu / FIFO di server) |
+| `20` | `AGENT_TX` | `agent_tx_id`, `session_id`, `agent_account_id`, `tx_kind` (`tarik_tunai` / `transfer_topup` / `isi_saldo` / `tarik_saldo`), `cash_amount_rp`, `agent_balance_delta_rp`, `fee_rp`, `payment_method` (untuk transfer/top-up), `customer_id` (opsional bila kasbon), `reference_no` (opsional), `note` |
+| `21` | `AGENT_VOID` | `void_tx_id`, `ref_agent_tx_id`, `ref_business_date`, `session_id`, `approved_by` (UUID **supervisor**), `reason`, `refund_cash_source` (**wajib** bila lintas shift) |
+| `22` | `QUEUE_ITEM_CANCEL` | `cancel_id`, `ref_command_id` (perintah antrean sebelumnya yang dibatalkan), `reason`, `approved_by` (UUID pelaku/pemilik atau supervisor sesuai jenis perintah asal) |
+
 ## Urutan rilis aman
 1. Terapkan migrasi server `0012+` dan perbarui binary server (wajib tetap menerima `format_version = 1` dan `CommandType` lama).
 2. Baru perbarui aplikasi HP (`ata-core` + Android) dengan migrasi lokal `0009+`.

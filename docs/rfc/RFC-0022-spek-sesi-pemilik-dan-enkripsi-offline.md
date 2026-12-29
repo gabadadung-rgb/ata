@@ -123,13 +123,26 @@ Tujuan: membuktikan `aws-lc-rs 1.20.0` (dengan `kem::ML_KEM_768` dan `agreement:
 
 ---
 
-## 7. Keamanan Kunci Publik Server, Rotasi Kunci, dan Batas Perlindungan (Jujur)
+## 7. Keamanan Kunci Publik Server, Pengikatan AAD, Rotasi Kunci, dan Batas Perlindungan (Jujur)
 
 - Kunci publik enkripsi server (`ServerEncKeyChange` di `RFC-0021`) **wajib ditandatangani Ed25519** (bukan `alg_suite = 0` polos seperti unduhan online dev saat ini di `unduh.proto:28`).
 - Server **tidak pernah mengirim** `harga_beli`, `harga_setor`, atau HPP kembali ke HP kasir (dijaga `CHECK` anti-bocor di `sync_change_log` dan pengujian `BUG-0007`).
+- **Pengikatan AAD (*Associated Authenticated Data*) wajib:** setiap operasi enkripsi AEAD atas *ciphertext* `harga_beli`/`harga_setor` **wajib** menyertakan AAD baku yang memuat:
+  - label domain/versi (mis. `"ata.secret.aad.v1"`),
+  - `tenant_id` (16 byte),
+  - `device_id` (16 byte),
+  - `command_id` (16 byte), dan
+  - `enc_key_id` (16 byte).
+  Tujuannya agar *ciphertext* tidak dapat disalin atau dipindahkan ke tenant lain, perangkat lain, perintah lain, maupun kunci lain — bila satu byte saja berubah, dekripsi gagal.
 - Saat rotasi kunci, server tetap menyimpan kunci privat lama dalam masa transisi agar antrean offline dari HP yang lama tidak terhubung tetap bisa didekripsi.
 - Setiap *ciphertext* wajib menyertakan `enc_key_id` dan `alg_suite` (`Rancangan_Ata_revisi.md` bagian 13.1 baris 642).
 - Pembersihan teks terbuka di memori: di Rust gunakan `zeroize::Zeroizing`; di UI Android (Kotlin), hindari menaruh `harga_beli` dalam `String` berumur panjang—kirim sebagai `ByteArray` sementara yang segera dinolkan setelah diteruskan ke `ata-core`.
+
+### Pilihan bukti otorisasi offline (untuk input sensitif pemilik)
+| Pilihan | Cara kerja | Untung | Rugi |
+|---|---|---|---|
+| **O1. Verifikasi PIN Argon2id lokal + tanda tangan rantai perangkat** *(saran awal)* | Saat pemilik membuka layar pemilik di HP, PIN diverifikasi ke hash Argon2id lokal. Perintah mencatat `actor_user_id`, waktu, dan masuk rantai hash Ed25519 perangkat. | Sederhana, tidak perlu manajemen kunci privat tambahan per pengguna. | Jika HP dikuasai penuh, penyerang bisa memalsukan `actor_user_id` di rantai perangkat. |
+| **O2. Kunci tanda tangan Ed25519 per pengguna** | Tiap pemilik/supervisor punya pasangan kunci Ed25519 sendiri yang dibungkus di SQLCipher dan dibuka oleh PIN saat login. | Bukti kriptografis terpisah antara *perangkat* dan *orang*. | Jauh lebih rumit: butuh distribusi kunci publik pengguna, rotasi, pemulihan saat lupa PIN/ganti HP. |
 
 ### Batas perlindungan yang jujur
 Enkripsi *envelope* **bukan perlindungan mutlak**. Yang dilindungi dan yang **tidak** terlindungi:
@@ -142,24 +155,32 @@ Enkripsi *envelope* **bukan perlindungan mutlak**. Yang dilindungi dan yang **ti
 
 ---
 
-## 8. Persetujuan Supervisor untuk `SALE_VOID = 9` (Termasuk Offline & Lintas Shift)
+## 8. Persetujuan Supervisor untuk `SALE_VOID = 9` dan `AGENT_VOID = 21` (Offline & Lintas Shift)
 
-Keputusan pemilik: batal transaksi memakai **`SALE_VOID = 9`** sebagai **transaksi baru** dengan **persetujuan supervisor** (termasuk untuk *void* lintas shift, dengan **sumber kas pengembalian wajib dicatat**).
+Keputusan pemilik: batal transaksi penjualan (**`SALE_VOID = 9`**) maupun batal transaksi agen (**`AGENT_VOID = 21`**) cukup dengan **persetujuan supervisor** (termasuk untuk *void* lintas shift, dengan **sumber kas pengembalian wajib dicatat**) dan dibuat sebagai **transaksi baru**.
 
 ### Cara kerja saat offline
-1. Kasir/supervisor membuka menu batal pada penjualan yang ingin dibatalkan, mengisi **alasan wajib**, dan (jika lintas shift) **wajib memilih sumber kas pengembalian** (`Kas Laci` shift aktif atau `Kas Toko / Bank`).
+1. Kasir/supervisor membuka menu batal pada transaksi yang ingin dibatalkan, mengisi **alasan wajib**, dan (jika lintas shift) **wajib memilih sumber kas pengembalian** (`Kas Laci` shift aktif atau `Kas Toko / Bank`).
 2. Supervisor memasukkan PIN-nya di layar persetujuan.
 3. `ata-core` memverifikasi PIN terhadap **hash Argon2id** supervisor yang sudah tersimpan lokal di tabel `app_user` serta memastikan pengguna punya peran `supervisor` (atau lebih tinggi: `manager`/`owner`) di `role_assignment`.
 4. Percobaan PIN salah dibatasi dan memicu penguncian sementara (`app_user.failed_tries` dan `locked_until`).
-5. Jika sah, `ata-core` membuat perintah baru `SALE_VOID = 9` (memuat `ref_sale_id`, `ref_business_date`, `approved_by`, `reason`, `refund_cash_source`) dan memasukkannya ke rantai hash `device_seq`. Transaksi lama tidak pernah dihapus atau diubah.
+5. Jika sah, `ata-core` membuat perintah baru `SALE_VOID = 9` atau `AGENT_VOID = 21` (memuat rujukan transaksi asal, `approved_by`, `reason`, dan `refund_cash_source` bila lintas shift) lalu memasukkannya ke rantai hash `device_seq`. Transaksi lama tidak pernah dihapus atau diubah.
+
+### Cara server memeriksa persetujuan supervisor
+Saat `SALE_VOID = 9` atau `AGENT_VOID = 21` tiba di server:
+1. Periksa `approved_by` ada pada tabel `app_user` di `tenant_id` yang sama.
+2. Periksa `role_assignment` untuk memastikan `approved_by` memiliki peran `supervisor`, `manager`, atau `owner` pada `store_id` terkait (atau `store_id IS NULL` = semua toko).
+3. Periksa status `app_user.active` dan riwayat pencabutan peran:
+   - Jika pengguna/peran sah saat ini → terima normal.
+   - Jika pengguna sudah dinonaktifkan atau perannya sudah dicabut di server (mis. karena HP lama offline) → **transaksi tetap diterima agar rantai kasir tidak macet**, tetapi **diberi tanda periksa** (*review flag*) untuk ditinjau pemilik/operator (sejalan dengan pola `BUG-0014`).
+4. Periksa rujukan transaksi asal (`ref_sale_id` / `ref_agent_tx_id`) serta pastikan `refund_cash_source` terisi bila lintas shift.
 
 ### Batas perlindungan saat offline (jujur)
 - **Pencabutan akses terlambat:** jika akses supervisor sudah dicabut di server tetapi HP masih offline, PIN supervisor masih bisa lolos sampai HP tersambung dan mengunduh pembaruan `role_assignment`/`app_user` (sesuai `Rancangan_Ata_revisi.md` bagian 8).
 - **Risiko PIN pendek:** jika HP dicuri dan enkripsi lokal berhasil ditembus, PIN pendek lebih mudah ditebak secara offline; karena itu database lokal wajib tetap memakai SQLCipher.
-- **Pemeriksaan ulang di server:** saat `SALE_VOID = 9` tiba di server, server tetap mencatat transaksi batal dan memverifikasi rujukan serta memberi tanda periksa bila ditemukan anomali peran/tanggal.
 
 ---
 
 ## Keputusan yang masih diminta dari pemilik
 1. Setelah uji kompilasi Android (kapan Anda izinkan dijalankan), apakah ingin memprioritaskan **Opsi 1** (patuh penuh peta kripto 13.1), **Opsi 2** (hemat library dengan AEAD dari `aws-lc-rs`, ubah peta kripto lewat ADR), atau **Opsi 3** (Rust murni)?
-2. Apakah mekanisme pemberitahuan + input ulang `harga_beli` pasca-karantina (bagian 2.2–2.3) dan alur persetujuan supervisor offline (bagian 8) sudah cukup jelas untuk dilanjutkan ke tahap ADR?
+2. Untuk bukti otorisasi offline input sensitif pemilik, apakah setuju memakai **O1** (lebih sederhana) atau **O2** (kunci per pengguna)?

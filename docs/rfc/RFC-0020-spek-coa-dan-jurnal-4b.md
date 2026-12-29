@@ -162,9 +162,35 @@ Prinsip wajib: **jurnal lama tidak pernah diubah atau dihapus.** Setiap koreksi 
     - `source_date = 2026-12-28` (tanggal kejadian asal tetap tercatat).
   - Laporan Laba Rugi Januari 2027 menampilkan penanda ringkas bahwa ada penyesuaian modal dari periode sebelumnya.
 
-### Catatan Batal Transaksi (`SALE_VOID = 9`)
-- Setiap pembatalan memakai **`SALE_VOID = 9`** sebagai transaksi baru dengan persetujuan supervisor (`approved_by`).
-- Jurnal pembalik penuh merujuk jurnal asal (`reverses_id`), dan untuk **batal lintas shift**, sumber kas pengembalian **wajib** dipilih dan dicatat (`1110 Kas Laci` shift aktif atau `1120 Kas Toko / Bank`), tanpa mengubah tutup kasir shift lama.
+### Kasus 5 — Harga beli tiba **sesudah** penjualan dibatalkan (`SALE_VOID = 9`)
+- **Kondisi:** penjualan barang C (`2` pcs, modal belum diisi atau stok minus) terjadi hari ke-1, lalu **dibatalkan** (`SALE_VOID = 9`) pada hari ke-2. Nota masuk `10` pcs @ `Rp 6.000` baru tiba pada hari ke-3.
+- **Aturan:**
+  - Karena penjualan hari ke-1 sudah dibatalkan sebelum harga beli tiba, penjualan tersebut berstatus **netral** (tidak pernah lagi meninggalkan beban HPP aktif).
+  - Server **tidak** menerbitkan `cost_adjust` baru untuk penjualan yang sudah di-*void*.
+  - Nota masuk hari ke-3 masuk seluruhnya ke `1310 Persediaan` (Debit `1310 Rp 60.000` / Kredit `1120 Rp 60.000`).
+  - *Bila penjualan hari ke-1 sudah sempat punya `sale_cogs` sementara (stok minus):* saat `SALE_VOID = 9` hari ke-2 dijalankan, `sale_cogs` sementara itu sudah dibalik penuh, sehingga pada hari ke-3 stok sudah kembali utuh dan tidak ada selisih HPP yang perlu dikoreksi untuk penjualan tersebut.
+
+### Aturan `source_id` untuk `cost_adjust` (Koreksi Berulang Aman, Kiriman Ganda Tetap Ditolak)
+Tabel `journal_entry` memiliki batasan `UNIQUE (tenant_id, source_type, source_id)`. Agar koreksi **berulang yang sah** tidak bentrok, tetapi **kiriman ulang (*retry*) perintah yang sama** tetap tidak membuat jurnal ganda:
+- `source_id` untuk `cost_adjust` diturunkan secara deterministik (**bukan acak**) dari pemicu koreksinya:
+  - `source_id = uuid_v5_atau_blake3_uuid("ata.journal.cost_adjust.v1" || tenant_id || trigger_command_id || ref_sale_id || product_id || line_no)`.
+- Akibatnya:
+  1. **Kiriman ulang** perintah pemicu yang sama (`trigger_command_id` sama) menghasilkan `source_id` yang **sama** → ditolak/dilewati oleh `UNIQUE (tenant_id, source_type, source_id)` sehingga tidak pernah ganda.
+  2. **Koreksi baru yang sah** (memakai perintah baru `trigger_command_id` berbeda, misalnya setelah `COST_CORRECT = 17` kedua) menghasilkan `source_id` **berbeda** → diterima sebagai jurnal koreksi baru (*append-only*).
+
+### Catatan Batal Transaksi (`SALE_VOID = 9` dan `AGENT_VOID = 21`)
+- Pembatalan penjualan memakai **`SALE_VOID = 9`**, dan pembatalan transaksi agen memakai **`AGENT_VOID = 21`**. Keduanya cukup dengan **persetujuan supervisor** (`approved_by`) dan alasan wajib.
+- **`SALE_VOID = 9` membalik seluruh jurnal terkait penjualan asal:** bukan hanya `sale` / `sale_cogs` / `sale_consignment`, tetapi juga **semua jurnal `cost_adjust` yang sebelumnya pernah diterbitkan untuk penjualan tersebut** (masing-masing lewat jurnal pembalik dengan `reverses_id` menunjuk `entry_id` jurnal aslinya).
+- Untuk **batal lintas shift**, sumber kas pengembalian **wajib** dipilih dan dicatat (`1110 Kas Laci` shift aktif atau `1120 Kas Toko / Bank`), tanpa mengubah tutup kasir shift lama.
+
+### Pemetaan Jurnal `COST_CORRECT = 17` dan `QUEUE_ITEM_CANCEL = 22`
+
+| `source_type` | Kondisi perintah lama | Debit / Kredit | Catatan |
+|---|---|---|---|
+| `cost_correct` | Harga beli baru **melengkapi** yang kosong (`"modal belum diisi"`) | Sama seperti penerimaan/HPP susulan (`1310`/`5110`/`3130`) | Memakai `source_id` deterministik per `trigger_command_id` |
+| `cost_correct` | Mengoreksi harga beli yang **sudah pernah dijurnal** | 1) Jurnal pembalik penuh atas jurnal lama (`reverses_id`) **atau** 2) jurnal selisih baru (`cost_adjust`) | Jurnal lama tidak pernah diubah; `posting_date` mengikuti periode terbuka |
+| `queue_item_cancel` | Perintah lama **belum sempat dijurnal** (dibatalkan sebelum diproses buku besar) | Tidak membuat jurnal | Server menandai perintah lama dibatalkan; antrean lokal tetap utuh sampai `durable_seq` |
+| `queue_item_cancel` | Perintah lama **sudah sempat dijurnal** sebelum `QUEUE_ITEM_CANCEL` tiba | Jurnal pembalik penuh atas `entry_id` lama (`reverses_id` = jurnal lama) | Semua efek stok/utang/HPP terkait ikut dibalik secara atomik; `source_id` memakai `command_id` dari `QUEUE_ITEM_CANCEL` |
 
 ## Pertanyaan terbuka sebelum menjadi ADR
 1. Apakah `4120 Potongan Penjualan` memakai `kind = 'revenue'` (saldo normal Debit) atau dipecah kolom di laporan?
