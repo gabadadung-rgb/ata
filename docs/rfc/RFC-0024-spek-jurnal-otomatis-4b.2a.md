@@ -1,6 +1,6 @@
 # RFC-0024: Spesifikasi Pekerja Jurnal Otomatis `4B.2a` (Kejadian yang Sudah Ada)
 
-- **Status:** Usulan — revisi PR #71 (**dokumen saja — belum boleh menulis kode sebelum disetujui pemilik**)
+- **Status:** **Disetujui** (2026-12-29, lihat `docs/adr/ADR-0040-jurnal-otomatis-4b.2a-dan-antrean-retry.md`)
 - **Tanggal:** 2026-12-29
 - **Acuan:** `docs/Rancangan_Ata_akuntansi.md` bagian 2–6; `docs/adr/ADR-0038-bagan-akun-awal-4b.md` (Disetujui); `docs/rfc/RFC-0020-spek-coa-dan-jurnal-4b.md` (Usulan); `docs/ROADMAP.md` tugas `4B.2a` dan `4B.3`
 - **Cakupan `4B.2a`:** hanya kejadian (`outbox.event_type`) yang **sudah diproduksi oleh kode server saat ini**, **TANPA `sale_cogs` (HPP)** karena `sale_cogs` **ditunda ke `4B.3`**. Perintah baru (`4C`–`4G`) dikerjakan di `4B.2b`.
