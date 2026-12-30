@@ -38,6 +38,142 @@ pub fn format_qty_milli_ffi(qty_milli: i64) -> String {
     format_qty_milli(qty_milli)
 }
 
+/// Satuan tambahan yang dikirim dari layar untuk divalidasi ulang saat simpan.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiSatuanTambahanFormInput {
+    pub nama: String,
+    pub isi_dasar: i64,
+    pub harga_jual_rp: i64,
+    pub boleh_pecahan: bool,
+}
+
+/// Masukan teks mentah dari layar `LayarTambahBarang.kt`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiInputFormBarang {
+    pub nama: String,
+    pub kode: String,
+    pub rak_utama: String,
+    pub rak_cadangan: String,
+    pub barang_titipan: bool,
+    pub pantau_kedaluwarsa: bool,
+    pub teks_pengingat_hari: String,
+    pub nama_dasar: String,
+    pub teks_harga_dasar: String,
+    pub boleh_pecahan_dasar: bool,
+    pub satuan_tambahan: Vec<FfiSatuanTambahanFormInput>,
+}
+
+/// Hasil validasi satu satuan tambahan dari `ata-core`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiSatuanFormValid {
+    pub nama: String,
+    pub isi_dasar: i64,
+    pub conversion_milli: i64,
+    pub harga_jual_rp: i64,
+    pub boleh_pecahan: bool,
+}
+
+/// Hasil validasi form tambah barang dari `ata-core`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiFormBarangValid {
+    pub nama: String,
+    pub kode: String,
+    pub rak_utama: String,
+    pub rak_cadangan: String,
+    pub barang_titipan: bool,
+    pub pantau_kedaluwarsa: bool,
+    pub pengingat_hari: i32,
+    pub nama_dasar: String,
+    pub harga_dasar_rp: i64,
+    pub boleh_pecahan_dasar: bool,
+    pub satuan_tambahan: Vec<FfiSatuanFormValid>,
+}
+
+/// Meneruskan validasi satu baris satuan tambahan ke `ata-core`.
+#[uniffi::export]
+pub fn validasi_satuan_tambahan_ffi(
+    nama: String,
+    teks_isi: String,
+    teks_harga: String,
+    boleh_pecahan: bool,
+) -> Result<FfiSatuanFormValid, FfiUiError> {
+    let hasil = ata_core::validasi_form_barang::validasi_satuan_tambahan(
+        &nama,
+        &teks_isi,
+        &teks_harga,
+        boleh_pecahan,
+    )
+    .map_err(|e| FfiUiError::Kode {
+        code: FfiUiErrorCode::InvalidInput,
+        detail: Some(e.to_string()),
+    })?;
+    Ok(FfiSatuanFormValid {
+        nama: hasil.nama,
+        isi_dasar: hasil.isi_dasar,
+        conversion_milli: hasil.conversion_milli,
+        harga_jual_rp: hasil.harga_jual_rp,
+        boleh_pecahan: hasil.boleh_pecahan,
+    })
+}
+
+/// Meneruskan validasi form tambah barang ke `ata-core` (memakai aturan jalur simpan yang sama).
+#[uniffi::export]
+pub fn validasi_form_barang_ffi(
+    input: FfiInputFormBarang,
+) -> Result<FfiFormBarangValid, FfiUiError> {
+    let core_input = ata_core::validasi_form_barang::InputFormBarang {
+        nama: input.nama,
+        kode: input.kode,
+        rak_utama: input.rak_utama,
+        rak_cadangan: input.rak_cadangan,
+        barang_titipan: input.barang_titipan,
+        pantau_kedaluwarsa: input.pantau_kedaluwarsa,
+        teks_pengingat_hari: input.teks_pengingat_hari,
+        nama_dasar: input.nama_dasar,
+        teks_harga_dasar: input.teks_harga_dasar,
+        boleh_pecahan_dasar: input.boleh_pecahan_dasar,
+        satuan_tambahan: input
+            .satuan_tambahan
+            .into_iter()
+            .map(|s| ata_core::validasi_form_barang::SatuanTambahanInput {
+                nama: s.nama,
+                isi_dasar: s.isi_dasar,
+                harga_jual_rp: s.harga_jual_rp,
+                boleh_pecahan: s.boleh_pecahan,
+            })
+            .collect(),
+    };
+    let hasil = ata_core::validasi_form_barang::validasi_form_barang(&core_input).map_err(|e| {
+        FfiUiError::Kode {
+            code: FfiUiErrorCode::InvalidInput,
+            detail: Some(e.to_string()),
+        }
+    })?;
+    Ok(FfiFormBarangValid {
+        nama: hasil.nama,
+        kode: hasil.kode,
+        rak_utama: hasil.rak_utama,
+        rak_cadangan: hasil.rak_cadangan,
+        barang_titipan: hasil.barang_titipan,
+        pantau_kedaluwarsa: hasil.pantau_kedaluwarsa,
+        pengingat_hari: hasil.pengingat_hari,
+        nama_dasar: hasil.nama_dasar,
+        harga_dasar_rp: hasil.harga_dasar_rp,
+        boleh_pecahan_dasar: hasil.boleh_pecahan_dasar,
+        satuan_tambahan: hasil
+            .satuan_tambahan
+            .into_iter()
+            .map(|s| FfiSatuanFormValid {
+                nama: s.nama,
+                isi_dasar: s.isi_dasar,
+                conversion_milli: s.conversion_milli,
+                harga_jual_rp: s.harga_jual_rp,
+                boleh_pecahan: s.boleh_pecahan,
+            })
+            .collect(),
+    })
+}
+
 #[uniffi::export]
 impl FfiMesinKasir {
     /// Menghitung pratinjau jual satuan dengan membaca harga, isi, dan `allow_fraction`

@@ -74,6 +74,20 @@ fun LayarTambahBarang(
     sedangSimpan: Boolean = false,
     pesanGagal: String? = null,
     pesanSukses: String? = null,
+    onValidasiSatuanTambahan: ((String, String, String, Boolean) -> Result<SatuanLatihan>)? = null,
+    onValidasiFormBarang: ((
+        nama: String,
+        kode: String,
+        rakUtama: String,
+        rakCadangan: String,
+        titipan: Boolean,
+        pantauExp: Boolean,
+        teksPengingatHari: String,
+        namaDasar: String,
+        teksHargaDasar: String,
+        bolehPecahanDasar: Boolean,
+        satuanTambahan: List<SatuanLatihan>,
+    ) -> Result<BarangLatihan>)? = null,
 ) {
     var nama by remember { mutableStateOf("") }
     var kode by remember { mutableStateOf("") }
@@ -423,31 +437,24 @@ fun LayarTambahBarang(
                     Switch(checked = pecahanBaru, onCheckedChange = { pecahanBaru = it })
                 }
                 OutlinedButton(
+                    enabled = !sedangSimpan && onValidasiSatuanTambahan != null,
                     onClick = {
-                        val n = namaSatuanBaru.trim()
-                        val isi = isiSatuanBaru.toLongOrNull() ?: 0L
-                        val harga = hargaSatuanBaru.toLongOrNull() ?: 0L
-                        when {
-                            n.isEmpty() -> pesanError = "Nama satuan belum diisi."
-                            isi <= 0L -> pesanError = "Isi satuan dasar harus lebih dari 0."
-                            harga <= 0L -> pesanError = "Harga jual harus lebih dari Rp 0."
-                            else -> {
-                                satuanTambahan.add(
-                                    SatuanLatihan(
-                                        nama = n,
-                                        isiDasar = isi,
-                                        hargaJualRp = harga,
-                                        adalahDasar = false,
-                                        bolehPecahan = pecahanBaru,
-                                    ),
-                                )
+                        prosesValidasiSatuanTambahan(
+                            validator = onValidasiSatuanTambahan,
+                            nama = namaSatuanBaru,
+                            teksIsi = isiSatuanBaru,
+                            teksHarga = hargaSatuanBaru,
+                            bolehPecahan = pecahanBaru,
+                            onBerhasil = { satuanValid ->
+                                satuanTambahan.add(satuanValid)
                                 namaSatuanBaru = ""
                                 isiSatuanBaru = ""
                                 hargaSatuanBaru = ""
                                 pecahanBaru = false
                                 pesanError = null
-                            }
-                        }
+                            },
+                            onGagal = { pesan -> pesanError = pesan },
+                        )
                     },
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth(),
@@ -465,55 +472,27 @@ fun LayarTambahBarang(
         }
 
         Button(
-            enabled = !sedangSimpan,
+            enabled = !sedangSimpan && onValidasiFormBarang != null,
             onClick = {
-                val n = nama.trim()
-                val k = kode.trim()
-                val nDasar = namaDasar.trim()
-                val hDasar = hargaDasar.toLongOrNull() ?: 0L
-                val hari = pengingatHari.toIntOrNull() ?: 30
-                val gabungan = "$n $k $rakUtama $rakCadangan $nDasar".lowercase()
-                when {
-                    n.isEmpty() || k.isEmpty() -> {
-                        pesanError = "Nama barang dan kode barang wajib diisi."
-                    }
-                    nDasar.isEmpty() || hDasar <= 0L -> {
-                        pesanError = "Nama dan harga satuan dasar wajib diisi (lebih dari Rp 0)."
-                    }
-                    gabungan.contains("harga_beli") || gabungan.contains("harga_setor") -> {
-                        pesanError = "Tidak boleh memasukkan harga beli atau harga setor di sini."
-                    }
-                    hari < 0 || hari > 3650 -> {
-                        pesanError = "Pengingat kedaluwarsa harus antara 0 sampai 3650 hari."
-                    }
-                    else -> {
+                prosesValidasiFormBarang(
+                    validator = onValidasiFormBarang,
+                    nama = nama,
+                    kode = kode,
+                    rakUtama = rakUtama,
+                    rakCadangan = rakCadangan,
+                    titipan = titipan,
+                    pantauExp = pantauExp,
+                    teksPengingatHari = pengingatHari,
+                    namaDasar = namaDasar,
+                    teksHargaDasar = hargaDasar,
+                    bolehPecahanDasar = pecahanDasar,
+                    satuanTambahan = satuanTambahan.toList(),
+                    onBerhasil = { barangValid ->
                         pesanError = null
-                        val semuaSatuan = buildList {
-                            add(
-                                SatuanLatihan(
-                                    nama = nDasar,
-                                    isiDasar = 1L,
-                                    hargaJualRp = hDasar,
-                                    adalahDasar = true,
-                                    bolehPecahan = pecahanDasar,
-                                ),
-                            )
-                            addAll(satuanTambahan)
-                        }
-                        onLanjutJual(
-                            BarangLatihan(
-                                nama = n,
-                                kode = k,
-                                rakUtama = rakUtama.trim(),
-                                rakCadangan = rakCadangan.trim(),
-                                barangTitipan = titipan,
-                                pantauKedaluwarsa = pantauExp,
-                                pengingatHari = hari,
-                                satuanList = semuaSatuan,
-                            ),
-                        )
-                    }
-                }
+                        onLanjutJual(barangValid)
+                    },
+                    onGagal = { pesan -> pesanError = pesan },
+                )
             },
             shape = RoundedCornerShape(10.dp),
             colors = ButtonDefaults.buttonColors(containerColor = AtaColors.Accent),
@@ -521,9 +500,87 @@ fun LayarTambahBarang(
                 .fillMaxWidth()
                 .height(48.dp),
         ) {
-            Text(if (sedangSimpan) "Menyimpan..." else "Simpan & Coba Jual")
+            Text(
+                when {
+                    sedangSimpan -> "Menyimpan..."
+                    onValidasiFormBarang == null -> "Validasi Belum Siap"
+                    else -> "Simpan & Coba Jual"
+                },
+            )
         }
     }
+}
+
+internal const val PESAN_VALIDASI_RUST_TIDAK_TERSEDIA =
+    "Validasi dari ata-core belum tersedia. Penyimpanan ditolak."
+
+/** Menjalankan validasi satuan tambahan dari Rust; menolak jika validator tidak tersedia. */
+internal fun prosesValidasiSatuanTambahan(
+    validator: ((String, String, String, Boolean) -> Result<SatuanLatihan>)?,
+    nama: String,
+    teksIsi: String,
+    teksHarga: String,
+    bolehPecahan: Boolean,
+    onBerhasil: (SatuanLatihan) -> Unit,
+    onGagal: (String) -> Unit,
+) {
+    if (validator == null) {
+        onGagal(PESAN_VALIDASI_RUST_TIDAK_TERSEDIA)
+        return
+    }
+    validator(nama, teksIsi, teksHarga, bolehPecahan)
+        .onSuccess(onBerhasil)
+        .onFailure { err -> onGagal(err.message ?: "Satuan tambahan belum valid.") }
+}
+
+/** Menjalankan validasi form tambah barang dari Rust; menolak jika validator tidak tersedia. */
+internal fun prosesValidasiFormBarang(
+    validator: ((
+        String,
+        String,
+        String,
+        String,
+        Boolean,
+        Boolean,
+        String,
+        String,
+        String,
+        Boolean,
+        List<SatuanLatihan>,
+    ) -> Result<BarangLatihan>)?,
+    nama: String,
+    kode: String,
+    rakUtama: String,
+    rakCadangan: String,
+    titipan: Boolean,
+    pantauExp: Boolean,
+    teksPengingatHari: String,
+    namaDasar: String,
+    teksHargaDasar: String,
+    bolehPecahanDasar: Boolean,
+    satuanTambahan: List<SatuanLatihan>,
+    onBerhasil: (BarangLatihan) -> Unit,
+    onGagal: (String) -> Unit,
+) {
+    if (validator == null) {
+        onGagal(PESAN_VALIDASI_RUST_TIDAK_TERSEDIA)
+        return
+    }
+    validator(
+        nama,
+        kode,
+        rakUtama,
+        rakCadangan,
+        titipan,
+        pantauExp,
+        teksPengingatHari,
+        namaDasar,
+        teksHargaDasar,
+        bolehPecahanDasar,
+        satuanTambahan,
+    )
+        .onSuccess(onBerhasil)
+        .onFailure { err -> onGagal(err.message ?: "Data barang belum valid.") }
 }
 
 internal fun formatAngkaId(nilai: Long): String {

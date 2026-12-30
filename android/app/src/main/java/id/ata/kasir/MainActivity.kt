@@ -325,6 +325,80 @@ class MainActivity : ComponentActivity() {
                                     sedangSimpan = sedangSimpanBarang,
                                     pesanGagal = pesanGagalPr4b,
                                     pesanSukses = pesanSuksesPr4b,
+                                    onValidasiSatuanTambahan = { namaSat, teksIsi, teksHarga, bolehPecahan ->
+                                        runCatching {
+                                            val valid = uniffi.ata_ffi.validasiSatuanTambahanFfi(
+                                                nama = namaSat,
+                                                teksIsi = teksIsi,
+                                                teksHarga = teksHarga,
+                                                bolehPecahan = bolehPecahan,
+                                            )
+                                            SatuanLatihan(
+                                                nama = valid.nama,
+                                                isiDasar = valid.isiDasar,
+                                                hargaJualRp = valid.hargaJualRp,
+                                                adalahDasar = false,
+                                                bolehPecahan = valid.bolehPecahan,
+                                            )
+                                        }
+                                    },
+                                    onValidasiFormBarang = { nama, kode, rakUtama, rakCadangan, titipan, pantauExp, teksPengingatHari, namaDasar, teksHargaDasar, bolehPecahanDasar, satuanTambahan ->
+                                        runCatching {
+                                            val valid = uniffi.ata_ffi.validasiFormBarangFfi(
+                                                uniffi.ata_ffi.FfiInputFormBarang(
+                                                    nama = nama,
+                                                    kode = kode,
+                                                    rakUtama = rakUtama,
+                                                    rakCadangan = rakCadangan,
+                                                    barangTitipan = titipan,
+                                                    pantauKedaluwarsa = pantauExp,
+                                                    teksPengingatHari = teksPengingatHari,
+                                                    namaDasar = namaDasar,
+                                                    teksHargaDasar = teksHargaDasar,
+                                                    bolehPecahanDasar = bolehPecahanDasar,
+                                                    satuanTambahan = satuanTambahan.map { s ->
+                                                        uniffi.ata_ffi.FfiSatuanTambahanFormInput(
+                                                            nama = s.nama,
+                                                            isiDasar = s.isiDasar,
+                                                            hargaJualRp = s.hargaJualRp,
+                                                            bolehPecahan = s.bolehPecahan,
+                                                        )
+                                                    },
+                                                ),
+                                            )
+                                            BarangLatihan(
+                                                nama = valid.nama,
+                                                kode = valid.kode,
+                                                rakUtama = valid.rakUtama,
+                                                rakCadangan = valid.rakCadangan,
+                                                barangTitipan = valid.barangTitipan,
+                                                pantauKedaluwarsa = valid.pantauKedaluwarsa,
+                                                pengingatHari = valid.pengingatHari,
+                                                satuanList = buildList {
+                                                    add(
+                                                        SatuanLatihan(
+                                                            nama = valid.namaDasar,
+                                                            isiDasar = 1L,
+                                                            hargaJualRp = valid.hargaDasarRp,
+                                                            adalahDasar = true,
+                                                            bolehPecahan = valid.bolehPecahanDasar,
+                                                        ),
+                                                    )
+                                                    addAll(
+                                                        valid.satuanTambahan.map { s ->
+                                                            SatuanLatihan(
+                                                                nama = s.nama,
+                                                                isiDasar = s.isiDasar,
+                                                                hargaJualRp = s.hargaJualRp,
+                                                                adalahDasar = false,
+                                                                bolehPecahan = s.bolehPecahan,
+                                                            )
+                                                        },
+                                                    )
+                                                },
+                                            )
+                                        }
+                                    },
                                     onKembali = {
                                         pesanGagalPr4b = null
                                         pesanSuksesPr4b = null
