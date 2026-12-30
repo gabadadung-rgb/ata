@@ -133,12 +133,13 @@ Seluruh `RFC-0019` s/d `RFC-0024` sudah **Disetujui**. Khusus `RFC-0019` s/d `RF
     - [x] Runbook & CLI operator `ata-kunci` (`buat-seed`, `buat-kunci`, `pasang`, `rotasi`, `cek`) dengan `flock(LOCK_EX)` via `spawn_blocking`, `O_CREAT | O_EXCL` `0600`, `fsync` file & direktori induk, backup `.bak.*`, wajib `--expected-verify-key` saat DB kosong, dan latihan pemulihan dummy `gpg` bag. 5.3 (**PR #84, #85** — tes: `operator_kunci_4p2_test`, `operator_kunci_4p2_pg`).
     - [x] Penerapan `ServerEncKeyChange` jalur normal & staging di `ata-core` (`kunci_server_lokal.rs`), pembanding `tenant_id` dari `device_state`, gerbang *trust anchor* menahan downlink tanpa memajukan cursor saat error sementara uplink tetap terkirim, serta `Ok(None)` tetap mengunduh produk/harga (**PR #86** — tes: `kunci_server_downlink_pr4`, `pekerja_unduh_trust_anchor_pr4`).
     - [x] Pengambilan `GET /v1/devices/trust-anchor` (TLS tervalidasi, `503 TRUST_ANCHOR_NOT_CONFIGURED -> Ok(None)`, tolak tenant lain), `max_entity_tag=16`, dan penyimpanan atomik `verify_key_ed25519` bersama `device_state` saat enroll di `ata-core`/`ata-ffi`/Android (**PR #87** — tes: `enroll_trust_anchor_pr5`, `KlienSinkronHttpsTrustAnchorTest`, `PengaturDaftarPerangkatTest`).
+    - [x] Jalur HP hanya boleh memakai `enkripsi_nominal_rupiah_terverifikasi` (`enkripsi_nominal_rupiah` diubah dari `pub` menjadi `pub(crate)` di `crates/ata-core/src/enkripsi_offline.rs:331`; bukti compiler `E0603` dari luar `ata-core`, **PR #89**).
+    - [x] Verifikasi Ed25519 di `ata-server` (`enroll.rs` dan `downlink.rs`) memakai `ed25519-dalek::VerifyingKey::verify_strict` sehingga menolak kunci titik identitas, kunci nol, dan `y = p` sambil tetap menerima tanda tangan sah (**PR #89** — tes: `crates/ata-server/tests/ed25519_aws_lc_rs_perilaku.rs`).
+    - [x] Biner tes `ata-core` (`uji_runtime_android_4p2`) yang menggabungkan `SQLCipher` + `aws-lc-rs` + `Ed25519` dalam satu proses lulus di emulator Android `x86_64` CI (**PR #90** — run `52660313545`, `1 passed; 0 failed`).
   - **b. Belum ada kode:**
-    - [ ] Jalur HP hanya boleh memakai `enkripsi_nominal_rupiah_terverifikasi` — saat ini fungsi tanpa verifikasi (`enkripsi_nominal_rupiah` di `crates/ata-core/src/enkripsi_offline.rs:330`) masih `pub`.
-    - [ ] Pemeriksaan `verify_strict` / verifikasi Ed25519 di sisi `ata-server` (`aws-lc-rs`, sisa catatan `BUG-0065`).
-    - *(Dipindahkan agar tidak melingkar: alur transaksi HP & dekripsi server ke `4E.1`/`4G.1`, `SesiPemilik` ke `4F.2`, `jumlah_hp_belum_rotasi` ke `4M.2`, autentikasi perangkat ke `5.4c`, `BUG-0066` & uji TLS/enroll ke `5.5`, latensi `< 20 ms` ke `5.6`.)*
+    - *(Tidak ada sisa kode di lingkup `4P.2`; butir melingkar sudah dipindah ke `4E.1`/`4G.1`/`4F.2`/`4M.2`/`5.4c`/`5.5`/`5.6`.)*
   - **c. Belum diuji di HP/emulator asli:**
-    - [ ] Uji jalan runtime `aws-lc-rs 1.20.0` + SQLCipher OpenSSL (`ADR-0009`) di HP/emulator Android asli (pastikan tidak ada bentrok simbol saat runtime) — *cara uji:* pasang APK debug ARM64 di HP/emulator asli, buka DB terenkripsi, lalu jalankan operasi enkripsi & verifikasi kunci.
+    - [ ] Uji jalan runtime `aws-lc-rs 1.20.0` + SQLCipher OpenSSL (`ADR-0009`) dengan **`libata_ffi.so` dimuat di dalam proses aplikasi Android** (tetap `[ ]` sampai tes instrumentasi Pilihan B lulus dan di-merge; uji **ARM64 di HP asli** tetap wajib di `5.5`).
   - **Ketergantungan:** `4P.1`.
   - **Status RFC/ADR:** `RFC-0022` **Disetujui**; `ADR-0042` (Disetujui); `ADR-0044` (Disetujui).
 
