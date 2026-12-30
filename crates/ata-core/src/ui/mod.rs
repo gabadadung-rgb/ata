@@ -587,6 +587,17 @@ impl MesinKasir {
         f(&mut dalam.db)
     }
 
+    /// Menetapkan `cart_id` sebagai keranjang aktif pada state `MesinKasir`.
+    pub fn pilih_keranjang_aktif(&self, cart_id: [u8; PANJANG_ID]) -> Result<(), UiError> {
+        let mut dalam = self
+            .inti
+            .dalam
+            .lock()
+            .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
+        dalam.active_cart_id = Some(cart_id);
+        Ok(())
+    }
+
     /// Mendaftarkan pengamat perubahan `ViewState` dan mengembalikan ID langganan.
     #[must_use]
     pub fn subscribe(&self, observer: Arc<dyn PengamatState>) -> u64 {

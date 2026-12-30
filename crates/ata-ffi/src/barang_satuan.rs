@@ -1,0 +1,342 @@
+//! Jembatan UniFFI untuk tambah barang, daftar satuan, dan jual per satuan/nominal (`4C.1 PR-4d`).
+//!
+//! Seluruh aturan uang, satuan, dan transaksi tetap berada di `ata-core`; modul ini
+//! hanya meneruskan masukan dari Android dan mengembalikan kesalahan yang jelas.
+
+use crate::{FfiMesinKasir, FfiUiError, FfiUiErrorCode, FfiViewState, peta_error, peta_view_state};
+use ata_core::buat_barang::{InputSimpanBarangBaru, simpan_barang_baru};
+use ata_core::hitung_satuan::{SatuanBarang, hitung_beli_per_nominal};
+use ata_core::penjualan::{InputTambahBarangSatuan, tambah_barang_satuan};
+use ata_core::perintah::{PANJANG_ID, ProductCreateBody, ProductUnitDraft};
+use ata_core::uang::Rupiah;
+
+/// Masukan satu satuan barang dari layar Android.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiSatuanInput {
+    pub unit_id: Vec<u8>,
+    pub unit_name: String,
+    pub conversion_milli: i64,
+    pub barcode: Option<String>,
+    pub sell_price_rp: Option<i64>,
+    pub is_base: bool,
+    pub active: bool,
+    pub allow_fraction: bool,
+}
+
+/// Masukan pembuatan barang baru beserta satuannya (`PRODUCT_CREATE = 23`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiBarangBaruInput {
+    pub command_id: Vec<u8>,
+    pub actor_user_id: Vec<u8>,
+    pub product_id: Vec<u8>,
+    pub sku: String,
+    pub name: String,
+    pub barcodes: Vec<String>,
+    pub ownership_kind: String,
+    pub primary_location: String,
+    pub backup_location: String,
+    pub track_expiry: bool,
+    pub expiry_alert_days: Option<i32>,
+    pub max_shrink_bps: Option<i32>,
+    pub min_stock_milli: i64,
+    pub occurred_at_ms: i64,
+    pub business_date: u32,
+    pub catalog_version: u64,
+    pub units: Vec<FfiSatuanInput>,
+}
+
+/// Data satu satuan barang untuk ditampilkan di layar Android.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiSatuanView {
+    pub unit_id: Vec<u8>,
+    pub unit_name: String,
+    pub conversion_milli: i64,
+    pub barcode: Option<String>,
+    pub sell_price_rp: Option<i64>,
+    pub is_base: bool,
+    pub active: bool,
+    pub allow_fraction: bool,
+}
+
+/// Ringkasan barang beserta seluruh satuannya dari SQLite lokal.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiBarangDenganSatuanView {
+    pub product_id: Vec<u8>,
+    pub sku: String,
+    pub name: String,
+    pub active: bool,
+    pub ownership_kind: String,
+    pub primary_location: String,
+    pub backup_location: String,
+    pub track_expiry: bool,
+    pub expiry_alert_days: i32,
+    pub units: Vec<FfiSatuanView>,
+}
+
+/// Masukan tambah baris penjualan bersatuan atau beli per nominal (`format v2`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiTambahBarisSatuanInput {
+    pub cart_id: Vec<u8>,
+    pub expected_revision: i64,
+    pub product_id: Vec<u8>,
+    pub unit_id: Vec<u8>,
+    pub unit_name: String,
+    pub conversion_milli: i64,
+    pub qty_milli: i64,
+    pub unit_price: i64,
+    pub locked_subtotal_rp: Option<i64>,
+}
+
+/// Hasil hitung pembelian per nominal rupiah dari `ata-core`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct FfiHasilHitungNominal {
+    pub qty_milli: i64,
+    pub subtotal_terkunci_rp: i64,
+}
+
+fn ke_id_16(bytes: &[u8], nama: &str) -> Result<[u8; PANJANG_ID], FfiUiError> {
+    <[u8; PANJANG_ID]>::try_from(bytes).map_err(|_| {
+        FfiUiError::dari(
+            FfiUiErrorCode::InvalidInput,
+            Some(format!("{nama}_bukan_16_byte")),
+        )
+    })
+}
+
+fn err_db(pesan: impl ToString) -> FfiUiError {
+    FfiUiError::dari(FfiUiErrorCode::DbError, Some(pesan.to_string()))
+}
+
+fn err_input(pesan: impl ToString) -> FfiUiError {
+    FfiUiError::dari(FfiUiErrorCode::InvalidInput, Some(pesan.to_string()))
+}
+
+/// Menghitung jumlah barang (`qty_milli`) untuk pembelian per nominal rupiah
+/// memakai aturan pembulatan resmi `ata-core` (`ADR-0043`).
+#[uniffi::export]
+pub fn hitung_beli_nominal_ffi(
+    nominal_rp: i64,
+    harga_per_satuan_rp: i64,
+    unit_name: String,
+    conversion_milli: i64,
+    allow_fraction: bool,
+) -> Result<FfiHasilHitungNominal, FfiUiError> {
+    let satuan = SatuanBarang {
+        unit_name,
+        conversion_milli,
+        sell_price_rp: Some(Rupiah::dari_i64(harga_per_satuan_rp)),
+        is_base: conversion_milli == 1_000,
+        allow_fraction,
+    };
+    let hasil = hitung_beli_per_nominal(
+        Rupiah::dari_i64(nominal_rp),
+        Rupiah::dari_i64(harga_per_satuan_rp),
+        &satuan,
+    )
+    .map_err(err_input)?;
+
+    Ok(FfiHasilHitungNominal {
+        qty_milli: hasil.qty_milli.nilai(),
+        subtotal_terkunci_rp: hasil.subtotal_terkunci_rp.nilai(),
+    })
+}
+
+#[uniffi::export]
+impl FfiMesinKasir {
+    /// Menyimpan barang baru, satuan, dan perintah `PRODUCT_CREATE = 23` dalam satu transaksi.
+    pub fn simpan_barang_baru(&self, input: FfiBarangBaruInput) -> Result<Vec<u8>, FfiUiError> {
+        let command_id = ke_id_16(&input.command_id, "command_id")?;
+        let actor_user_id = ke_id_16(&input.actor_user_id, "actor_user_id")?;
+        let _ = ke_id_16(&input.product_id, "product_id")?;
+
+        let req = InputSimpanBarangBaru {
+            command_id,
+            actor_user_id,
+            occurred_at_ms: input.occurred_at_ms,
+            business_date: input.business_date,
+            catalog_version: input.catalog_version,
+            body: ProductCreateBody {
+                product_id: input.product_id,
+                sku: input.sku,
+                name: input.name,
+                active: true,
+                barcodes: input.barcodes,
+                ownership_kind: input.ownership_kind,
+                primary_location: input.primary_location,
+                backup_location: input.backup_location,
+                track_expiry: input.track_expiry,
+                expiry_alert_days: input.expiry_alert_days,
+                max_shrink_bps: input.max_shrink_bps,
+                min_stock_milli: input.min_stock_milli,
+                units: input
+                    .units
+                    .into_iter()
+                    .map(|u| ProductUnitDraft {
+                        unit_id: u.unit_id,
+                        unit_name: u.unit_name,
+                        conversion_milli: u.conversion_milli,
+                        barcode: u.barcode,
+                        sell_price_rp: u.sell_price_rp,
+                        is_base: u.is_base,
+                        active: u.active,
+                        allow_fraction: u.allow_fraction,
+                    })
+                    .collect(),
+            },
+        };
+
+        let hasil = self
+            .mesin
+            .dengan_db(|db| Ok(simpan_barang_baru(db, &req).map_err(err_input)))
+            .map_err(peta_error)??;
+        Ok(hasil.product_id.to_vec())
+    }
+
+    /// Membaca daftar seluruh barang beserta satuannya dari database lokal.
+    pub fn daftar_barang_dengan_satuan(
+        &self,
+    ) -> Result<Vec<FfiBarangDenganSatuanView>, FfiUiError> {
+        self.mesin
+            .dengan_db(|db| {
+                let mut stmt = match db.conn().prepare(
+                    "SELECT product_id, sku, name, active, ownership_kind,
+                            primary_location, backup_location, track_expiry, expiry_alert_days
+                     FROM product
+                     ORDER BY name ASC",
+                ) {
+                    Ok(s) => s,
+                    Err(e) => return Ok(Err(err_db(e))),
+                };
+
+                let produk_rows = match stmt.query_map([], |r| {
+                    Ok((
+                        r.get::<_, Vec<u8>>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, i64>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, String>(5)?,
+                        r.get::<_, String>(6)?,
+                        r.get::<_, i64>(7)?,
+                        r.get::<_, i64>(8)?,
+                    ))
+                }) {
+                    Ok(it) => it,
+                    Err(e) => return Ok(Err(err_db(e))),
+                };
+
+                let mut hasil = Vec::new();
+                for row in produk_rows {
+                    let (
+                        pid,
+                        sku,
+                        name,
+                        active,
+                        ownership_kind,
+                        primary_location,
+                        backup_location,
+                        track_expiry,
+                        expiry_alert_days,
+                    ) = match row {
+                        Ok(r) => r,
+                        Err(e) => return Ok(Err(err_db(e))),
+                    };
+
+                    let mut ustmt = match db.conn().prepare(
+                        "SELECT unit_id, unit_name, conversion_milli, barcode, sell_price_rp,
+                                is_base, active, allow_fraction
+                         FROM product_unit
+                         WHERE product_id = ?1
+                         ORDER BY is_base DESC, conversion_milli ASC",
+                    ) {
+                        Ok(s) => s,
+                        Err(e) => return Ok(Err(err_db(e))),
+                    };
+                    let unit_rows = match ustmt.query_map([pid.as_slice()], |r| {
+                        Ok(FfiSatuanView {
+                            unit_id: r.get(0)?,
+                            unit_name: r.get(1)?,
+                            conversion_milli: r.get(2)?,
+                            barcode: r.get(3)?,
+                            sell_price_rp: r.get(4)?,
+                            is_base: r.get::<_, i64>(5)? != 0,
+                            active: r.get::<_, i64>(6)? != 0,
+                            allow_fraction: r.get::<_, i64>(7)? != 0,
+                        })
+                    }) {
+                        Ok(it) => it,
+                        Err(e) => return Ok(Err(err_db(e))),
+                    };
+                    let mut units = Vec::new();
+                    for u in unit_rows {
+                        match u {
+                            Ok(v) => units.push(v),
+                            Err(e) => return Ok(Err(err_db(e))),
+                        }
+                    }
+                    hasil.push(FfiBarangDenganSatuanView {
+                        product_id: pid,
+                        sku,
+                        name,
+                        active: active != 0,
+                        ownership_kind,
+                        primary_location,
+                        backup_location,
+                        track_expiry: track_expiry != 0,
+                        expiry_alert_days: i32::try_from(expiry_alert_days).unwrap_or(30),
+                        units,
+                    });
+                }
+                Ok(Ok(hasil))
+            })
+            .map_err(peta_error)?
+    }
+
+    /// Menambah baris jual bersatuan atau beli per nominal (`format v2`) ke keranjang aktif.
+    pub fn tambah_baris_jual_satuan(
+        &self,
+        input: FfiTambahBarisSatuanInput,
+    ) -> Result<FfiViewState, FfiUiError> {
+        let req = InputTambahBarangSatuan {
+            cart_id: ke_id_16(&input.cart_id, "cart_id")?,
+            expected_revision: input.expected_revision,
+            product_id: ke_id_16(&input.product_id, "product_id")?,
+            unit_id: ke_id_16(&input.unit_id, "unit_id")?,
+            unit_name: input.unit_name,
+            conversion_milli: input.conversion_milli,
+            qty_milli: input.qty_milli,
+            unit_price: input.unit_price,
+            locked_subtotal_rp: input.locked_subtotal_rp,
+        };
+        self.mesin
+            .dengan_db(|db| Ok(tambah_barang_satuan(db, &req).map_err(err_input)))
+            .map_err(peta_error)??;
+        self.mesin
+            .state_saat_ini()
+            .map(peta_view_state)
+            .map_err(peta_error)
+    }
+
+    /// Membuka keranjang baru agar baris barang bersatuan/nominal dapat ditambahkan langsung.
+    pub fn buat_keranjang_satuan(
+        &self,
+        cart_id: Vec<u8>,
+        sale_id: Vec<u8>,
+    ) -> Result<FfiViewState, FfiUiError> {
+        let cart_id_arr = ke_id_16(&cart_id, "cart_id")?;
+        let req = ata_core::penjualan::InputBuatKeranjang {
+            cart_id: cart_id_arr,
+            sale_id: ke_id_16(&sale_id, "sale_id")?,
+        };
+        self.mesin
+            .dengan_db(|db| Ok(ata_core::penjualan::buat_keranjang(db, &req).map_err(err_input)))
+            .map_err(peta_error)??;
+        self.mesin
+            .pilih_keranjang_aktif(cart_id_arr)
+            .map_err(peta_error)?;
+        self.mesin
+            .state_saat_ini()
+            .map(peta_view_state)
+            .map_err(peta_error)
+    }
+}
