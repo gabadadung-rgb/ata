@@ -195,8 +195,8 @@ class KlienSinkronHttpsTrustAnchorTest {
         val balasanAda = buatKlien().daftarPerangkat(
             tenantId = tenantUuid,
             enrollmentCode = "0123456789abcdef0123456789abcdef",
-            publicKeyHex = "a".repeat(64),
-            signatureHex = "b".repeat(128),
+            publicKey = ByteArray(32) { 0x11 },
+            proofSignature = ByteArray(64) { 0x22 },
         )
         assertArrayEquals(verifyKeyAsli, balasanAda.verifyKeyEd25519)
 
@@ -210,8 +210,8 @@ class KlienSinkronHttpsTrustAnchorTest {
         val balasanKosong = buatKlien().daftarPerangkat(
             tenantId = tenantUuid,
             enrollmentCode = "0123456789abcdef0123456789abcdef",
-            publicKeyHex = "a".repeat(64),
-            signatureHex = "b".repeat(128),
+            publicKey = ByteArray(32) { 0x11 },
+            proofSignature = ByteArray(64) { 0x22 },
         )
         assertNull(balasanKosong.verifyKeyEd25519)
     }
