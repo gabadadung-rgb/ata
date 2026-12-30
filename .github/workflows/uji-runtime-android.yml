@@ -1,0 +1,156 @@
+name: Uji Runtime Android (Emulator x86_64)
+
+on:
+  schedule:
+    # 20:00 UTC = 03:00 WIB setiap Minggu malam.
+    - cron: "0 20 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  uji-runtime-x86_64:
+    name: Uji SQLCipher + aws-lc-rs + Ed25519 di emulator Android x86_64
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Ambil kode sumber
+        uses: actions/checkout@v7
+
+      - name: Pasang Rust stable dengan target Android x86_64
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android
+
+      - name: Pasang protobuf-compiler (protoc)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq protobuf-compiler
+          protoc --version
+
+      - name: Gunakan cache build Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: android-x86_64-runtime
+
+      - name: Siapkan Android SDK, NDK, dan emulator x86_64 resmi (tanpa Action pihak ketiga)
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
+
+          NDK_DIR="$(find "${SDK_ROOT}/ndk" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [[ -z "$NDK_DIR" ]]; then
+            echo "ERROR: Android NDK tidak ditemukan di ${SDK_ROOT}/ndk" >&2
+            exit 1
+          fi
+          echo "ANDROID_NDK_HOME=${NDK_DIR}" >> "$GITHUB_ENV"
+          echo "Memakai ANDROID_NDK_HOME=${NDK_DIR}"
+
+          SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$SDKMANAGER" ]]; then
+            SDKMANAGER="$(find "${SDK_ROOT}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+          fi
+          if [[ -z "$SDKMANAGER" || ! -x "$SDKMANAGER" ]]; then
+            echo "ERROR: sdkmanager tidak ditemukan di ${SDK_ROOT}" >&2
+            exit 1
+          fi
+
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" --install \
+            "platform-tools" \
+            "emulator" \
+            "system-images;android-34;google_apis;x86_64"
+
+      - name: Bangun biner tes ata-core untuk x86_64-linux-android
+        run: |
+          set -euo pipefail
+          PREBUILT="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_x86_64_linux_android="${PREBUILT}/x86_64-linux-android26-clang"
+          export CXX_x86_64_linux_android="${PREBUILT}/x86_64-linux-android26-clang++"
+          export AR_x86_64_linux_android="${PREBUILT}/llvm-ar"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="${PREBUILT}/x86_64-linux-android26-clang"
+          export RANLIB_x86_64_linux_android="${PREBUILT}/llvm-ranlib"
+
+          cargo test \
+            --locked \
+            -p ata-core \
+            --target x86_64-linux-android \
+            --test uji_runtime_android_4p2 \
+            --no-run
+
+          BIN="$(ls -t target/x86_64-linux-android/debug/deps/uji_runtime_android_4p2-* | grep -v '\.d$' | head -n 1)"
+          if [[ -z "$BIN" || ! -f "$BIN" ]]; then
+            echo "ERROR: biner tes tidak ditemukan" >&2
+            exit 1
+          fi
+          echo "TEST_BIN=${BIN}" >> "$GITHUB_ENV"
+          file "$BIN"
+
+      - name: Aktifkan KVM (bila tersedia) dan jalankan tes di emulator x86_64
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME}"
+          AVDMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/avdmanager"
+          if [[ ! -x "$AVDMANAGER" ]]; then
+            AVDMANAGER="$(find "${SDK_ROOT}/cmdline-tools" -name avdmanager -type f | head -n 1)"
+          fi
+          EMULATOR="${SDK_ROOT}/emulator/emulator"
+          ADB="${SDK_ROOT}/platform-tools/adb"
+
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
+          sudo udevadm control --reload-rules || true
+          sudo udevadm trigger --name-match=kvm || true
+          if [[ -e /dev/kvm ]]; then
+            ls -la /dev/kvm
+          else
+            echo "PERINGATAN: /dev/kvm tidak tersedia; emulator tidak dapat dijalankan dengan akselerasi." >&2
+            exit 1
+          fi
+
+          echo "no" | "$AVDMANAGER" create avd \
+            --force \
+            --name ata_uji_x86_64 \
+            --package "system-images;android-34;google_apis;x86_64" \
+            --abi x86_64 \
+            --device pixel_6
+
+          "$EMULATOR" \
+            -avd ata_uji_x86_64 \
+            -no-window \
+            -no-audio \
+            -no-boot-anim \
+            -no-snapshot \
+            -gpu swiftshader_indirect \
+            -memory 2048 \
+            > /tmp/emulator.log 2>&1 &
+          EMU_PID=$!
+          trap 'kill "${EMU_PID}" 2>/dev/null || true' EXIT
+
+          "$ADB" wait-for-device
+          TIMEOUT=300
+          ELAPSED=0
+          while [[ "$("$ADB" shell getprop sys.boot_completed | tr -d '\r')" != "1" ]]; do
+            if (( ELAPSED >= TIMEOUT )); then
+              echo "ERROR: emulator melewati batas waktu boot ${TIMEOUT}s" >&2
+              tail -n 50 /tmp/emulator.log || true
+              exit 1
+            fi
+            sleep 3
+            ELAPSED=$((ELAPSED + 3))
+          done
+          echo "Emulator siap dalam ${ELAPSED}s"
+
+          "$ADB" push "${TEST_BIN}" /data/local/tmp/uji_runtime_android_4p2
+          "$ADB" shell chmod +x /data/local/tmp/uji_runtime_android_4p2
+          "$ADB" shell "ATA_UJI_TMPDIR=/data/local/tmp/ata_uji_4p2 /data/local/tmp/uji_runtime_android_4p2 --nocapture"
+          "$ADB" shell rm -rf /data/local/tmp/ata_uji_4p2 /data/local/tmp/uji_runtime_android_4p2
