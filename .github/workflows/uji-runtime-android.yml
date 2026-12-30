@@ -136,19 +136,39 @@ jobs:
             -no-audio \
             -no-boot-anim \
             -no-snapshot \
+            -no-metrics \
             -gpu swiftshader_indirect \
             -memory 2048 \
             > /tmp/emulator.log 2>&1 &
           EMU_PID=$!
           trap 'kill "${EMU_PID}" 2>/dev/null || true' EXIT
 
-          "$ADB" wait-for-device
-          TIMEOUT=300
+          TIMEOUT=240
           ELAPSED=0
-          while [[ "$("$ADB" shell getprop sys.boot_completed | tr -d '\r')" != "1" ]]; do
+          while ! "$ADB" get-state > /dev/null 2>&1; do
+            if ! kill -0 "${EMU_PID}" 2>/dev/null; then
+              echo "ERROR: proses emulator berhenti lebih awal" >&2
+              tail -n 80 /tmp/emulator.log || true
+              exit 1
+            fi
+            if (( ELAPSED >= TIMEOUT )); then
+              echo "ERROR: adb belum tersambung sesudah ${TIMEOUT}s" >&2
+              tail -n 80 /tmp/emulator.log || true
+              exit 1
+            fi
+            sleep 3
+            ELAPSED=$((ELAPSED + 3))
+          done
+
+          while [[ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" != "1" ]]; do
+            if ! kill -0 "${EMU_PID}" 2>/dev/null; then
+              echo "ERROR: proses emulator berhenti saat boot" >&2
+              tail -n 80 /tmp/emulator.log || true
+              exit 1
+            fi
             if (( ELAPSED >= TIMEOUT )); then
               echo "ERROR: emulator melewati batas waktu boot ${TIMEOUT}s" >&2
-              tail -n 50 /tmp/emulator.log || true
+              tail -n 80 /tmp/emulator.log || true
               exit 1
             fi
             sleep 3
