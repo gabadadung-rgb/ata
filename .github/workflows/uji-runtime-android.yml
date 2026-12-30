@@ -94,7 +94,7 @@ jobs:
             --test uji_runtime_android_4p2 \
             --no-run
 
-          BIN="$(ls -t target/x86_64-linux-android/debug/deps/uji_runtime_android_4p2-* | grep -v '\.d$' | head -n 1)"
+          BIN="$(find target/x86_64-linux-android/debug -type f -name 'uji_runtime_android_4p2-*' ! -name '*.d' -executable | head -n 1)"
           if [[ -z "$BIN" || ! -f "$BIN" ]]; then
             echo "ERROR: biner tes tidak ditemukan" >&2
             exit 1
