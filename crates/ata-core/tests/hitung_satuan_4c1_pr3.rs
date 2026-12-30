@@ -186,3 +186,48 @@ fn harga_nol_negatif_dan_qty_milli_nol_ditolak() {
     );
     assert!(hitung_beli_per_nominal(Rupiah::dari_i64(0), Rupiah::dari_i64(18_000), &kg).is_err());
 }
+
+#[test]
+fn nol_koma_dua_lima_kg_menghitung_total_dan_stok_tepat() {
+    let kg = satuan_timbangan("Kg", Some(18_000));
+
+    // 0,25 kg x Rp 18.000/kg = Rp 4.500, pengurangan stok dasar = 250 milli (250 gram).
+    let hasil =
+        hitung_baris_satuan(JumlahMilli::dari_i64(250), &kg, Rupiah::dari_i64(18_000)).unwrap();
+    assert_eq!(hasil.subtotal_rp, Rupiah::dari_i64(4_500));
+    assert_eq!(hasil.harga_satuan_rp, Rupiah::dari_i64(18_000));
+    assert_eq!(hasil.jumlah_dasar_milli, JumlahMilli::dari_i64(250));
+
+    // 0,25 kg x Rp 3.333/kg = 833,25 -> Rp 833.
+    let kg_3333 = satuan_timbangan("Kg", Some(3_333));
+    let h_bawah = hitung_baris_satuan(
+        JumlahMilli::dari_i64(250),
+        &kg_3333,
+        Rupiah::dari_i64(3_333),
+    )
+    .unwrap();
+    assert_eq!(h_bawah.subtotal_rp, Rupiah::dari_i64(833));
+
+    // 0,25 kg x Rp 3.334/kg = 833,5 -> setengah menjauh dari nol = Rp 834.
+    let kg_3334 = satuan_timbangan("Kg", Some(3_334));
+    let h_atas = hitung_baris_satuan(
+        JumlahMilli::dari_i64(250),
+        &kg_3334,
+        Rupiah::dari_i64(3_334),
+    )
+    .unwrap();
+    assert_eq!(h_atas.subtotal_rp, Rupiah::dari_i64(834));
+
+    // Barang bijian tetap menolak jumlah 0,25.
+    let pcs = SatuanBarang {
+        unit_name: "Pcs".to_owned(),
+        conversion_milli: 1_000,
+        sell_price_rp: Some(Rupiah::dari_i64(4_000)),
+        is_base: true,
+        allow_fraction: false,
+    };
+    assert!(matches!(
+        hitung_baris_satuan(JumlahMilli::dari_i64(250), &pcs, Rupiah::dari_i64(4_000)),
+        Err(ErrorSatuan::PecahanTidakDiizinkan { nilai: 250, .. })
+    ));
+}
