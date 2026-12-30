@@ -69,9 +69,9 @@ pub fn format_qty_milli(qty_milli: i64) -> String {
 /// Mengonversi isi satuan bilangan bulat dari isian pemilik ke skala perseribu (`milli`).
 pub fn konversi_isi_utuh_ke_milli(isi_utuh: i64) -> Result<i64, ErrorPenjualan> {
     if isi_utuh <= 0 {
-        return Err(ErrorPenjualan::DataRusak(format!(
-            "isi satuan wajib > 0 (diterima {isi_utuh})"
-        )));
+        return Err(ErrorPenjualan::JumlahTidakPositif {
+            keterangan: format!("isi satuan wajib > 0 (diterima {isi_utuh})"),
+        });
     }
     isi_utuh
         .checked_mul(SKALA_MILLI)
@@ -111,9 +111,7 @@ pub fn baca_satuan_dan_harga_conn(
     let Some((unit_name, conversion_milli, sell_price_rp, unit_aktif, allow_fraction_i64)) =
         unit_row
     else {
-        return Err(ErrorPenjualan::DataRusak(
-            "satuan tidak ditemukan untuk barang tersebut".to_owned(),
-        ));
+        return Err(ErrorPenjualan::SatuanTidakCocok);
     };
     if unit_aktif == 0 {
         return Err(ErrorPenjualan::SatuanNonaktif { unit_name });
@@ -173,15 +171,14 @@ pub fn hitung_baris_jual_satuan(
     let (qty_milli, locked_subtotal_rp, line_total) = match (qty_milli_opt, nominal_terkunci_opt) {
         (None, Some(nom)) => {
             if nom <= 0 {
-                return Err(ErrorPenjualan::DataRusak(format!(
-                    "nominal_terkunci_rp wajib > 0 (diterima {nom})"
-                )));
+                return Err(ErrorPenjualan::JumlahTidakPositif {
+                    keterangan: format!("nominal_terkunci_rp wajib > 0 (diterima {nom})"),
+                });
             }
             if !satuan.allow_fraction {
-                return Err(ErrorPenjualan::DataRusak(format!(
-                    "satuan '{}' tidak boleh dijual per nominal rupiah",
-                    satuan.unit_name
-                )));
+                return Err(ErrorPenjualan::NominalTidakDiizinkan {
+                    unit_name: satuan.unit_name.clone(),
+                });
             }
             let pembilang = i128::from(nom)
                 .checked_mul(i128::from(SKALA_MILLI))
@@ -201,10 +198,9 @@ pub fn hitung_baris_jual_satuan(
                 }));
             }
             if !satuan.allow_fraction && qty % SKALA_MILLI != 0 {
-                return Err(ErrorPenjualan::DataRusak(format!(
-                    "satuan '{}' tidak boleh dijual pecahan",
-                    satuan.unit_name
-                )));
+                return Err(ErrorPenjualan::PecahanTidakDiizinkan {
+                    unit_name: satuan.unit_name.clone(),
+                });
             }
             let total = hitung_nilai_baris(
                 JumlahMilli::dari_i64(qty),

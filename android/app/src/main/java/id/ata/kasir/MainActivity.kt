@@ -62,6 +62,7 @@ import androidx.lifecycle.ViewModelProvider
 import kotlinx.coroutines.launch
 import uniffi.ata_ffi.FfiPeran
 import uniffi.ata_ffi.FfiScreen
+import uniffi.ata_ffi.FfiUiErrorCode
 import uniffi.ata_ffi.FfiUserSummary
 import uniffi.ata_ffi.FfiViewState
 import uniffi.ata_ffi.versiCore
@@ -430,7 +431,7 @@ class MainActivity : ComponentActivity() {
                             }
                             val pesanErrorTampil = if (layarPr4b == "pesan_gagal" && adalahDebug) {
                                 PengaturBarangSatuan.terjemahkanErrorSatuan(
-                                    "isi satuan 'Karung 25kg' berubah dari 25000 menjadi 20000 milli",
+                                    FfiUiErrorCode.UNIT_CONVERSION_CHANGED,
                                 )
                             } else {
                                 pesanGagalPr4b

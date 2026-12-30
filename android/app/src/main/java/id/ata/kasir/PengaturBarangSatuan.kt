@@ -3,6 +3,7 @@ package id.ata.kasir
 import java.nio.ByteBuffer
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import uniffi.ata_ffi.FfiUiErrorCode
 
 /**
  * Penjaga aturan sederhana di sisi Android untuk layar Barang & Satuan (PR-4e).
@@ -43,35 +44,50 @@ object PengaturBarangSatuan {
         }
     }
 
-    /** Menerjemahkan error satuan/keranjang menjadi pesan awam yang memberi solusi. */
-    fun terjemahkanErrorSatuan(detail: String?): String {
-        val teks = detail.orEmpty().lowercase()
-        return when {
-            teks.contains("sudah tidak aktif") || teks.contains("nonaktif") ->
+    /** Menerjemahkan error satuan/keranjang menjadi pesan awam berdasarkan kode tetap dari Rust. */
+    fun terjemahkanErrorSatuan(
+        code: FfiUiErrorCode,
+        detail: String? = null,
+    ): String =
+        when (code) {
+            FfiUiErrorCode.UNIT_INACTIVE ->
                 "Satuan barang ini sudah tidak aktif. Hapus baris ini dari keranjang atau pilih satuan lain yang masih aktif agar keranjang tidak macet."
 
-            teks.contains("berubah dari") || teks.contains("isi satuan") ->
+            FfiUiErrorCode.UNIT_CONVERSION_CHANGED ->
                 "Isi satuan ini sudah berubah sejak keranjang ditahan. Hapus baris lama ini lalu tambahkan ulang dengan satuan terbaru agar stok dan total tetap benar."
 
-            teks.contains("tidak ditemukan untuk barang") ->
+            FfiUiErrorCode.UNIT_PRODUCT_MISMATCH ->
                 "Satuan ini tidak cocok dengan barang yang dipilih. Silakan pilih ulang satuan dari daftar."
 
-            teks.contains("tidak boleh dijual per nominal") ->
+            FfiUiErrorCode.UNIT_NOMINAL_NOT_ALLOWED ->
                 "Barang ini hanya bisa dijual utuh. Pilih cara jual Utuh."
 
-            teks.contains("tidak boleh dijual pecahan") ->
+            FfiUiErrorCode.UNIT_FRACTION_NOT_ALLOWED ->
                 "Barang ini tidak boleh dijual pecahan. Masukkan jumlah bulat saja."
 
-            teks.contains("harga_beli") || teks.contains("harga_setor") ->
+            FfiUiErrorCode.FORBIDDEN_COST_FIELD ->
                 "Kolom harga beli atau harga setor tidak boleh dimasukkan di layar ini."
 
-            teks.contains("wajib > 0") || teks.contains("harus positif") ->
+            FfiUiErrorCode.NON_POSITIVE_AMOUNT ->
                 "Angka jumlah atau nominal harus lebih dari 0."
+
+            FfiUiErrorCode.INVALID_INPUT ->
+                if (!detail.isNullOrBlank()) {
+                    detail
+                } else {
+                    "Masukan tidak valid. Periksa kembali isian Anda lalu coba lagi."
+                }
+
+            FfiUiErrorCode.DB_ERROR ->
+                "Penyimpanan lokal bermasalah. Data Anda tidak diubah."
 
             else ->
                 "Belum bisa menyimpan perubahan barang atau satuan. Periksa kembali isian Anda lalu coba lagi."
         }
-    }
+
+    /** Pesan gagal umum untuk kesalahan tak terduga non-FFI tanpa menampilkan teks mentah sistem. */
+    fun pesanGagalUmumSatuan(): String =
+        "Belum bisa menyimpan perubahan barang atau satuan. Periksa kembali isian Anda lalu coba lagi."
 
     /** Mengubah UUID menjadi tepat 16 byte untuk `ata-ffi`. */
     fun uuidKe16Byte(uuid: UUID = UUID.randomUUID()): ByteArray {
