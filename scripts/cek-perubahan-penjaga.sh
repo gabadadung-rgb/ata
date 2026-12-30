@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
 # Membandingkan perubahan branch saat ini terhadap basis main (ATA_MIGRATION_BASE / origin/main):
-# 1. Daftar utang scripts/thin-ui-utang.txt TIDAK BOLEH bertambah baris aturannya.
+# 1. Daftar utang scripts/thin-ui-utang.txt TIDAK BOLEH bertambah baris aturannya
+#    (berlaku di SEMUA event: pull_request, push, main, dan lokal).
 # 2. Perubahan pada file penjaga, daftar utang, gate.sh, AGENTS.md, atau workflow CI
 #    wajib ditandai persetujuan pemilik (label PR: disetujui-pemilik-penjaga).
+#    - Pada event pull_request: WAJIB aktif (memblokir merge).
+#    - Pada event push non-main: label PR tidak tersedia pada payload push sehingga
+#      pengecekan label dijalankan di event pull_request (bukan dilonggarkan).
+#    - Pada event push ke main (setelah merge): diff terhadap main kosong -> lulus.
+#    - Pada lokal (ATA_EVENT_NAME kosong): tetap menolak tanpa persetujuan.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -21,9 +27,17 @@ if [[ -z "$BASIS" ]]; then
 fi
 
 FILE_UTANG="scripts/thin-ui-utang.txt"
+EVENT_NAME="${ATA_EVENT_NAME:-}"
+REF_NAME="${ATA_REF_NAME:-}"
+PR_ACTION="${ATA_PR_ACTION:-}"
 LABEL_SETUJU="${ATA_PENJAGA_DISETUJUI:-false}"
 
-# 1) Daftar utang tidak boleh bertambah jika sudah ada di basis.
+# Pada commit baru (synchronize), label lama TIDAK BOLEH otomatis berlaku.
+if [[ "$PR_ACTION" == "synchronize" ]]; then
+  LABEL_SETUJU="false"
+fi
+
+# 1) Daftar utang tidak boleh bertambah jika sudah ada di basis (SEMUA event).
 if git cat-file -e "${BASIS}:${FILE_UTANG}" 2>/dev/null; then
   if [[ -f "$FILE_UTANG" ]]; then
     utang_lama="$(git show "${BASIS}:${FILE_UTANG}" | grep -E '^THIN-UI-' | sort -u || true)"
@@ -39,6 +53,11 @@ if git cat-file -e "${BASIS}:${FILE_UTANG}" 2>/dev/null; then
 fi
 
 # 2) File yang dilindungi tidak boleh diubah tanpa label persetujuan pemilik.
+if [[ "$EVENT_NAME" == "push" && "$REF_NAME" != "main" ]]; then
+  echo "OK: event push pada branch fitur (${REF_NAME}) — pengecekan label PR dijalankan pada event pull_request."
+  exit 0
+fi
+
 daftar_berubah="$(git diff --name-only "$BASIS" HEAD -- \
   scripts/cek-thin-ui.sh \
   scripts/uji-cek-thin-ui.sh \
@@ -51,7 +70,10 @@ daftar_berubah="$(git diff --name-only "$BASIS" HEAD -- \
 if [[ -n "$daftar_berubah" && "$LABEL_SETUJU" != "true" ]]; then
   echo "GAGAL: berkas penjaga / gate / workflow / AGENTS.md berubah tanpa persetujuan pemilik:" >&2
   printf '%s\n' "$daftar_berubah" >&2
-  echo "Pemilik perlu meninjau lalu menambahkan label PR 'disetujui-pemilik-penjaga' bila menyetujui." >&2
+  if [[ "$PR_ACTION" == "synchronize" ]]; then
+    echo "Alasan: ada commit baru (synchronize), sehingga label persetujuan lama tidak berlaku lagi." >&2
+  fi
+  echo "Pemilik perlu meninjau commit terbaru lalu memasang label PR 'disetujui-pemilik-penjaga' bila menyetujui." >&2
   exit 1
 fi
 
