@@ -58,6 +58,7 @@ fn ubah_produk(seq: i64, id: [u8; 16], sku: &str, name: &str, active: bool) -> D
             sku: sku.to_owned(),
             name: name.to_owned(),
             active,
+            ..Default::default()
         })),
     }
 }

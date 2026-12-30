@@ -389,28 +389,61 @@ impl StorePg {
         .await
         .map_err(|e| ErrorDownlink::Database(format!("gagal mengatur app.tenant_id: {e}")))?;
 
-        // 0) Guard kompatibilitas HP lama (RFC-0021 2.1, ADR-0044):
-        //    Balas 409 UPDATE_REQUIRED HANYA jika (max_entity_tag kosong atau < 16)
-        //    DAN tenant sudah memiliki minimal satu baris entity_type = 'server_enc_key'.
-        if max_entity_tag.is_none_or(|t| t < crate::downlink::TAG_SERVER_ENC_KEY) {
+        // 0) Guard kompatibilitas HP lama (RFC-0021 2.1, ADR-0044, 4C.1 PR-2 Pilihan A):
+        //    Balas 409 UPDATE_REQUIRED HANYA jika HP belum mendukung entity_type atau
+        //    kolom baru product (5-11) yang sudah ada di sync_change_log tenant ini:
+        //      - server_enc_key butuh max_entity_tag >= 16
+        //      - product_unit   butuh max_entity_tag >= 17
+        //      - store_setting  butuh max_entity_tag >= 18
+        //      - product dengan salah satu kolom 5-11 butuh max_entity_tag >= 18
+        //    HP baru tidak pernah ditolak; HP lama di tenant yang belum punya data baru tetap 200 OK.
+        let tag_hp = max_entity_tag.unwrap_or(0);
+        if tag_hp < crate::downlink::TAG_STORE_SETTING {
+            let mut perlu_cek: Vec<&'static str> = Vec::new();
+            if tag_hp < crate::downlink::TAG_SERVER_ENC_KEY {
+                perlu_cek.push("server_enc_key");
+            }
+            if tag_hp < crate::downlink::TAG_PRODUCT_UNIT {
+                perlu_cek.push("product_unit");
+            }
+            if tag_hp < crate::downlink::TAG_STORE_SETTING {
+                perlu_cek.push("store_setting");
+            }
             let ada_row = tx
                 .query_one(
                     "SELECT EXISTS ( \
                        SELECT 1 FROM sync_change_log \
-                       WHERE tenant_id = $1 AND entity_type = 'server_enc_key' \
+                       WHERE tenant_id = $1 \
+                         AND ( \
+                           entity_type = ANY($2) \
+                           OR ( \
+                             entity_type = 'product' \
+                             AND payload ?| ARRAY[ \
+                               'ownership_kind', \
+                               'primary_location', \
+                               'backup_location', \
+                               'track_expiry', \
+                               'expiry_alert_days', \
+                               'max_shrink_bps', \
+                               'min_stock_milli' \
+                             ] \
+                           ) \
+                         ) \
                      ) AS ada",
-                    &[&tenant_id],
+                    &[&tenant_id, &perlu_cek],
                 )
                 .await
                 .map_err(|e| {
-                    ErrorDownlink::Database(format!("gagal memeriksa baris server_enc_key: {e}"))
+                    ErrorDownlink::Database(format!(
+                        "gagal memeriksa kompatibilitas entity_type/product: {e}"
+                    ))
                 })?;
-            let ada_kunci: bool = ada_row
+            let ada_entitas_baru: bool = ada_row
                 .try_get("ada")
                 .map_err(|e| ErrorDownlink::Database(format!("kolom ada tidak terbaca: {e}")))?;
-            if ada_kunci {
+            if ada_entitas_baru {
                 return Err(ErrorDownlink::UpdateWajib(
-                    "aplikasi perlu diperbarui untuk mendukung ServerEncKeyChange (max_entity_tag >= 16)",
+                    "aplikasi perlu diperbarui untuk mendukung entity_type/kolom product baru (max_entity_tag >= 18)",
                 ));
             }
         }

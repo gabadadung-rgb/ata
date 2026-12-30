@@ -127,6 +127,7 @@ fn perubahan_produk(seq: i64) -> DownlinkChange {
             sku: format!("SKU-{seq}"),
             name: format!("Produk {seq}"),
             active: true,
+            ..Default::default()
         })),
     }
 }

@@ -143,6 +143,7 @@ fn buat_perubahan_awal_toko(pin_hash: &str) -> Vec<DownlinkChange> {
                 sku: "KOPI-01".to_owned(),
                 name: "Kopi Hitam".to_owned(),
                 active: true,
+                ..Default::default()
             })),
         },
         DownlinkChange {
@@ -897,6 +898,7 @@ impl PengunduhSinkron for PengunduhBanyakHalaman {
                 sku: format!("SKU-{next}"),
                 name: format!("Produk {next}"),
                 active: true,
+                ..Default::default()
             })),
         };
         Ok(buat_amplop_bytes(cursor, next, has_more, vec![change]))

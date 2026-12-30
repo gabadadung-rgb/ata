@@ -120,6 +120,7 @@ fn tanpa_trust_anchor_seluruh_paket_rollback_dan_cursor_tidak_maju() -> TestResu
             sku: "SKU-1".to_owned(),
             name: "Beras".to_owned(),
             active: true,
+            ..Default::default()
         })),
     };
     let c_kunci = DownlinkChange {
@@ -306,6 +307,7 @@ fn jalur_staging_menyimpan_dan_menukar_kunci_secara_atomik() -> TestResult {
                     sku: "SKU-RESYNC".to_owned(),
                     name: "Gula".to_owned(),
                     active: true,
+                    ..Default::default()
                 })),
             },
             DownlinkChange {
