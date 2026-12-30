@@ -128,6 +128,14 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
+            var barangTersimpanDb by remember {
+                mutableStateOf<uniffi.ata_ffi.FfiBarangDenganSatuanView?>(null)
+            }
+            var sedangSimpanBarang by remember { mutableStateOf(false) }
+            var sedangProsesSatuan by remember { mutableStateOf(false) }
+            var pesanGagalPr4b by remember { mutableStateOf<String?>(null) }
+            var pesanSuksesPr4b by remember { mutableStateOf<String?>(null) }
+
             AtaTheme(tema = temaAktif) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
@@ -160,14 +168,40 @@ class MainActivity : ComponentActivity() {
                                 color = AtaColors.Background,
                             ) {
                                 LayarTambahBarang(
-                                    onKembali = { layarPr4b = null },
+                                    sedangSimpan = sedangSimpanBarang,
+                                    pesanGagal = pesanGagalPr4b,
+                                    pesanSukses = pesanSuksesPr4b,
+                                    onKembali = {
+                                        pesanGagalPr4b = null
+                                        pesanSuksesPr4b = null
+                                        layarPr4b = null
+                                    },
                                     onLanjutJual = { baru ->
-                                        barangPr4b = baru
-                                        layarPr4b = "jual_satuan"
+                                        sedangSimpanBarang = true
+                                        pesanGagalPr4b = null
+                                        pesanSuksesPr4b = null
+                                        viewModel.simpanBarangBaruKeDb(baru) { hasil ->
+                                            sedangSimpanBarang = false
+                                            hasil.onSuccess { dbItem ->
+                                                barangPr4b = baru
+                                                barangTersimpanDb = dbItem
+                                                pesanSuksesPr4b = "Tersimpan di database HP: ${dbItem.name} (${dbItem.units.size} satuan)."
+                                                layarPr4b = "jual_satuan"
+                                            }.onFailure { err ->
+                                                pesanGagalPr4b = err.message
+                                            }
+                                        }
                                     },
                                 )
                             }
-                        } else if (layarPr4b == "jual_satuan") {
+                        } else if (layarPr4b == "jual_satuan" || layarPr4b == "pesan_gagal") {
+                            val pesanErrorTampil = if (layarPr4b == "pesan_gagal" && adalahDebug) {
+                                PengaturBarangSatuan.terjemahkanErrorSatuan(
+                                    "isi satuan 'Karung 25kg' berubah dari 25000 menjadi 20000 milli",
+                                )
+                            } else {
+                                pesanGagalPr4b
+                            }
                             Surface(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -176,7 +210,38 @@ class MainActivity : ComponentActivity() {
                             ) {
                                 LayarJualSatuan(
                                     barang = barangPr4b,
-                                    onKembali = { layarPr4b = "tambah_barang" },
+                                    pesanGagal = pesanErrorTampil,
+                                    pesanSukses = pesanSuksesPr4b,
+                                    sedangProses = sedangProsesSatuan,
+                                    onKembali = {
+                                        pesanGagalPr4b = null
+                                        pesanSuksesPr4b = null
+                                        layarPr4b = "tambah_barang"
+                                    },
+                                    onTambahKeKeranjang = { satuan, _, qtyMilli, nominalRp ->
+                                        val dbItem = barangTersimpanDb
+                                        val dbUnit = dbItem?.units?.firstOrNull { it.unitName == satuan.nama }
+                                        if (dbItem == null || dbUnit == null) {
+                                            pesanGagalPr4b = "Simpan barang terlebih dahulu agar terhubung ke database HP."
+                                        } else {
+                                            sedangProsesSatuan = true
+                                            pesanGagalPr4b = null
+                                            pesanSuksesPr4b = null
+                                            viewModel.tambahBarisJualSatuanKeDb(
+                                                productId = dbItem.productId,
+                                                unitId = dbUnit.unitId,
+                                                qtyMilli = qtyMilli,
+                                                nominalRp = nominalRp,
+                                            ) { hasil ->
+                                                sedangProsesSatuan = false
+                                                hasil.onSuccess { res ->
+                                                    pesanSuksesPr4b = "Masuk keranjang: ${res.unitName}, harga Rp ${formatAngkaId(res.unitPrice)}, jumlah ${formatAngkaId(res.qtyMilli)} milli, total Rp ${formatAngkaId(res.lineTotal)}."
+                                                }.onFailure { err ->
+                                                    pesanGagalPr4b = err.message
+                                                }
+                                            }
+                                        }
+                                    },
                                 )
                             }
                         } else when (val s = uiState) {

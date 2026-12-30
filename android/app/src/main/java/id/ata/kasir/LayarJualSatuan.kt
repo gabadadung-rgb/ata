@@ -65,6 +65,10 @@ fun LayarJualSatuan(
     barang: BarangLatihan,
     modeAwal: ModeJualSatuan = ModeJualSatuan.NOMINAL,
     onKembali: () -> Unit,
+    pesanGagal: String? = null,
+    pesanSukses: String? = null,
+    sedangProses: Boolean = false,
+    onTambahKeKeranjang: ((SatuanLatihan, ModeJualSatuan, Long?, Long?) -> Unit)? = null,
 ) {
     var indeksSatuan by remember { mutableIntStateOf(0) }
     val satuan = barang.satuanList.getOrElse(indeksSatuan) {
@@ -279,6 +283,76 @@ fun LayarJualSatuan(
                     fontWeight = FontWeight.Bold,
                 )
                 Text(text = catatan, color = AtaColors.Muted, fontSize = 12.sp)
+            }
+        }
+
+        if (pesanGagal != null) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = AtaColors.White),
+                border = BorderStroke(1.dp, AtaColors.ErrorText),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "Belum Bisa Diproses",
+                        color = AtaColors.ErrorText,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                    )
+                    Text(
+                        text = pesanGagal,
+                        color = AtaColors.Ink,
+                        fontSize = 13.sp,
+                    )
+                }
+            }
+        }
+
+        if (pesanSukses != null) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = AtaColors.White),
+                border = BorderStroke(1.dp, AtaColors.Accent),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Text(
+                    text = pesanSukses,
+                    color = AtaColors.Accent,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(14.dp),
+                )
+            }
+        }
+
+        if (onTambahKeKeranjang != null) {
+            Button(
+                enabled = !sedangProses,
+                onClick = {
+                    when (mode) {
+                        ModeJualSatuan.UTUH -> {
+                            val jml = (jumlahUtuh.toLongOrNull() ?: 1L).coerceAtLeast(1L)
+                            onTambahKeKeranjang(satuan, mode, jml * 1_000L, null)
+                        }
+                        ModeJualSatuan.BERAT -> {
+                            val gram = (beratGram.toLongOrNull() ?: 0L).coerceAtLeast(0L)
+                            onTambahKeKeranjang(satuan, mode, gram, null)
+                        }
+                        ModeJualSatuan.NOMINAL -> {
+                            val nom = (nominalRp.toLongOrNull() ?: 0L).coerceAtLeast(0L)
+                            onTambahKeKeranjang(satuan, mode, null, nom)
+                        }
+                    }
+                },
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = AtaColors.Accent),
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+            ) {
+                Text(if (sedangProses) "Menambahkan..." else "Masukkan ke Keranjang")
             }
         }
     }

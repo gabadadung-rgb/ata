@@ -1,0 +1,75 @@
+package id.ata.kasir
+
+import java.nio.ByteBuffer
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Penjaga aturan sederhana di sisi Android untuk layar Barang & Satuan (PR-4e).
+ *
+ * Seluruh aturan uang, isi satuan, dan izin tetap dijalankan di `ata-core` (Rust).
+ * Berkas ini hanya menjaga:
+ * 1. Mode Latihan tidak pernah tersambung ke server toko.
+ * 2. Ketuk "Simpan" dua kali tidak mengirim perintah ganda.
+ * 3. Pesan gagal ditampilkan dalam bahasa Indonesia yang awam beserta cara membereskannya.
+ */
+object PengaturBarangSatuan {
+    /** Mengembalikan `true` hanya bila bukan Mode Latihan dan perangkat sudah terdaftar. */
+    fun bolehPasangKlienSinkron(
+        sedangModeLatihan: Boolean,
+        deviceRegistered: Boolean,
+    ): Boolean = !sedangModeLatihan && deviceRegistered
+
+    /** Menerjemahkan error satuan/keranjang menjadi pesan awam yang memberi solusi. */
+    fun terjemahkanErrorSatuan(detail: String?): String {
+        val teks = detail.orEmpty().lowercase()
+        return when {
+            teks.contains("sudah tidak aktif") || teks.contains("nonaktif") ->
+                "Satuan barang ini sudah tidak aktif. Hapus baris ini dari keranjang atau pilih satuan lain yang masih aktif agar keranjang tidak macet."
+
+            teks.contains("berubah dari") || teks.contains("isi satuan") ->
+                "Isi satuan ini sudah berubah sejak keranjang ditahan. Hapus baris lama ini lalu tambahkan ulang dengan satuan terbaru agar stok dan total tetap benar."
+
+            teks.contains("tidak ditemukan untuk barang") ->
+                "Satuan ini tidak cocok dengan barang yang dipilih. Silakan pilih ulang satuan dari daftar."
+
+            teks.contains("tidak boleh dijual per nominal") ->
+                "Barang ini hanya bisa dijual utuh. Pilih cara jual Utuh."
+
+            teks.contains("tidak boleh dijual pecahan") ->
+                "Barang ini tidak boleh dijual pecahan. Masukkan jumlah bulat saja."
+
+            teks.contains("harga_beli") || teks.contains("harga_setor") ->
+                "Kolom harga beli atau harga setor tidak boleh dimasukkan di layar ini."
+
+            teks.contains("wajib > 0") || teks.contains("harus positif") ->
+                "Angka jumlah atau nominal harus lebih dari 0."
+
+            else ->
+                "Belum bisa menyimpan perubahan barang atau satuan. Periksa kembali isian Anda lalu coba lagi."
+        }
+    }
+
+    /** Mengubah UUID menjadi tepat 16 byte untuk `ata-ffi`. */
+    fun uuidKe16Byte(uuid: UUID = UUID.randomUUID()): ByteArray {
+        val buf = ByteBuffer.allocate(16)
+        buf.putLong(uuid.mostSignificantBits)
+        buf.putLong(uuid.leastSignificantBits)
+        return buf.array()
+    }
+}
+
+/** Penjaga agar tombol "Simpan" tidak menjalankan dua penyimpanan bersamaan saat diketuk ganda. */
+class PenjagaSimpanGanda {
+    private val sedangBerjalan = AtomicBoolean(false)
+
+    /** Mengembalikan `true` hanya untuk ketukan pertama yang berhak menjalankan penyimpanan. */
+    fun mulai(): Boolean = sedangBerjalan.compareAndSet(false, true)
+
+    /** Membuka kembali kunci sesudah penyimpanan selesai (berhasil maupun gagal). */
+    fun selesai() {
+        sedangBerjalan.set(false)
+    }
+
+    fun sedangSimpan(): Boolean = sedangBerjalan.get()
+}

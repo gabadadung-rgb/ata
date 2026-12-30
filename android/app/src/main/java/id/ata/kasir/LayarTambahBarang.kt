@@ -67,6 +67,9 @@ data class BarangLatihan(
 fun LayarTambahBarang(
     onKembali: () -> Unit,
     onLanjutJual: (BarangLatihan) -> Unit,
+    sedangSimpan: Boolean = false,
+    pesanGagal: String? = null,
+    pesanSukses: String? = null,
 ) {
     var nama by remember { mutableStateOf("Gula Pasir") }
     var kode by remember { mutableStateOf("GULA-01") }
@@ -328,11 +331,15 @@ fun LayarTambahBarang(
             }
         }
 
-        if (pesanError != null) {
-            Text(text = pesanError.orEmpty(), color = AtaColors.ErrorText, fontSize = 13.sp)
+        if (pesanError != null || pesanGagal != null) {
+            Text(text = pesanGagal ?: pesanError.orEmpty(), color = AtaColors.ErrorText, fontSize = 13.sp)
+        }
+        if (pesanSukses != null) {
+            Text(text = pesanSukses, color = AtaColors.Accent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
         }
 
         Button(
+            enabled = !sedangSimpan,
             onClick = {
                 val n = nama.trim()
                 val k = kode.trim()
@@ -372,7 +379,7 @@ fun LayarTambahBarang(
             colors = ButtonDefaults.buttonColors(containerColor = AtaColors.Accent),
             modifier = Modifier.fillMaxWidth().height(48.dp),
         ) {
-            Text("Simpan & Coba Jual")
+            Text(if (sedangSimpan) "Menyimpan..." else "Simpan & Coba Jual")
         }
     }
 }

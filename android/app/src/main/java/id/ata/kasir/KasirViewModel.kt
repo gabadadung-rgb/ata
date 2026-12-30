@@ -18,9 +18,14 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.ata_ffi.FfiAction
+import uniffi.ata_ffi.FfiBarangBaruInput
+import uniffi.ata_ffi.FfiBarangDenganSatuanView
+import uniffi.ata_ffi.FfiHasilTambahBarisSatuan
 import uniffi.ata_ffi.FfiMesinKasir
 import uniffi.ata_ffi.FfiPengamatState
+import uniffi.ata_ffi.FfiSatuanInput
 import uniffi.ata_ffi.FfiScreen
+import uniffi.ata_ffi.FfiTambahBarisSatuanInput
 import uniffi.ata_ffi.FfiUiErrorCode
 import uniffi.ata_ffi.FfiUiException
 import uniffi.ata_ffi.FfiViewState
@@ -666,14 +671,25 @@ class KasirViewModel(
         else -> "Aplikasi belum dapat membuka data di HP dengan aman."
     }
 
+    private val penjagaSimpanBarang = PenjagaSimpanGanda()
+
     /**
      * Memasang pengirim & pengunduh HTTPS untuk perangkat terdaftar (dipanggil oleh alur `4.2b.5`).
      *
-     * Sengaja TIDAK dipanggil pada mode data contoh.
+     * Sengaja DITOLAK pada Mode Latihan atau bila perangkat belum terdaftar agar data latihan
+     * tidak pernah terkirim ke server toko.
      */
     fun pasangKlienSinkron(klien: KlienSinkronHttps) {
         val instance = mesin ?: return
         val pengendali = pengendaliSinkron ?: return
+        val sudahDaftar = try {
+            instance.stateSaatIni().sync.deviceRegistered
+        } catch (_: Throwable) {
+            false
+        }
+        if (!PengaturBarangSatuan.bolehPasangKlienSinkron(sedangModeLatihan, sudahDaftar)) {
+            return
+        }
         executorSinkron.execute {
             try {
                 instance.pasangPengirimSinkron(klien.sebagaiFfiPengirim())
@@ -688,6 +704,148 @@ class KasirViewModel(
                 // Jangan menjatuhkan aplikasi bila pemasangan klien gagal.
             }
         }
+    }
+
+    /** Memuat seluruh barang beserta daftar satuannya langsung dari SQLite lokal. */
+    fun muatBarangDenganSatuan(onSelesai: (List<FfiBarangDenganSatuanView>) -> Unit) {
+        val instance = mesin ?: run {
+            onSelesai(emptyList())
+            return
+        }
+        viewModelScope.launch {
+            val hasil = withContext(dispatcherIo) {
+                try {
+                    instance.daftarBarangDenganSatuan()
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+            }
+            onSelesai(hasil)
+        }
+    }
+
+    /** Menyimpan barang baru + satuan (`PRODUCT_CREATE = 23`) dengan penjaga ketuk ganda. */
+    fun simpanBarangBaruKeDb(
+        barang: BarangLatihan,
+        onSelesai: (Result<FfiBarangDenganSatuanView>) -> Unit,
+    ) {
+        val instance = mesin ?: run {
+            onSelesai(Result.failure(IllegalStateException("Database belum siap.")))
+            return
+        }
+        if (!penjagaSimpanBarang.mulai()) {
+            return
+        }
+        viewModelScope.launch {
+            val hasil = withContext(dispatcherIo) {
+                try {
+                    val st = instance.stateSaatIni()
+                    val actorId = st.cashier?.userId ?: st.users.firstOrNull()?.userId
+                        ?: return@withContext Result.failure<FfiBarangDenganSatuanView>(
+                            IllegalStateException("Pilih pengguna terlebih dahulu sebelum menyimpan barang."),
+                        )
+                    val productId = PengaturBarangSatuan.uuidKe16Byte()
+                    val commandId = PengaturBarangSatuan.uuidKe16Byte()
+                    val units = barang.satuanList.map { s ->
+                        FfiSatuanInput(
+                            unitId = PengaturBarangSatuan.uuidKe16Byte(),
+                            unitName = s.nama,
+                            conversionMilli = s.isiDasar * 1_000L,
+                            barcode = s.barcode.ifBlank { null },
+                            sellPriceRp = s.hargaJualRp,
+                            isBase = s.adalahDasar,
+                            active = true,
+                            allowFraction = s.bolehPecahan,
+                        )
+                    }
+                    val input = FfiBarangBaruInput(
+                        commandId = commandId,
+                        actorUserId = actorId,
+                        productId = productId,
+                        sku = barang.kode,
+                        name = barang.nama,
+                        barcodes = emptyList(),
+                        ownershipKind = if (barang.barangTitipan) "titipan" else "milik_sendiri",
+                        primaryLocation = barang.rakUtama,
+                        backupLocation = barang.rakCadangan,
+                        trackExpiry = barang.pantauKedaluwarsa,
+                        expiryAlertDays = barang.pengingatHari,
+                        maxShrinkBps = null,
+                        minStockMilli = 0L,
+                        occurredAtMs = System.currentTimeMillis(),
+                        businessDate = tanggalBisnisHariIni(),
+                        catalogVersion = VERSI_KATALOG_AWAL,
+                        units = units,
+                    )
+                    instance.simpanBarangBaru(input)
+                    val terbaru = instance.daftarBarangDenganSatuan()
+                        .firstOrNull { it.productId.contentEquals(productId) }
+                        ?: return@withContext Result.failure<FfiBarangDenganSatuanView>(
+                            IllegalStateException("Barang tersimpan tetapi gagal dibaca ulang."),
+                        )
+                    Result.success(terbaru)
+                } catch (e: FfiUiException) {
+                    Result.failure(IllegalStateException(PengaturBarangSatuan.terjemahkanErrorSatuan(e.detail ?: e.message)))
+                } catch (e: Throwable) {
+                    Result.failure(IllegalStateException(PengaturBarangSatuan.terjemahkanErrorSatuan(e.message)))
+                } finally {
+                    penjagaSimpanBarang.selesai()
+                }
+            }
+            onSelesai(hasil)
+        }
+    }
+
+    /** Menambah baris jual bersatuan/nominal ke keranjang; harga & isi selalu dibaca di `ata-core`. */
+    fun tambahBarisJualSatuanKeDb(
+        productId: ByteArray,
+        unitId: ByteArray,
+        qtyMilli: Long?,
+        nominalRp: Long?,
+        onSelesai: (Result<FfiHasilTambahBarisSatuan>) -> Unit,
+    ) {
+        val instance = mesin ?: run {
+            onSelesai(Result.failure(IllegalStateException("Database belum siap.")))
+            return
+        }
+        viewModelScope.launch {
+            val hasil = withContext(dispatcherIo) {
+                try {
+                    var st = instance.stateSaatIni()
+                    val cart = st.cart ?: run {
+                        st = instance.buatKeranjangSatuan(
+                            PengaturBarangSatuan.uuidKe16Byte(),
+                            PengaturBarangSatuan.uuidKe16Byte(),
+                        )
+                        st.cart ?: return@withContext Result.failure<FfiHasilTambahBarisSatuan>(
+                            IllegalStateException("Gagal membuat keranjang baru."),
+                        )
+                    }
+                    val res = instance.tambahBarisJualSatuan(
+                        FfiTambahBarisSatuanInput(
+                            cartId = cart.cartId,
+                            expectedRevision = cart.revision,
+                            productId = productId,
+                            unitId = unitId,
+                            qtyMilli = qtyMilli,
+                            nominalTerkunciRp = nominalRp,
+                            sekarangMs = System.currentTimeMillis(),
+                        ),
+                    )
+                    Result.success(res)
+                } catch (e: FfiUiException) {
+                    Result.failure(IllegalStateException(PengaturBarangSatuan.terjemahkanErrorSatuan(e.detail ?: e.message)))
+                } catch (e: Throwable) {
+                    Result.failure(IllegalStateException(PengaturBarangSatuan.terjemahkanErrorSatuan(e.message)))
+                }
+            }
+            onSelesai(hasil)
+        }
+    }
+
+    private fun tanggalBisnisHariIni(): UInt {
+        val tgl = java.time.LocalDate.now(ZoneId.of("Asia/Jakarta"))
+        return (tgl.year * 10_000 + tgl.monthValue * 100 + tgl.dayOfMonth).toUInt()
     }
 
     /** Dipanggil dari `MainActivity.onStart()` untuk melanjutkan unduh langsung & menyalakan pemicu 30 detik. */
@@ -1153,7 +1311,14 @@ class KasirViewModel(
                 FfiUiErrorCode.CART_NOT_HELD -> "Keranjang tidak dalam status ditahan."
                 FfiUiErrorCode.CART_EMPTY -> "Keranjang masih kosong."
                 FfiUiErrorCode.PRODUCT_NOT_FOUND -> "Barang atau barcode tidak ditemukan."
-                FfiUiErrorCode.PRODUCT_INACTIVE -> "Barang sedang tidak aktif."
+                FfiUiErrorCode.PRODUCT_INACTIVE -> {
+                    val detail = err.detail.orEmpty()
+                    if (detail.contains("satuan", ignoreCase = true)) {
+                        PengaturBarangSatuan.terjemahkanErrorSatuan(detail)
+                    } else {
+                        "Barang sedang tidak aktif."
+                    }
+                }
                 FfiUiErrorCode.PRICE_NOT_FOUND -> "Harga aktif barang belum tersedia."
                 FfiUiErrorCode.INSUFFICIENT_PAYMENT -> "Uang yang diterima kurang dari total tagihan."
                 FfiUiErrorCode.ARITHMETIC_OVERFLOW -> "Nilai melebihi batas perhitungan aman."
