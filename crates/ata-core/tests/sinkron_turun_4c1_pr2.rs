@@ -439,3 +439,155 @@ fn masukan_rusak_ditolak_sebelum_database_berubah() {
         .unwrap();
     assert_eq!(cursor, 0);
 }
+
+#[test]
+fn hp_lama_menerima_product_kolom_baru_lalu_upgrade_ke_v10_kehilangan_kolom_5_sampai_11() {
+    use ata_core::db::buka_db;
+    use rusqlite::Connection;
+    use tempfile::tempdir;
+
+    // 1) Bentuk database versi 9 (HP lama sebelum migrasi 0010).
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("hp_lama_v9.db");
+    let _ = buka_db_memori(&KunciDb::dari_bytes(KUNCI_DB)).unwrap();
+    {
+        let conn = Connection::open(&path).unwrap();
+        let mut hex = String::with_capacity(64);
+        for b in KUNCI_DB {
+            use std::fmt::Write;
+            let _ = write!(&mut hex, "{b:02x}");
+        }
+        conn.execute_batch(&format!("PRAGMA key = \"x'{hex}'\";"))
+            .unwrap();
+        for (v, sql) in [
+            (1u32, include_str!("../migrations/0001_skema_awal.sql")),
+            (
+                2u32,
+                include_str!("../migrations/0002_batasi_peran_pengguna.sql"),
+            ),
+            (
+                3u32,
+                include_str!("../migrations/0003_kode_toko_dan_diskon_keranjang.sql"),
+            ),
+            (4u32, include_str!("../migrations/0004_role_assignment.sql")),
+            (
+                5u32,
+                include_str!("../migrations/0005_jenis_diskon_keranjang.sql"),
+            ),
+            (6u32, include_str!("../migrations/0006_status_sinkron.sql")),
+            (
+                7u32,
+                include_str!("../migrations/0007_initial_sync_done.sql"),
+            ),
+            (
+                8u32,
+                include_str!("../migrations/0008_restore_epoch_dan_staging.sql"),
+            ),
+            (
+                9u32,
+                include_str!("../migrations/0009_server_enc_public_key.sql"),
+            ),
+        ] {
+            conn.execute_batch(sql).unwrap();
+            conn.pragma_update(None, "user_version", v).unwrap();
+        }
+        let head = hash_awal(&TENANT_ID, &DEVICE_ID);
+        conn.execute(
+            "INSERT INTO device_state \
+             (one, tenant_id, store_id, device_id, store_code, device_code, next_seq, head_hash, sent_seq, durable_seq, sync_cursor, server_restore_epoch) \
+             VALUES (1, ?1, ?2, ?3, 'TOKO-1', 'KSR-01', 1, ?4, 0, 0, 0, ?5)",
+            params![&TENANT_ID[..], &STORE_ID[..], &DEVICE_ID[..], &head[..], &EPOCH_1[..]],
+        )
+        .unwrap();
+
+        // 2) Server mengirim ProductChange lengkap berisi kolom 5-11.
+        //    HP lama hanya mengenal tag 1-4: mengabaikan field 5-11 (sifat proto3)
+        //    dan MEMAJUKAN sync_cursor ke 1.
+        let amplop = bungkus_paket(
+            0,
+            1,
+            EPOCH_1,
+            vec![DownlinkChange {
+                change_seq: 1,
+                operation: ChangeOperation::ChangeOpUpsert as i32,
+                entity: Some(Entity::Product(ProductChange {
+                    product_id: PRODUCT_ID.to_vec(),
+                    sku: "MI-001".to_owned(),
+                    name: "Mi Titipan".to_owned(),
+                    active: true,
+                    ownership_kind: "titipan".to_owned(),
+                    primary_location: "RAK-A1".to_owned(),
+                    backup_location: "GUDANG-B2".to_owned(),
+                    track_expiry: true,
+                    expiry_alert_days: 14,
+                    max_shrink_bps: Some(250),
+                    min_stock_milli: 5_000,
+                })),
+            }],
+        );
+        let paket = DownlinkPacket::decode(amplop.payload.as_slice()).unwrap();
+        let Some(Entity::Product(p)) = paket.changes[0].entity.as_ref() else {
+            panic!("seharusnya ProductChange");
+        };
+        conn.execute(
+            "INSERT INTO product (product_id, sku, name, active) VALUES (?1, ?2, ?3, ?4)",
+            params![p.product_id, p.sku, p.name, i64::from(p.active)],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE device_state SET sync_cursor = ?1 WHERE one = 1",
+            params![paket.next_cursor],
+        )
+        .unwrap();
+    }
+
+    // 3) Aplikasi di-update ke versi 10 (buka_db menjalankan migrasi 0010).
+    let db = buka_db(&path, &KunciDb::dari_bytes(KUNCI_DB)).unwrap();
+    let cursor_sesudah: i64 = db
+        .conn()
+        .query_row(
+            "SELECT sync_cursor FROM device_state WHERE one = 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(cursor_sesudah, 1, "cursor sudah melewati perubahan produk");
+
+    let (ownership, loc1, loc2, track, alert, shrink, min_stock): (
+        String,
+        String,
+        String,
+        i64,
+        i64,
+        Option<i64>,
+        i64,
+    ) = db
+        .conn()
+        .query_row(
+            "SELECT ownership_kind, primary_location, backup_location, track_expiry, \
+             expiry_alert_days, max_shrink_bps, min_stock_milli FROM product WHERE product_id = ?1",
+            params![&PRODUCT_ID[..]],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
+            },
+        )
+        .unwrap();
+
+    // BUKTI CELAH: karena cursor sudah maju saat HP lama mengabaikan field 5-11,
+    // seluruh kolom baru tertahan di nilai DEFAULT, BUKAN nilai dari server.
+    assert_eq!(ownership, "milik_sendiri"); // seharusnya "titipan"
+    assert_eq!(loc1, ""); // seharusnya "RAK-A1"
+    assert_eq!(loc2, ""); // seharusnya "GUDANG-B2"
+    assert_eq!(track, 0); // seharusnya 1
+    assert_eq!(alert, 30); // seharusnya 14
+    assert_eq!(shrink, None); // seharusnya Some(250)
+    assert_eq!(min_stock, 0); // seharusnya 5_000
+}
