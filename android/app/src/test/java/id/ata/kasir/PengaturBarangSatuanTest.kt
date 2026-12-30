@@ -39,4 +39,32 @@ class PengaturBarangSatuanTest {
 
         assertEquals(16, PengaturBarangSatuan.uuidKe16Byte().size)
     }
+
+    @Test
+    fun modeUjiDitolakDiBuildRilis() {
+        val semuaModeUji = listOf(
+            "daftar_barang",
+            "tambah_barang",
+            "jual_satuan",
+            "pesan_gagal",
+            "uji_persistensi_simpan",
+            "uji_keranjang_hapus",
+            "tidak_dikenal",
+        )
+        for (mode in semuaModeUji) {
+            assertEquals(null, PengaturBarangSatuan.layarUjiDiizinkan(adalahDebug = false, namaLayarIntent = mode))
+        }
+        assertEquals(
+            "uji_persistensi_simpan",
+            PengaturBarangSatuan.layarUjiDiizinkan(adalahDebug = true, namaLayarIntent = "uji_persistensi_simpan"),
+        )
+        assertEquals(
+            "uji_keranjang_hapus",
+            PengaturBarangSatuan.layarUjiDiizinkan(adalahDebug = true, namaLayarIntent = "uji_keranjang_hapus"),
+        )
+        assertEquals(
+            null,
+            PengaturBarangSatuan.layarUjiDiizinkan(adalahDebug = true, namaLayarIntent = "tidak_dikenal"),
+        )
+    }
 }

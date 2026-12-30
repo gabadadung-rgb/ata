@@ -20,6 +20,27 @@ object PengaturBarangSatuan {
         deviceRegistered: Boolean,
     ): Boolean = !sedangModeLatihan && deviceRegistered
 
+    /**
+     * Mengembalikan nama layar uji dari intent hanya jika build adalah debug.
+     * Pada build rilis (`adalahDebug == false`), semua mode uji selalu ditolak (`null`).
+     */
+    fun layarUjiDiizinkan(
+        adalahDebug: Boolean,
+        namaLayarIntent: String?,
+    ): String? {
+        if (!adalahDebug) return null
+        return when (namaLayarIntent) {
+            "daftar_barang",
+            "tambah_barang",
+            "jual_satuan",
+            "pesan_gagal",
+            "uji_persistensi_simpan",
+            "uji_keranjang_hapus",
+            -> namaLayarIntent
+            else -> null
+        }
+    }
+
     /** Menerjemahkan error satuan/keranjang menjadi pesan awam yang memberi solusi. */
     fun terjemahkanErrorSatuan(detail: String?): String {
         val teks = detail.orEmpty().lowercase()

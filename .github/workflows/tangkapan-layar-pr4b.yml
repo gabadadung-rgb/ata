@@ -172,6 +172,10 @@ jobs:
           sleep 4
           "${ADB}" exec-out screencap -p > tangkapan-layar/layar_pesan_gagal_satuan.png
 
+          "${ADB}" shell am start -W -S -n id.ata.kasir/.MainActivity --es pr4b_screen uji_keranjang_hapus
+          sleep 4
+          "${ADB}" exec-out screencap -p > tangkapan-layar/layar_keranjang_hapus_baris.png
+
           ls -lh tangkapan-layar/
           kill "${EMU_PID}" || true
 

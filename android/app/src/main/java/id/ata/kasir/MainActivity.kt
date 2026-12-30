@@ -108,7 +108,12 @@ class MainActivity : ComponentActivity() {
             var bukaPilihTema by remember { mutableStateOf(false) }
             val adalahDebug = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
             var layarPr4b by remember {
-                mutableStateOf(if (adalahDebug) intent?.getStringExtra("pr4b_screen") else null)
+                mutableStateOf(
+                    PengaturBarangSatuan.layarUjiDiizinkan(
+                        adalahDebug = adalahDebug,
+                        namaLayarIntent = intent?.getStringExtra("pr4b_screen"),
+                    ),
+                )
             }
             var barangPr4b by remember {
                 mutableStateOf(
@@ -218,7 +223,7 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxSize(),
                         containerColor = AtaColors.Background,
                     ) { innerPadding ->
-                        if (layarPr4b == "daftar_barang" || layarPr4b == "uji_persistensi_simpan") {
+                        if (layarPr4b == "daftar_barang" || (adalahDebug && layarPr4b == "uji_persistensi_simpan")) {
                             Surface(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -282,7 +287,7 @@ class MainActivity : ComponentActivity() {
                                     },
                                 )
                             }
-                        } else if (layarPr4b == "jual_satuan" || layarPr4b == "pesan_gagal") {
+                        } else if (layarPr4b == "jual_satuan" || (adalahDebug && layarPr4b == "pesan_gagal")) {
                             val pesanErrorTampil = if (layarPr4b == "pesan_gagal" && adalahDebug) {
                                 PengaturBarangSatuan.terjemahkanErrorSatuan(
                                     "isi satuan 'Karung 25kg' berubah dari 25000 menjadi 20000 milli",
@@ -331,6 +336,102 @@ class MainActivity : ComponentActivity() {
                                         }
                                     },
                                 )
+                            }
+                        } else if (adalahDebug && layarPr4b == "uji_keranjang_hapus") {
+                            var barisContoh by remember {
+                                mutableStateOf(
+                                    listOf(
+                                        uniffi.ata_ffi.FfiCartLineView(
+                                            lineNo = 1L,
+                                            productId = ByteArray(16),
+                                            name = "Gula Pasir (Kg)",
+                                            qtyMilli = 5_000L,
+                                            unitPrice = 18_000L,
+                                            discount = 0L,
+                                            grossAmount = 90_000L,
+                                            lineTotal = 90_000L,
+                                        ),
+                                        uniffi.ata_ffi.FfiCartLineView(
+                                            lineNo = 2L,
+                                            productId = ByteArray(16),
+                                            name = "Gula Pasir (Karung 25kg)",
+                                            qtyMilli = 1_000L,
+                                            unitPrice = 440_000L,
+                                            discount = 0L,
+                                            grossAmount = 440_000L,
+                                            lineTotal = 440_000L,
+                                        ),
+                                    ),
+                                )
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(innerPadding),
+                                color = AtaColors.Background,
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Text(
+                                        text = "Keranjang Aktif (Pratinjau Debug)",
+                                        color = AtaColors.Ink,
+                                        fontSize = 20.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    Text(
+                                        text = "Setiap baris memiliki tombol Hapus langsung tanpa harus menekan tanda minus berulang kali. Pratinjau ini hanya aktif di build debug.",
+                                        color = AtaColors.Muted,
+                                        fontSize = 13.sp,
+                                    )
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(AtaColors.White)
+                                            .border(1.dp, AtaColors.Border, RoundedCornerShape(14.dp))
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        barisContoh.forEachIndexed { index, line ->
+                                            if (index > 0) {
+                                                HorizontalDivider(color = AtaColors.Border)
+                                            }
+                                            BarisKeranjang(
+                                                line = line,
+                                                revision = 1L,
+                                                sibuk = false,
+                                                onUbahJumlah = { lineNo, newQty, _ ->
+                                                    barisContoh = barisContoh.map {
+                                                        if (it.lineNo == lineNo) {
+                                                            val total = (it.unitPrice * newQty) / 1_000L
+                                                            it.copy(
+                                                                qtyMilli = newQty,
+                                                                grossAmount = total,
+                                                                lineTotal = total,
+                                                            )
+                                                        } else {
+                                                            it
+                                                        }
+                                                    }
+                                                },
+                                                onHapusBaris = { lineNo, _ ->
+                                                    barisContoh = barisContoh.filterNot { it.lineNo == lineNo }
+                                                },
+                                            )
+                                        }
+                                        if (barisContoh.isEmpty()) {
+                                            Text(
+                                                text = "Keranjang kosong.",
+                                                color = AtaColors.Muted,
+                                                fontSize = 13.sp,
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         } else when (val s = uiState) {
                             UiKasirState.Memuat -> LayarMemuat(
