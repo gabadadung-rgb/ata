@@ -712,34 +712,36 @@ if [[ "${cek_store_baru}" != "1" ]]; then
   gagal_cek "toko baru harus otomatis punya baris store_setting bawaan (dapat: '${cek_store_baru}')"
 fi
 
-# 7) Trigger barcode lintas tabel: cegah barcode sama merujuk dua barang berbeda
-#    antara product_barcode dan product_unit aktif dalam satu tenant.
+# 7) Trigger barcode lintas tabel: barcode sama antara product_barcode dan product_unit
+#    aktif ditolak untuk barang lain MAUPUN satuan bukan dasar (is_base = false) walau
+#    barangnya sama. Hanya satuan dasar (is_base = true) pada barang yang sama yang boleh.
 PRODUCT_A2="01950000-0000-7000-8000-00000000094a"
-UNIT_A_LT_SAME="01950000-0000-7000-8000-00000000092a"
+UNIT_A_LT_BASE="01950000-0000-7000-8000-00000000092a"
 UNIT_A_LT_INACTIVE="01950000-0000-7000-8000-00000000092b"
 UNIT_A_LT_BAD="01950000-0000-7000-8000-00000000092c"
 UNIT_A_LT_SRC="01950000-0000-7000-8000-00000000092d"
 UNIT_B_LT_OK="01950000-0000-7000-8000-00000000092e"
+UNIT_A_LT_NONBASE_SAME="01950000-0000-7000-8000-00000000092f"
+UNIT_A_LT_BALAP="01950000-0000-7000-8000-00000000093a"
 
 psql_admin <<SQL > /dev/null
 BEGIN;
 SET LOCAL app.tenant_id = '${TENANT_A}';
+-- Nonaktifkan satuan dasar lama dari tes sebelumnya agar bisa pasang satuan dasar baru.
+UPDATE product_unit SET active = false WHERE tenant_id = '${TENANT_A}' AND product_id = '${PRODUCT_A}' AND is_base = true;
 INSERT INTO product (tenant_id, product_id, sku, name)
 VALUES ('${TENANT_A}', '${PRODUCT_A2}', 'SKU-A2-015', 'Barang Kedua Uji 0015');
 INSERT INTO product_barcode (tenant_id, code, product_id)
 VALUES ('${TENANT_A}', 'BC-LINTAS-1', '${PRODUCT_A}');
--- Barcode sama untuk barang yang sama boleh ada di kedua tabel.
+-- Barcode sama untuk SATUAN DASAR (is_base = true) pada barang yang sama DIPERBOLEHKAN.
 INSERT INTO product_unit (tenant_id, unit_id, product_id, unit_name, conversion_milli, barcode, is_base, active)
-VALUES ('${TENANT_A}', '${UNIT_A_LT_SAME}', '${PRODUCT_A}', 'Pack Sama', 1000, 'BC-LINTAS-1', false, true);
+VALUES ('${TENANT_A}', '${UNIT_A_LT_BASE}', '${PRODUCT_A}', 'Dasar Sama', 1000, 'BC-LINTAS-1', true, true);
 -- Barcode sama untuk barang lain tetapi satuan nonaktif diperbolehkan.
 INSERT INTO product_unit (tenant_id, unit_id, product_id, unit_name, conversion_milli, barcode, is_base, active)
 VALUES ('${TENANT_A}', '${UNIT_A_LT_INACTIVE}', '${PRODUCT_A2}', 'Pack Nonaktif', 1000, 'BC-LINTAS-1', false, false);
--- Barcode baru di product_unit aktif milik PRODUCT_A.
+-- Barcode baru di product_unit aktif non-dasar milik PRODUCT_A.
 INSERT INTO product_unit (tenant_id, unit_id, product_id, unit_name, conversion_milli, barcode, is_base, active)
 VALUES ('${TENANT_A}', '${UNIT_A_LT_SRC}', '${PRODUCT_A}', 'Pack Sumber', 6000, 'BC-LINTAS-2', false, true);
--- Barcode sama di product_barcode untuk barang yang sama diperbolehkan.
-INSERT INTO product_barcode (tenant_id, code, product_id)
-VALUES ('${TENANT_A}', 'BC-LINTAS-2', '${PRODUCT_A}');
 COMMIT;
 
 -- Isolasi tenant: Tenant B boleh memakai barcode 'BC-LINTAS-1' untuk barangnya sendiri.
@@ -749,6 +751,21 @@ INSERT INTO product_unit (tenant_id, unit_id, product_id, unit_name, conversion_
 VALUES ('${TENANT_B}', '${UNIT_B_LT_OK}', '${PRODUCT_B}', 'Pack B', 1000, 'BC-LINTAS-1', false, true);
 COMMIT;
 SQL
+
+harus_gagal_sql "product_unit non-dasar aktif ditolak memakai barcode yang sama walau barangnya sama" "
+  BEGIN;
+  SET LOCAL app.tenant_id = '${TENANT_A}';
+  INSERT INTO product_unit (tenant_id, unit_id, product_id, unit_name, conversion_milli, barcode, is_base, active)
+  VALUES ('${TENANT_A}', '${UNIT_A_LT_NONBASE_SAME}', '${PRODUCT_A}', 'Dus Sama Barang', 6000, 'BC-LINTAS-1', false, true);
+  COMMIT;
+"
+
+harus_gagal_sql "mengubah is_base dari true ke false pada unit aktif yang berbagi barcode dengan product_barcode ditolak" "
+  BEGIN;
+  SET LOCAL app.tenant_id = '${TENANT_A}';
+  UPDATE product_unit SET is_base = false WHERE tenant_id = '${TENANT_A}' AND unit_id = '${UNIT_A_LT_BASE}';
+  COMMIT;
+"
 
 harus_gagal_sql "product_unit aktif ditolak memakai barcode milik barang lain di product_barcode" "
   BEGIN;
@@ -765,6 +782,14 @@ harus_gagal_sql "mengaktifkan product_unit yang barcodenya milik barang lain di 
   COMMIT;
 "
 
+harus_gagal_sql "product_barcode ditolak memakai barcode milik satuan non-dasar aktif walau barangnya sama" "
+  BEGIN;
+  SET LOCAL app.tenant_id = '${TENANT_A}';
+  INSERT INTO product_barcode (tenant_id, code, product_id)
+  VALUES ('${TENANT_A}', 'BC-LINTAS-2', '${PRODUCT_A}');
+  COMMIT;
+"
+
 harus_gagal_sql "product_barcode ditolak memakai barcode milik barang lain di product_unit aktif" "
   BEGIN;
   SET LOCAL app.tenant_id = '${TENANT_A}';
@@ -772,6 +797,44 @@ harus_gagal_sql "product_barcode ditolak memakai barcode milik barang lain di pr
   VALUES ('${TENANT_A}', 'BC-LINTAS-2', '${PRODUCT_A2}');
   COMMIT;
 "
+
+# 7b) Tes dua koneksi bersamaan memasukkan barcode sama (lintas tabel):
+#     hanya tepat SATU koneksi boleh berhasil, yang lain wajib ditolak (23505).
+balap_log_1="$(mktemp)"
+balap_log_2="$(mktemp)"
+(
+  psql_admin <<SQL > "${balap_log_1}" 2>&1
+BEGIN;
+SET LOCAL app.tenant_id = '${TENANT_A}';
+INSERT INTO product_barcode (tenant_id, code, product_id)
+VALUES ('${TENANT_A}', 'BC-BALAP-1', '${PRODUCT_A}');
+SELECT pg_sleep(0.6);
+COMMIT;
+SQL
+) &
+pid_1=$!
+
+sleep 0.15
+(
+  psql_admin <<SQL > "${balap_log_2}" 2>&1
+BEGIN;
+SET LOCAL app.tenant_id = '${TENANT_A}';
+INSERT INTO product_unit (tenant_id, unit_id, product_id, unit_name, conversion_milli, barcode, is_base, active)
+VALUES ('${TENANT_A}', '${UNIT_A_LT_BALAP}', '${PRODUCT_A2}', 'Dus Balap', 6000, 'BC-BALAP-1', false, true);
+COMMIT;
+SQL
+) &
+pid_2=$!
+
+rc_1=0; wait "${pid_1}" || rc_1=$?
+rc_2=0; wait "${pid_2}" || rc_2=$?
+sukses_balap=0
+[[ "${rc_1}" -eq 0 ]] && sukses_balap=$((sukses_balap + 1))
+[[ "${rc_2}" -eq 0 ]] && sukses_balap=$((sukses_balap + 1))
+rm -f "${balap_log_1}" "${balap_log_2}"
+if [[ "${sukses_balap}" -ne 1 ]]; then
+  gagal_cek "uji balap barcode lintas tabel: tepat 1 koneksi harus berhasil (dapat ${sukses_balap}; rc1=${rc_1}, rc2=${rc_2})"
+fi
 
 # 8) entity_type baru ('product_unit' dan 'store_setting') diterima di sync_change_log.
 psql_admin <<SQL > /dev/null
@@ -784,6 +847,6 @@ VALUES
 COMMIT;
 SQL
 
-lolos_cek "migrasi 0015 (backfill, guard hak akses, trigger store_setting toko baru, trigger barcode lintas tabel, RLS, satuan dasar tunggal 1000, barcode unik aktif, dan entity_type baru) lolos semua"
+lolos_cek "migrasi 0015 (backfill, guard hak akses, trigger store_setting toko baru, trigger barcode lintas tabel + non-dasar + uji paralel, RLS, satuan dasar tunggal 1000, barcode unik aktif, dan entity_type baru) lolos semua"
 
 echo "==> SEMUA TES SKEMA POSTGRESQL 19 HIJAU"

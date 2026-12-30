@@ -81,8 +81,10 @@ CREATE POLICY tenant_only ON product_unit
 
 GRANT SELECT, INSERT, UPDATE ON TABLE product_unit TO ata_app;
 
--- 4) Trigger lintas tabel: cegah barcode yang sama dalam satu tenant merujuk
---    dua barang berbeda antara `product_barcode` dan `product_unit` aktif.
+-- 4) Trigger lintas tabel: cegah barcode yang sama dalam satu tenant antara
+--    `product_barcode` dan `product_unit` aktif untuk barang berbeda ATAU satuan
+--    bukan dasar (is_base = false) walaupun barangnya sama.
+--    Barcode yang sama hanya boleh untuk satuan dasar (is_base = true) pada barang yang sama.
 --    Memakai pg_advisory_xact_lock per (tenant_id, barcode) agar aman dari race condition.
 CREATE OR REPLACE FUNCTION cek_barcode_lintas_tabel_product_unit()
 RETURNS trigger
@@ -98,10 +100,10 @@ BEGIN
       FROM product_barcode pb
       WHERE pb.tenant_id = NEW.tenant_id
         AND pb.code = NEW.barcode
-        AND pb.product_id <> NEW.product_id
+        AND (pb.product_id <> NEW.product_id OR NEW.is_base IS FALSE)
     ) THEN
       RAISE EXCEPTION
-        'Barcode % sudah dipakai barang lain di product_barcode',
+        'Barcode % bentrok dengan product_barcode (hanya boleh sama untuk satuan dasar barang yang sama)',
         NEW.barcode
         USING ERRCODE = '23505';
     END IF;
@@ -111,7 +113,7 @@ END;
 $$;
 
 CREATE TRIGGER trg_product_unit_cek_barcode_lintas_tabel
-  BEFORE INSERT OR UPDATE OF tenant_id, product_id, barcode, active ON product_unit
+  BEFORE INSERT OR UPDATE OF tenant_id, product_id, barcode, active, is_base ON product_unit
   FOR EACH ROW
   EXECUTE FUNCTION cek_barcode_lintas_tabel_product_unit();
 
@@ -129,10 +131,10 @@ BEGIN
     WHERE pu.tenant_id = NEW.tenant_id
       AND pu.barcode = NEW.code
       AND pu.active IS TRUE
-      AND pu.product_id <> NEW.product_id
+      AND (pu.product_id <> NEW.product_id OR pu.is_base IS FALSE)
   ) THEN
     RAISE EXCEPTION
-      'Barcode % sudah dipakai barang lain di product_unit',
+      'Barcode % bentrok dengan product_unit aktif (hanya boleh sama untuk satuan dasar barang yang sama)',
       NEW.code
       USING ERRCODE = '23505';
   END IF;
