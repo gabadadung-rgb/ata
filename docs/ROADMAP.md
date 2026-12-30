@@ -119,10 +119,10 @@ Seluruh `RFC-0019` s/d `RFC-0024` sudah **Disetujui**. Khusus `RFC-0019` s/d `RF
 # Bagian A — Cakupan MVP (Siap Dipakai Operasional Toko)
 
 ## Fase 4P: Prasyarat Keamanan & Format Sebelum `4C–4G`
-- [ ] **4P.1 Kunci spesifikasi wire format, pembulatan, dan ADR enkripsi.** Uji bangun Android `aws-lc-rs 1.20.0` (`aarch64-linux-android`, API 24, NDK r28c) **sudah lulus** di `/tmp/uji-aws-lc-rs-android` dan dicatat di **`ADR-0042`**. Sisanya: kunci ADR untuk `format_version = 2`, pembulatan *half away from zero*, `device_seq` A1, *envelope encryption*, dan nomor migrasi `0013+`/`0009+`.
-  - **Cek:** ADR disetujui pemilik (`ADR-0042` sudah ada); uji jalan di HP/emulator Android asli dan bentrok simbol dengan OpenSSL SQLCipher (`ADR-0009`) dicek di `4P.2`.
+- [x] **4P.1 Kunci spesifikasi wire format, pembulatan, dan ADR enkripsi.** Uji bangun Android `aws-lc-rs 1.20.0` (`aarch64-linux-android`, API 24, NDK r28c) **sudah lulus** di `/tmp/uji-aws-lc-rs-android` dan dicatat di **`ADR-0042`**. Seluruh spesifikasi `format_version = 2`, pembulatan *half away from zero*, `device_seq` A1, *envelope encryption*, dan nomor migrasi `0014+`/`0009+` sudah dikunci di **`ADR-0043`**.
+  - **Cek:** ADR disetujui pemilik (`ADR-0042` dan `ADR-0043` sudah **Disetujui**); uji jalan di emulator Android `x86_64` dan bentrok simbol dengan OpenSSL SQLCipher (`ADR-0009`) sudah lulus di `4P.2` (`run 52664234842`); uji **ARM64 di HP asli** tetap `[ ]` di `5.5`.
   - **Ketergantungan:** `RFC-0019`–`RFC-0022` disetujui pemilik.
-  - **Status RFC/ADR:** `RFC-0021`, `RFC-0022` **Disetujui**; `ADR-0042` (Disetujui).
+  - **Status RFC/ADR:** `RFC-0021`, `RFC-0022` **Disetujui**; `ADR-0042` (Disetujui); `ADR-0043` (Disetujui).
 - [x] **4P.2 Token sesi pemilik & *envelope encryption* antrean offline.** Implementasi token sesi pemilik berumur pendek (*idle lock* wajib jam monotonik `elapsedRealtime`), kunci publik enkripsi server bertanda tangan Ed25519 di data turun, dan pembungkus *ciphertext* memakai **`aws-lc-rs 1.20.0`** (tanpa pustaka AEAD baru, `ADR-0042`) untuk `harga_beli` dan `harga_setor` (AAD per baris sesuai `RFC-0022`).
   - **Catatan jujur:** perlindungan `harga_beli`/`harga_setor` di antrean kirim HP **belum terbukti** secara end-to-end (dipindah ke `4E.1` dan `4G.1`), dan uji runtime **ARM64 di HP asli masih wajib** (`5.5`).
   - **Cek:** kasir tidak pernah bisa membaca `harga_beli`/`harga_setor` di antrean maupun data turun; anti-bocor `BUG-0007` lolos tes otomatis; cek tidak ada bentrok simbol dengan SQLCipher OpenSSL (`ADR-0009`) di `ata-ffi`.
