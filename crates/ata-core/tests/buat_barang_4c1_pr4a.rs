@@ -5,7 +5,7 @@
 //! - Kolom 5-11 yang dikembalikan ke bawaan tetap sampai benar di HP baru.
 
 use ata_core::buat_barang::{ErrorBuatBarang, validasi_product_create};
-use ata_core::db::{KunciDb, VERSI_SKEMA_TERBARU, buka_db_memori};
+use ata_core::db::{KunciDb, buka_db_memori};
 use ata_core::perintah::{ProductCreateBody, ProductUnitDraft, hash_awal};
 use ata_core::sinkron_turun::proto::downlink_change::Entity;
 use ata_core::sinkron_turun::proto::{
@@ -174,7 +174,7 @@ fn hp_pembuat_menerima_downlink_konflik_sku_tanpa_menghapus_barang() {
 #[test]
 fn allow_fraction_dan_reset_kolom_5_sampai_11_sampai_ke_hp_baru() {
     let mut db = buka_db_memori(&KunciDb::dari_bytes(KUNCI_DB)).unwrap();
-    assert_eq!(VERSI_SKEMA_TERBARU, 11);
+    assert!(db.versi_skema().unwrap() >= 11);
     let head = hash_awal(&TENANT_ID, &DEVICE_ID);
     db.conn()
         .execute(

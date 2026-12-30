@@ -236,3 +236,35 @@ pub fn hitung_beli_per_nominal(
         qty_milli: JumlahMilli::dari_i64(qty_milli),
     })
 }
+
+/// Menghitung pengurangan/perubahan stok dalam satuan dasar perseribu (`qty_milli`)
+/// memakai aritmetika `i128` dan pembulatan setengah menjauh dari nol (`ADR-0043`).
+///
+/// Dipakai bersama oleh HP (`ata-core`) dan server (`ata-server`) agar hasil
+/// selalu identik.
+/// - `conversion_milli = None` berarti format lama (`v1`) atau tanpa satuan -> `1_000`.
+/// - `qty_milli <= 0`, `conversion_milli <= 0`, dan hasil pembulatan `0` ditolak.
+pub fn hitung_stok_dasar_milli(
+    qty_milli: i64,
+    conversion_milli: Option<i64>,
+) -> Result<i64, ErrorSatuan> {
+    if qty_milli <= 0 {
+        return Err(ErrorSatuan::Uang(ErrorUang::JumlahHarusPositif {
+            nilai: qty_milli,
+        }));
+    }
+    let konversi = conversion_milli.unwrap_or(SKALA_MILLI);
+    if konversi <= 0 {
+        return Err(ErrorSatuan::KonversiTidakPositif { nilai: konversi });
+    }
+    let pembilang = i128::from(qty_milli)
+        .checked_mul(i128::from(konversi))
+        .ok_or(ErrorSatuan::Uang(ErrorUang::Overflow))?;
+    let hasil = bagi_bulat_setengah_jauh_dari_nol(pembilang, i128::from(SKALA_MILLI))?;
+    if hasil <= 0 {
+        return Err(ErrorSatuan::Uang(ErrorUang::JumlahHarusPositif {
+            nilai: hasil,
+        }));
+    }
+    Ok(hasil)
+}

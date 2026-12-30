@@ -176,6 +176,18 @@ pub(super) fn peta_error_penjualan(err: ErrorPenjualan) -> UiError {
         }
         ErrorPenjualan::ProdukTidakDitemukan => UiError::kode(UiErrorCode::ProductNotFound),
         ErrorPenjualan::ProdukNonaktif => UiError::kode(UiErrorCode::ProductInactive),
+        ErrorPenjualan::SatuanNonaktif { unit_name } => UiError::dengan_detail(
+            UiErrorCode::ProductInactive,
+            format!("satuan '{unit_name}' sudah tidak aktif"),
+        ),
+        ErrorPenjualan::IsiSatuanBerubah {
+            unit_name,
+            lama_milli,
+            baru_milli,
+        } => UiError::dengan_detail(
+            UiErrorCode::ProductInactive,
+            format!("isi satuan '{unit_name}' berubah dari {lama_milli} ke {baru_milli} milli"),
+        ),
         ErrorPenjualan::HargaTidakDitemukan => UiError::kode(UiErrorCode::PriceNotFound),
         ErrorPenjualan::KodeTokoKosong => UiError::kode(UiErrorCode::DeviceNotReady),
         ErrorPenjualan::LuapanAritmetika => UiError::kode(UiErrorCode::ArithmeticOverflow),

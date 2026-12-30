@@ -1355,6 +1355,9 @@ async fn pr4a_product_create_allow_fraction_dan_penjualan_v2() -> Result<(), Str
                     discount: 0,
                     tax: 0,
                     locked_subtotal_rp: Some(5_000),
+                    unit_id: None,
+                    unit_name: None,
+                    conversion_milli: None,
                 },
                 SaleLine {
                     line_no: 2,
@@ -1365,6 +1368,9 @@ async fn pr4a_product_create_allow_fraction_dan_penjualan_v2() -> Result<(), Str
                     discount: 0,
                     tax: 0,
                     locked_subtotal_rp: None,
+                    unit_id: None,
+                    unit_name: None,
+                    conversion_milli: None,
                 },
             ],
             payments: vec![SalePayment {
@@ -1465,9 +1471,105 @@ async fn pr4a_product_create_allow_fraction_dan_penjualan_v2() -> Result<(), Str
         .get(0);
     assert_eq!(pemilik_bc, prod_lama, "barcode asli tidak boleh direbut");
 
-    // seq 6: PRODUCT_CREATE memuat harga_setor -> ditolak validasi ata-core sebelum kirim.
+    // seq 6: UNIT_NOT_FOUND -> penjualan tetap disimpan, diberi tanda periksa UNIT_NOT_FOUND.
+    let kirim_cek_flag_satuan = |seq: u64,
+                                 prev: [u8; 32],
+                                 sale_id: Uuid,
+                                 product_id: Uuid,
+                                 unit_id: Uuid,
+                                 unit_name: &str,
+                                 conv: i64,
+                                 struk: &str| {
+        buat_perintah(
+            &hdr(seq, VERSI_FORMAT_V2, CommandType::SaleComplete),
+            &SaleCompleteBody {
+                sale_id: sale_id.as_bytes().to_vec(),
+                session_id: session_id.as_bytes().to_vec(),
+                receipt_no: struk.to_owned(),
+                lines: vec![SaleLine {
+                    line_no: 1,
+                    product_id: product_id.as_bytes().to_vec(),
+                    name: "Uji Satuan PG".to_owned(),
+                    qty_milli: 1_000,
+                    unit_price: 18_000,
+                    discount: 0,
+                    tax: 0,
+                    locked_subtotal_rp: None,
+                    unit_id: Some(unit_id.as_bytes().to_vec()),
+                    unit_name: Some(unit_name.to_owned()),
+                    conversion_milli: Some(conv),
+                }],
+                payments: vec![SalePayment {
+                    payment_id: Uuid::now_v7().as_bytes().to_vec(),
+                    method: PaymentMethod::Cash as i32,
+                    amount: 18_000,
+                    provider: String::new(),
+                    provider_ref: String::new(),
+                }],
+                total: 18_000,
+                paid: 18_000,
+                change_due: 0,
+                cart_discount: 0,
+            },
+            prev,
+        )
+        .map_err(|e| format!("buat perintah seq {seq}: {e:?}"))
+    };
+
+    let kasus_satuan = [
+        (
+            6u64,
+            prod_gula,
+            Uuid::now_v7(),
+            "Unit Hilang",
+            1_000i64,
+            "STRUK-UNIT-6",
+            "UNIT_NOT_FOUND",
+        ),
+        (
+            7u64,
+            prod_bentrok,
+            unit_kg,
+            "Kg Milik Gula",
+            1_000i64,
+            "STRUK-UNIT-7",
+            "UNIT_PRODUCT_MISMATCH",
+        ),
+        (
+            8u64,
+            prod_gula,
+            unit_kg,
+            "Kg Isi Beda",
+            25_000i64,
+            "STRUK-UNIT-8",
+            "UNIT_CONVERSION_MISMATCH",
+        ),
+    ];
+    let mut prev_hash = p5_bc.hash;
+    for (seq, pid, uid, uname, conv, struk, expected_reason) in kasus_satuan {
+        let sid = Uuid::now_v7();
+        let cmd = kirim_cek_flag_satuan(seq, prev_hash, sid, pid, uid, uname, conv, struk)?;
+        let resp = kirim(cmd.clone()).await?;
+        assert_eq!(
+            resp.status(),
+            reqwest::StatusCode::OK,
+            "penjualan {expected_reason} wajib tetap disimpan (200 OK)"
+        );
+        let reason: String = admin
+            .query_one(
+                "SELECT reason FROM sale_amount_review_flag WHERE tenant_id = $1 AND sale_id = $2",
+                &[&tenant_id, &sid],
+            )
+            .await
+            .map_err(|e| format!("cek flag {expected_reason}: {e}"))?
+            .get(0);
+        assert_eq!(reason, expected_reason);
+        prev_hash = cmd.hash;
+    }
+
+    // seq 9: PRODUCT_CREATE memuat harga_setor -> ditolak validasi ata-core sebelum kirim.
     let bad = buat_perintah(
-        &hdr(6, VERSI_FORMAT_V1, CommandType::ProductCreate),
+        &hdr(9, VERSI_FORMAT_V1, CommandType::ProductCreate),
         &ProductCreateBody {
             product_id: prod_terlarang.as_bytes().to_vec(),
             sku: "BAD-COST".to_owned(),
@@ -1483,7 +1585,7 @@ async fn pr4a_product_create_allow_fraction_dan_penjualan_v2() -> Result<(), Str
             barcodes: Vec::new(),
             units: Vec::new(),
         },
-        p5_bc.hash,
+        prev_hash,
     );
     assert!(
         bad.is_err(),

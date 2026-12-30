@@ -184,3 +184,128 @@ pub fn validasi_product_create(
         min_stock_milli: body.min_stock_milli,
     })
 }
+
+/// Masukan untuk menyimpan barang baru, satuan, dan perintah `PRODUCT_CREATE = 23`
+/// dalam satu transaksi SQLite lokal.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InputSimpanBarangBaru {
+    pub command_id: [u8; crate::perintah::PANJANG_ID],
+    pub actor_user_id: [u8; crate::perintah::PANJANG_ID],
+    pub occurred_at_ms: i64,
+    pub business_date: u32,
+    pub catalog_version: u64,
+    pub body: crate::perintah::ProductCreateBody,
+}
+
+/// Hasil penyimpanan barang baru lokal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HasilSimpanBarangBaru {
+    pub product_id: [u8; crate::perintah::PANJANG_ID],
+    pub device_seq: u64,
+}
+
+/// Menyimpan `product`, `product_barcode`, `product_unit`, dan perintah `PRODUCT_CREATE = 23`
+/// ke `command` (beserta majukan `device_state.next_seq`) dalam **satu transaksi SQLite**.
+///
+/// Jika salah satu langkah gagal, seluruh perubahan dibatalkan otomatis (rollback).
+pub fn simpan_barang_baru(
+    db: &mut crate::db::Database,
+    input: &InputSimpanBarangBaru,
+) -> Result<HasilSimpanBarangBaru, ErrorBuatBarang> {
+    let valid = validasi_product_create(&input.body)?;
+    let product_id: [u8; crate::perintah::PANJANG_ID] = input
+        .body
+        .product_id
+        .as_slice()
+        .try_into()
+        .map_err(|_| ErrorBuatBarang::PesanTidakValid("product_id wajib 16 byte".to_owned()))?;
+
+    let tx = db
+        .conn_mut()
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| ErrorBuatBarang::PesanTidakValid(format!("gagal buka transaksi: {e}")))?;
+
+    let state = crate::sesi::baca_device_state(&tx)
+        .map_err(|e| ErrorBuatBarang::PesanTidakValid(format!("gagal baca device_state: {e}")))?;
+
+    let header = crate::perintah::CommandHeader {
+        format_version: crate::perintah::VERSI_FORMAT_V1,
+        tenant_id: state.tenant_id.to_vec(),
+        store_id: state.store_id.to_vec(),
+        device_id: state.device_id.to_vec(),
+        device_seq: state.next_seq,
+        command_id: input.command_id.to_vec(),
+        command_type: crate::perintah::CommandType::ProductCreate as i32,
+        occurred_at_ms: input.occurred_at_ms,
+        business_date: input.business_date,
+        catalog_version: input.catalog_version,
+        actor_user_id: input.actor_user_id.to_vec(),
+    };
+    let perintah = crate::perintah::buat_perintah(&header, &input.body, state.head_hash)
+        .map_err(|e| ErrorBuatBarang::PesanTidakValid(format!("gagal buat perintah: {e}")))?;
+
+    tx.execute(
+        "INSERT INTO product
+         (product_id, sku, name, active, ownership_kind, primary_location, backup_location,
+          track_expiry, expiry_alert_days, max_shrink_bps, min_stock_milli)
+         VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        (
+            &product_id[..],
+            &input.body.sku,
+            &input.body.name,
+            valid.ownership_kind,
+            valid.primary_location,
+            valid.backup_location,
+            i64::from(valid.track_expiry),
+            i64::from(valid.expiry_alert_days),
+            valid.max_shrink_bps.map(i64::from),
+            valid.min_stock_milli,
+        ),
+    )
+    .map_err(|e| ErrorBuatBarang::PesanTidakValid(format!("gagal simpan product: {e}")))?;
+
+    for bc in &input.body.barcodes {
+        tx.execute(
+            "INSERT INTO barcode (code, product_id) VALUES (?1, ?2)",
+            (bc, &product_id[..]),
+        )
+        .map_err(|e| ErrorBuatBarang::PesanTidakValid(format!("gagal simpan barcode: {e}")))?;
+    }
+
+    for unit in &input.body.units {
+        tx.execute(
+            "INSERT INTO product_unit
+             (unit_id, product_id, unit_name, conversion_milli, barcode, sell_price_rp,
+              is_base, active, allow_fraction)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            (
+                unit.unit_id.as_slice(),
+                &product_id[..],
+                &unit.unit_name,
+                unit.conversion_milli,
+                unit.barcode.as_deref(),
+                unit.sell_price_rp,
+                i64::from(unit.is_base),
+                i64::from(unit.active),
+                i64::from(unit.allow_fraction),
+            ),
+        )
+        .map_err(|e| ErrorBuatBarang::PesanTidakValid(format!("gagal simpan product_unit: {e}")))?;
+    }
+
+    crate::sesi::simpan_perintah_dan_majukan_state(
+        &tx,
+        state.next_seq,
+        &input.command_id,
+        &perintah,
+    )
+    .map_err(|e| ErrorBuatBarang::PesanTidakValid(format!("gagal antre perintah: {e}")))?;
+
+    tx.commit()
+        .map_err(|e| ErrorBuatBarang::PesanTidakValid(format!("gagal commit barang baru: {e}")))?;
+
+    Ok(HasilSimpanBarangBaru {
+        product_id,
+        device_seq: state.next_seq,
+    })
+}
