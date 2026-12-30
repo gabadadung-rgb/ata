@@ -123,7 +123,7 @@ impl FfiMesinKasir {
         &self,
         input: crate::barang_satuan::FfiBarangBaruInput,
         isi_utuh_per_satuan: Vec<i64>,
-    ) -> Result<FfiViewState, FfiUiError> {
+    ) -> Result<Vec<u8>, FfiUiError> {
         if input.units.len() != isi_utuh_per_satuan.len() {
             return Err(FfiUiError::Kode {
                 code: FfiUiErrorCode::InvalidInput,
@@ -132,10 +132,12 @@ impl FfiMesinKasir {
         }
         let mut konversi_input = input;
         for (unit, isi_utuh) in konversi_input.units.iter_mut().zip(isi_utuh_per_satuan) {
-            unit.conversion_milli = ata_core::pratinjau_satuan::konversi_isi_utuh_ke_milli(isi_utuh)
-                .map_err(|e| FfiUiError::Kode {
-                    code: FfiUiErrorCode::InvalidInput,
-                    detail: Some(e.to_string()),
+            unit.conversion_milli =
+                ata_core::pratinjau_satuan::konversi_isi_utuh_ke_milli(isi_utuh).map_err(|e| {
+                    FfiUiError::Kode {
+                        code: FfiUiErrorCode::InvalidInput,
+                        detail: Some(e.to_string()),
+                    }
                 })?;
         }
         self.simpan_barang_baru(konversi_input)
