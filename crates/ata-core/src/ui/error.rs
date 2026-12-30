@@ -1,6 +1,8 @@
 use core::fmt;
 
+use crate::buat_barang::ErrorBuatBarang;
 use crate::db::DbError;
+use crate::hitung_satuan::ErrorSatuan;
 use crate::penjualan::ErrorPenjualan;
 use crate::sesi::ErrorSesi;
 use crate::uang::ErrorUang;
@@ -22,6 +24,13 @@ pub enum UiErrorCode {
     CartEmpty,
     ProductNotFound,
     ProductInactive,
+    UnitInactive,
+    UnitConversionChanged,
+    UnitProductMismatch,
+    UnitNominalNotAllowed,
+    UnitFractionNotAllowed,
+    ForbiddenCostField,
+    NonPositiveAmount,
     PriceNotFound,
     InsufficientPayment,
     InvalidInput,
@@ -54,6 +63,13 @@ impl UiErrorCode {
             Self::CartEmpty => "CART_EMPTY",
             Self::ProductNotFound => "PRODUCT_NOT_FOUND",
             Self::ProductInactive => "PRODUCT_INACTIVE",
+            Self::UnitInactive => "UNIT_INACTIVE",
+            Self::UnitConversionChanged => "UNIT_CONVERSION_CHANGED",
+            Self::UnitProductMismatch => "UNIT_PRODUCT_MISMATCH",
+            Self::UnitNominalNotAllowed => "UNIT_NOMINAL_NOT_ALLOWED",
+            Self::UnitFractionNotAllowed => "UNIT_FRACTION_NOT_ALLOWED",
+            Self::ForbiddenCostField => "FORBIDDEN_COST_FIELD",
+            Self::NonPositiveAmount => "NON_POSITIVE_AMOUNT",
             Self::PriceNotFound => "PRICE_NOT_FOUND",
             Self::InsufficientPayment => "INSUFFICIENT_PAYMENT",
             Self::InvalidInput => "INVALID_INPUT",
@@ -148,12 +164,17 @@ pub(super) fn peta_error_uang(err: ErrorUang) -> UiError {
             UiErrorCode::InsufficientPayment,
             format!("total={total},paid={diterima}"),
         ),
+        ErrorUang::JumlahHarusPositif { .. } => {
+            UiError::dengan_detail(UiErrorCode::NonPositiveAmount, err.to_string())
+        }
         ErrorUang::Overflow => UiError::kode(UiErrorCode::ArithmeticOverflow),
         lain => UiError::dengan_detail(UiErrorCode::InvalidInput, lain.to_string()),
     }
 }
 
-pub(super) fn peta_error_penjualan(err: ErrorPenjualan) -> UiError {
+/// Memetakan kesalahan penjualan (`ata-core`) menjadi `UiError` terstruktur.
+#[must_use]
+pub fn peta_error_penjualan(err: ErrorPenjualan) -> UiError {
     match err {
         ErrorPenjualan::Sesi(e) => peta_error_sesi(e),
         ErrorPenjualan::Uang(e) => peta_error_uang(e),
@@ -177,7 +198,7 @@ pub(super) fn peta_error_penjualan(err: ErrorPenjualan) -> UiError {
         ErrorPenjualan::ProdukTidakDitemukan => UiError::kode(UiErrorCode::ProductNotFound),
         ErrorPenjualan::ProdukNonaktif => UiError::kode(UiErrorCode::ProductInactive),
         ErrorPenjualan::SatuanNonaktif { unit_name } => UiError::dengan_detail(
-            UiErrorCode::ProductInactive,
+            UiErrorCode::UnitInactive,
             format!("satuan '{unit_name}' sudah tidak aktif"),
         ),
         ErrorPenjualan::IsiSatuanBerubah {
@@ -185,13 +206,61 @@ pub(super) fn peta_error_penjualan(err: ErrorPenjualan) -> UiError {
             lama_milli,
             baru_milli,
         } => UiError::dengan_detail(
-            UiErrorCode::ProductInactive,
+            UiErrorCode::UnitConversionChanged,
             format!("isi satuan '{unit_name}' berubah dari {lama_milli} ke {baru_milli} milli"),
         ),
+        ErrorPenjualan::SatuanTidakCocok => UiError::kode(UiErrorCode::UnitProductMismatch),
+        ErrorPenjualan::NominalTidakDiizinkan { unit_name } => UiError::dengan_detail(
+            UiErrorCode::UnitNominalNotAllowed,
+            format!("satuan '{unit_name}' tidak boleh dijual per nominal rupiah"),
+        ),
+        ErrorPenjualan::PecahanTidakDiizinkan { unit_name } => UiError::dengan_detail(
+            UiErrorCode::UnitFractionNotAllowed,
+            format!("satuan '{unit_name}' tidak boleh dijual pecahan"),
+        ),
+        ErrorPenjualan::JumlahTidakPositif { keterangan } => {
+            UiError::dengan_detail(UiErrorCode::NonPositiveAmount, keterangan)
+        }
         ErrorPenjualan::HargaTidakDitemukan => UiError::kode(UiErrorCode::PriceNotFound),
         ErrorPenjualan::KodeTokoKosong => UiError::kode(UiErrorCode::DeviceNotReady),
         ErrorPenjualan::LuapanAritmetika => UiError::kode(UiErrorCode::ArithmeticOverflow),
         ErrorPenjualan::DataRusak(d) => UiError::dengan_detail(UiErrorCode::DbError, d),
         ErrorPenjualan::Sqlite(e) => peta_error_sqlite(e),
+    }
+}
+
+/// Memetakan kesalahan buat barang baru menjadi `UiError` terstruktur.
+#[must_use]
+pub fn peta_error_buat_barang(err: ErrorBuatBarang) -> UiError {
+    match err {
+        ErrorBuatBarang::MengandungDataModalTerlarang => {
+            UiError::kode(UiErrorCode::ForbiddenCostField)
+        }
+        ErrorBuatBarang::PesanTidakValid(msg) => {
+            UiError::dengan_detail(UiErrorCode::InvalidInput, msg)
+        }
+        ErrorBuatBarang::Database(msg) => UiError::dengan_detail(UiErrorCode::DbError, msg),
+    }
+}
+
+/// Memetakan kesalahan aturan satuan (`hitung_satuan`) menjadi `UiError` terstruktur.
+#[must_use]
+pub fn peta_error_satuan(err: ErrorSatuan) -> UiError {
+    match err {
+        ErrorSatuan::PecahanTidakDiizinkan { .. } => {
+            UiError::dengan_detail(UiErrorCode::UnitFractionNotAllowed, err.to_string())
+        }
+        ErrorSatuan::BeliNominalTidakDiizinkan { .. } => {
+            UiError::dengan_detail(UiErrorCode::UnitNominalNotAllowed, err.to_string())
+        }
+        ErrorSatuan::KonversiTidakPositif { .. }
+        | ErrorSatuan::NominalHarusPositif { .. }
+        | ErrorSatuan::HargaHarusPositif { .. } => {
+            UiError::dengan_detail(UiErrorCode::NonPositiveAmount, err.to_string())
+        }
+        ErrorSatuan::Uang(e) => peta_error_uang(e),
+        ErrorSatuan::KonversiDasarBukanSeribu { .. } => {
+            UiError::dengan_detail(UiErrorCode::InvalidInput, err.to_string())
+        }
     }
 }

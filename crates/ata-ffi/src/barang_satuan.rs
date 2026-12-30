@@ -9,6 +9,7 @@ use ata_core::hitung_satuan::{SatuanBarang, hitung_beli_per_nominal};
 use ata_core::penjualan::{InputTambahBarangSatuan, tambah_barang_satuan};
 use ata_core::perintah::{PANJANG_ID, ProductCreateBody, ProductUnitDraft};
 use ata_core::uang::Rupiah;
+use ata_core::ui::{peta_error_buat_barang, peta_error_penjualan, peta_error_satuan};
 
 /// Masukan satu satuan barang dari layar Android.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -121,10 +122,6 @@ fn err_db(pesan: impl ToString) -> FfiUiError {
     FfiUiError::dari(FfiUiErrorCode::DbError, Some(pesan.to_string()))
 }
 
-fn err_input(pesan: impl ToString) -> FfiUiError {
-    FfiUiError::dari(FfiUiErrorCode::InvalidInput, Some(pesan.to_string()))
-}
-
 /// Menghitung jumlah barang (`qty_milli`) untuk pembelian per nominal rupiah
 /// memakai aturan pembulatan resmi `ata-core` (`ADR-0043`).
 #[uniffi::export]
@@ -147,7 +144,7 @@ pub fn hitung_beli_nominal_ffi(
         Rupiah::dari_i64(harga_per_satuan_rp),
         &satuan,
     )
-    .map_err(err_input)?;
+    .map_err(|e| peta_error(peta_error_satuan(e)))?;
 
     Ok(FfiHasilHitungNominal {
         qty_milli: hasil.qty_milli.nilai(),
@@ -201,7 +198,9 @@ impl FfiMesinKasir {
 
         let hasil = self
             .mesin
-            .dengan_db(|db| Ok(simpan_barang_baru(db, &req).map_err(err_input)))
+            .dengan_db(|db| {
+                Ok(simpan_barang_baru(db, &req).map_err(|e| peta_error(peta_error_buat_barang(e))))
+            })
             .map_err(peta_error)??;
         Ok(hasil.product_id.to_vec())
     }
@@ -328,7 +327,9 @@ impl FfiMesinKasir {
         };
         let hasil = self
             .mesin
-            .dengan_db(|db| Ok(tambah_barang_satuan(db, &req).map_err(err_input)))
+            .dengan_db(|db| {
+                Ok(tambah_barang_satuan(db, &req).map_err(|e| peta_error(peta_error_penjualan(e))))
+            })
             .map_err(peta_error)??;
         let state = self
             .mesin
@@ -356,7 +357,10 @@ impl FfiMesinKasir {
             sale_id: ke_id_16(&sale_id, "sale_id")?,
         };
         self.mesin
-            .dengan_db(|db| Ok(ata_core::penjualan::buat_keranjang(db, &req).map_err(err_input)))
+            .dengan_db(|db| {
+                Ok(ata_core::penjualan::buat_keranjang(db, &req)
+                    .map_err(|e| peta_error(peta_error_penjualan(e))))
+            })
             .map_err(peta_error)??;
         self.mesin
             .pilih_keranjang_aktif(cart_id_arr)

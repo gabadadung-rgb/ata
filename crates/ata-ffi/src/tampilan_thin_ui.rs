@@ -230,12 +230,8 @@ impl FfiMesinKasir {
         self.mesin
             .dengan_db(|db| {
                 Ok(
-                    ubah_qty_baris_stepper_db(db, &cart_id, line_no, revision, tambah).map_err(
-                        |e| FfiUiError::Kode {
-                            code: FfiUiErrorCode::InvalidInput,
-                            detail: Some(e.to_string()),
-                        },
-                    ),
+                    ubah_qty_baris_stepper_db(db, &cart_id, line_no, revision, tambah)
+                        .map_err(|e| peta_error(ata_core::ui::peta_error_penjualan(e))),
                 )
             })
             .map_err(peta_error)??;
@@ -269,12 +265,8 @@ impl FfiMesinKasir {
         let mut konversi_input = input;
         for (unit, isi_utuh) in konversi_input.units.iter_mut().zip(isi_utuh_per_satuan) {
             unit.conversion_milli =
-                ata_core::pratinjau_satuan::konversi_isi_utuh_ke_milli(isi_utuh).map_err(|e| {
-                    FfiUiError::Kode {
-                        code: FfiUiErrorCode::InvalidInput,
-                        detail: Some(e.to_string()),
-                    }
-                })?;
+                ata_core::pratinjau_satuan::konversi_isi_utuh_ke_milli(isi_utuh)
+                    .map_err(|e| peta_error(ata_core::ui::peta_error_penjualan(e)))?;
         }
         self.simpan_barang_baru(konversi_input)
     }

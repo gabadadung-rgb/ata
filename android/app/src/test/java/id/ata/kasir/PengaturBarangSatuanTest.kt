@@ -28,14 +28,69 @@ class PengaturBarangSatuanTest {
 
     @Test
     fun pesanErrorSatuanMemberiArahanJelas() {
-        val nonaktif = PengaturBarangSatuan.terjemahkanErrorSatuan("satuan 'Karung 25kg' sudah tidak aktif")
+        val nonaktif = PengaturBarangSatuan.terjemahkanErrorSatuan(
+            uniffi.ata_ffi.FfiUiErrorCode.UNIT_INACTIVE,
+        )
         assertTrue(nonaktif.contains("Hapus baris ini"))
 
-        val isiBerubah = PengaturBarangSatuan.terjemahkanErrorSatuan("isi satuan 'Karung' berubah dari 25000 menjadi 20000 milli")
+        val isiBerubah = PengaturBarangSatuan.terjemahkanErrorSatuan(
+            uniffi.ata_ffi.FfiUiErrorCode.UNIT_CONVERSION_CHANGED,
+        )
         assertTrue(isiBerubah.contains("tambahkan ulang"))
 
-        val rahasia = PengaturBarangSatuan.terjemahkanErrorSatuan("payload memuat harga_setor")
+        val tidakCocok = PengaturBarangSatuan.terjemahkanErrorSatuan(
+            uniffi.ata_ffi.FfiUiErrorCode.UNIT_PRODUCT_MISMATCH,
+        )
+        assertTrue(tidakCocok.contains("tidak cocok"))
+
+        val tolakNominal = PengaturBarangSatuan.terjemahkanErrorSatuan(
+            uniffi.ata_ffi.FfiUiErrorCode.UNIT_NOMINAL_NOT_ALLOWED,
+        )
+        assertTrue(tolakNominal.contains("Utuh"))
+
+        val tolakPecahan = PengaturBarangSatuan.terjemahkanErrorSatuan(
+            uniffi.ata_ffi.FfiUiErrorCode.UNIT_FRACTION_NOT_ALLOWED,
+        )
+        assertTrue(tolakPecahan.contains("bulat"))
+
+        val rahasia = PengaturBarangSatuan.terjemahkanErrorSatuan(
+            uniffi.ata_ffi.FfiUiErrorCode.FORBIDDEN_COST_FIELD,
+        )
         assertTrue(rahasia.contains("harga setor"))
+
+        val bukanPositif = PengaturBarangSatuan.terjemahkanErrorSatuan(
+            uniffi.ata_ffi.FfiUiErrorCode.NON_POSITIVE_AMOUNT,
+        )
+        assertTrue(bukanPositif.contains("lebih dari 0"))
+
+        val detailAsli = "SKU 'SKU-1' sudah dipakai barang lain. Gunakan SKU lain."
+        assertEquals(
+            detailAsli,
+            PengaturBarangSatuan.terjemahkanErrorSatuan(
+                uniffi.ata_ffi.FfiUiErrorCode.INVALID_INPUT,
+                detailAsli,
+            ),
+        )
+        assertTrue(
+            PengaturBarangSatuan.terjemahkanErrorSatuan(
+                uniffi.ata_ffi.FfiUiErrorCode.INVALID_INPUT,
+                "   ",
+            ).contains("Masukan tidak valid"),
+        )
+
+        val dbErr = PengaturBarangSatuan.terjemahkanErrorSatuan(
+            uniffi.ata_ffi.FfiUiErrorCode.DB_ERROR,
+            "SELECT * FROM rahasia",
+        )
+        assertTrue(dbErr.contains("Penyimpanan lokal bermasalah"))
+        assertFalse(dbErr.contains("SELECT"))
+
+        // Keputusan hanya dari code, bukan teks detail yang menyesatkan.
+        val menyesatkan = PengaturBarangSatuan.terjemahkanErrorSatuan(
+            uniffi.ata_ffi.FfiUiErrorCode.UNIT_INACTIVE,
+            "payload memuat harga_setor dan tidak boleh dijual pecahan",
+        )
+        assertTrue(menyesatkan.contains("sudah tidak aktif"))
 
         assertEquals(16, PengaturBarangSatuan.uuidKe16Byte().size)
     }

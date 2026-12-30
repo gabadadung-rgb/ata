@@ -785,16 +785,14 @@ class KasirViewModel(
                             IllegalStateException("Barang tersimpan tetapi gagal dibaca ulang."),
                         )
                     Result.success(terbaru)
-                } catch (e: FfiUiException) {
+                } catch (e: FfiUiException.Kode) {
                     Result.failure(
                         IllegalStateException(
-                            PengaturBarangSatuan.terjemahkanErrorSatuan(
-                                (e as? FfiUiException.Kode)?.detail ?: e.message,
-                            ),
+                            PengaturBarangSatuan.terjemahkanErrorSatuan(e.code, e.detail),
                         ),
                     )
-                } catch (e: Throwable) {
-                    Result.failure(IllegalStateException(PengaturBarangSatuan.terjemahkanErrorSatuan(e.message)))
+                } catch (_: Throwable) {
+                    Result.failure(IllegalStateException(PengaturBarangSatuan.pesanGagalUmumSatuan()))
                 } finally {
                     penjagaSimpanBarang.selesai()
                 }
@@ -840,16 +838,14 @@ class KasirViewModel(
                         ),
                     )
                     Result.success(res)
-                } catch (e: FfiUiException) {
+                } catch (e: FfiUiException.Kode) {
                     Result.failure(
                         IllegalStateException(
-                            PengaturBarangSatuan.terjemahkanErrorSatuan(
-                                (e as? FfiUiException.Kode)?.detail ?: e.message,
-                            ),
+                            PengaturBarangSatuan.terjemahkanErrorSatuan(e.code, e.detail),
                         ),
                     )
-                } catch (e: Throwable) {
-                    Result.failure(IllegalStateException(PengaturBarangSatuan.terjemahkanErrorSatuan(e.message)))
+                } catch (_: Throwable) {
+                    Result.failure(IllegalStateException(PengaturBarangSatuan.pesanGagalUmumSatuan()))
                 }
             }
             onSelesai(hasil)
@@ -1393,14 +1389,15 @@ class KasirViewModel(
                 FfiUiErrorCode.CART_NOT_HELD -> "Keranjang tidak dalam status ditahan."
                 FfiUiErrorCode.CART_EMPTY -> "Keranjang masih kosong."
                 FfiUiErrorCode.PRODUCT_NOT_FOUND -> "Barang atau barcode tidak ditemukan."
-                FfiUiErrorCode.PRODUCT_INACTIVE -> {
-                    val detail = err.detail.orEmpty()
-                    if (detail.contains("satuan", ignoreCase = true)) {
-                        PengaturBarangSatuan.terjemahkanErrorSatuan(detail)
-                    } else {
-                        "Barang sedang tidak aktif."
-                    }
-                }
+                FfiUiErrorCode.PRODUCT_INACTIVE -> "Barang sedang tidak aktif."
+                FfiUiErrorCode.UNIT_INACTIVE,
+                FfiUiErrorCode.UNIT_CONVERSION_CHANGED,
+                FfiUiErrorCode.UNIT_PRODUCT_MISMATCH,
+                FfiUiErrorCode.UNIT_NOMINAL_NOT_ALLOWED,
+                FfiUiErrorCode.UNIT_FRACTION_NOT_ALLOWED,
+                FfiUiErrorCode.FORBIDDEN_COST_FIELD,
+                FfiUiErrorCode.NON_POSITIVE_AMOUNT,
+                -> PengaturBarangSatuan.terjemahkanErrorSatuan(err.code, err.detail)
                 FfiUiErrorCode.PRICE_NOT_FOUND -> "Harga aktif barang belum tersedia."
                 FfiUiErrorCode.INSUFFICIENT_PAYMENT -> "Uang yang diterima kurang dari total tagihan."
                 FfiUiErrorCode.ARITHMETIC_OVERFLOW -> "Nilai melebihi batas perhitungan aman."

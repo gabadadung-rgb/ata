@@ -29,6 +29,7 @@ pub struct BarangBaruValid<'a> {
 pub enum ErrorBuatBarang {
     PesanTidakValid(String),
     MengandungDataModalTerlarang,
+    Database(String),
 }
 
 impl fmt::Display for ErrorBuatBarang {
@@ -41,6 +42,7 @@ impl fmt::Display for ErrorBuatBarang {
                     "Data barang tidak boleh memuat harga beli atau harga setor."
                 )
             }
+            Self::Database(msg) => write!(f, "kesalahan database: {msg}"),
         }
     }
 }
@@ -299,10 +301,10 @@ pub fn simpan_barang_baru(
     let tx = db
         .conn_mut()
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(|e| ErrorBuatBarang::PesanTidakValid(format!("gagal buka transaksi: {e}")))?;
+        .map_err(|e| ErrorBuatBarang::Database(format!("gagal buka transaksi: {e}")))?;
 
     let state = crate::sesi::baca_device_state(&tx)
-        .map_err(|e| ErrorBuatBarang::PesanTidakValid(format!("gagal baca device_state: {e}")))?;
+        .map_err(|e| ErrorBuatBarang::Database(format!("gagal baca device_state: {e}")))?;
 
     let header = crate::perintah::CommandHeader {
         format_version: crate::perintah::VERSI_FORMAT_V1,
@@ -319,6 +321,29 @@ pub fn simpan_barang_baru(
     };
     let perintah = crate::perintah::buat_perintah(&header, &input.body, state.head_hash)
         .map_err(|e| ErrorBuatBarang::PesanTidakValid(format!("gagal buat perintah: {e}")))?;
+
+    let sku_ada: Option<i64> = tx
+        .query_row(
+            "SELECT 1 FROM product WHERE sku = ?1 LIMIT 1",
+            [&input.body.sku],
+            |r| r.get(0),
+        )
+        .map_or_else(
+            |e| {
+                if matches!(e, rusqlite::Error::QueryReturnedNoRows) {
+                    Ok(None)
+                } else {
+                    Err(ErrorBuatBarang::Database(format!("gagal periksa SKU: {e}")))
+                }
+            },
+            |v| Ok(Some(v)),
+        )?;
+    if sku_ada.is_some() {
+        return Err(ErrorBuatBarang::PesanTidakValid(format!(
+            "SKU '{}' sudah dipakai barang lain. Gunakan SKU lain.",
+            input.body.sku
+        )));
+    }
 
     tx.execute(
         "INSERT INTO product
@@ -338,14 +363,60 @@ pub fn simpan_barang_baru(
             valid.min_stock_milli,
         ),
     )
-    .map_err(|e| ErrorBuatBarang::PesanTidakValid(format!("gagal simpan product: {e}")))?;
+    .map_err(|e| {
+        if apakah_constraint_unique(&e) {
+            if let rusqlite::Error::SqliteFailure(_, Some(ref msg)) = e
+                && msg.contains("product.product_id")
+            {
+                return ErrorBuatBarang::PesanTidakValid(
+                    "ID barang sudah dipakai barang lain. Coba simpan ulang.".to_owned(),
+                );
+            }
+            ErrorBuatBarang::PesanTidakValid(format!(
+                "SKU '{}' sudah dipakai barang lain. Gunakan SKU lain.",
+                input.body.sku
+            ))
+        } else {
+            ErrorBuatBarang::Database(format!("gagal simpan product: {e}"))
+        }
+    })?;
 
     for bc in &input.body.barcodes {
+        let bc_ada: Option<i64> = tx
+            .query_row("SELECT 1 FROM barcode WHERE code = ?1 LIMIT 1", [bc], |r| {
+                r.get(0)
+            })
+            .map_or_else(
+                |e| {
+                    if matches!(e, rusqlite::Error::QueryReturnedNoRows) {
+                        Ok(None)
+                    } else {
+                        Err(ErrorBuatBarang::Database(format!(
+                            "gagal periksa barcode: {e}"
+                        )))
+                    }
+                },
+                |v| Ok(Some(v)),
+            )?;
+        if bc_ada.is_some() {
+            return Err(ErrorBuatBarang::PesanTidakValid(format!(
+                "Barcode '{bc}' sudah dipakai barang lain. Gunakan barcode lain."
+            )));
+        }
+
         tx.execute(
             "INSERT INTO barcode (code, product_id) VALUES (?1, ?2)",
             (bc, &product_id[..]),
         )
-        .map_err(|e| ErrorBuatBarang::PesanTidakValid(format!("gagal simpan barcode: {e}")))?;
+        .map_err(|e| {
+            if apakah_constraint_unique(&e) {
+                ErrorBuatBarang::PesanTidakValid(format!(
+                    "Barcode '{bc}' sudah dipakai barang lain. Gunakan barcode lain."
+                ))
+            } else {
+                ErrorBuatBarang::Database(format!("gagal simpan barcode: {e}"))
+            }
+        })?;
     }
 
     for unit in &input.body.units {
@@ -366,7 +437,22 @@ pub fn simpan_barang_baru(
                 i64::from(unit.allow_fraction),
             ),
         )
-        .map_err(|e| ErrorBuatBarang::PesanTidakValid(format!("gagal simpan product_unit: {e}")))?;
+        .map_err(|e| {
+            if apakah_constraint_unique(&e) {
+                let bc = unit.barcode.as_deref().unwrap_or("");
+                if !bc.is_empty() {
+                    ErrorBuatBarang::PesanTidakValid(format!(
+                        "Barcode satuan '{bc}' sudah dipakai. Gunakan barcode lain."
+                    ))
+                } else {
+                    ErrorBuatBarang::PesanTidakValid(
+                        "Data satuan sudah ada di daftar. Periksa kembali isian Anda.".to_owned(),
+                    )
+                }
+            } else {
+                ErrorBuatBarang::Database(format!("gagal simpan product_unit: {e}"))
+            }
+        })?;
     }
 
     crate::sesi::simpan_perintah_dan_majukan_state(
@@ -375,13 +461,20 @@ pub fn simpan_barang_baru(
         &input.command_id,
         &perintah,
     )
-    .map_err(|e| ErrorBuatBarang::PesanTidakValid(format!("gagal antre perintah: {e}")))?;
+    .map_err(|e| ErrorBuatBarang::Database(format!("gagal antre perintah: {e}")))?;
 
     tx.commit()
-        .map_err(|e| ErrorBuatBarang::PesanTidakValid(format!("gagal commit barang baru: {e}")))?;
+        .map_err(|e| ErrorBuatBarang::Database(format!("gagal commit barang baru: {e}")))?;
 
     Ok(HasilSimpanBarangBaru {
         product_id,
         device_seq: state.next_seq,
     })
+}
+
+fn apakah_constraint_unique(err: &rusqlite::Error) -> bool {
+    matches!(
+        err,
+        rusqlite::Error::SqliteFailure(e, _) if e.code == rusqlite::ErrorCode::ConstraintViolation
+    )
 }

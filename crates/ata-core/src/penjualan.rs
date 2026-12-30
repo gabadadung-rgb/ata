@@ -200,6 +200,16 @@ pub enum ErrorPenjualan {
         lama_milli: i64,
         baru_milli: i64,
     },
+    SatuanTidakCocok,
+    NominalTidakDiizinkan {
+        unit_name: String,
+    },
+    PecahanTidakDiizinkan {
+        unit_name: String,
+    },
+    JumlahTidakPositif {
+        keterangan: String,
+    },
     HargaTidakDitemukan,
     KodeTokoKosong,
     DataRusak(String),
@@ -242,6 +252,19 @@ impl fmt::Display for ErrorPenjualan {
                 f,
                 "isi satuan '{unit_name}' berubah dari {lama_milli} menjadi {baru_milli} milli"
             ),
+            Self::SatuanTidakCocok => {
+                write!(f, "satuan tidak ditemukan untuk barang tersebut")
+            }
+            Self::NominalTidakDiizinkan { unit_name } => {
+                write!(
+                    f,
+                    "satuan '{unit_name}' tidak boleh dijual per nominal rupiah"
+                )
+            }
+            Self::PecahanTidakDiizinkan { unit_name } => {
+                write!(f, "satuan '{unit_name}' tidak boleh dijual pecahan")
+            }
+            Self::JumlahTidakPositif { keterangan } => write!(f, "{keterangan}"),
             Self::HargaTidakDitemukan => write!(f, "harga aktif produk tidak ditemukan"),
             Self::KodeTokoKosong => write!(f, "store_code belum diisi di device_state"),
             Self::DataRusak(p) => write!(f, "data penjualan rusak: {p}"),

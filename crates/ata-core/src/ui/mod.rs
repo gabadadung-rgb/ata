@@ -17,7 +17,9 @@ mod pekerja_unduh;
 mod tampilan;
 mod tipe;
 
-pub use error::{UiError, UiErrorCode};
+pub use error::{
+    UiError, UiErrorCode, peta_error_buat_barang, peta_error_penjualan, peta_error_satuan,
+};
 pub use tipe::{
     Action, AlertCode, AlertItem, AlertLevel, CartLineView, CartView, CashierView,
     HasilCariBarcode, HeldCartSummary, LastCloseView, PaymentView, PemicuUnduh, PriceChangeView,
