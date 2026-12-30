@@ -1073,3 +1073,423 @@ async fn guard_pilihan_a_kolom_product_5_sampai_11_isolasi_tenant() -> Result<()
 
     Ok(())
 }
+
+#[tokio::test]
+async fn pr4a_product_create_allow_fraction_dan_penjualan_v2() -> Result<(), String> {
+    use std::sync::Arc;
+
+    use ata_core::perintah::{
+        CommandHeader, CommandType, PaymentMethod, ProductCreateBody, ProductUnitDraft,
+        SaleCompleteBody, SaleLine, SalePayment, SessionOpenBody, VERSI_FORMAT_V1, VERSI_FORMAT_V2,
+        buat_perintah, hash_awal,
+    };
+    use ata_core::sinkron_turun::{SumberPaket, verifikasi_dan_urai_amplop};
+    use ata_server::downlink::{
+        DownlinkRequestValid, ErrorDownlink, TAG_ALLOW_FRACTION_MIN, TAG_STORE_SETTING, ke_hex,
+    };
+    use ata_server::handler::buat_router;
+    use ata_server::proto_api::KirimPerintahRequest;
+    use ata_server::store::StorePg;
+    use tokio::net::TcpListener;
+
+    let admin = konek_direct("ATA_TEST_ADMIN_URL").await?;
+    let url =
+        env::var("ATA_TEST_APP_URL").map_err(|e| format!("env ATA_TEST_APP_URL wajib: {e}"))?;
+    let mut cfg = Config::new();
+    cfg.url = Some(url);
+    let pool = cfg
+        .create_pool(Some(Runtime::Tokio1), NoTls)
+        .map_err(|e| format!("gagal membuat pool ata_app: {e}"))?;
+    let store = Arc::new(StorePg::baru(pool));
+
+    let tenant_id = Uuid::now_v7();
+    let store_id = Uuid::now_v7();
+    let device_id = Uuid::now_v7();
+    let user_id = Uuid::now_v7();
+    let session_id = Uuid::now_v7();
+    let prod_lama = Uuid::now_v7();
+    let prod_gula = Uuid::now_v7();
+    let unit_kg = Uuid::now_v7();
+    let prod_bentrok = Uuid::now_v7();
+    let prod_terlarang = Uuid::now_v7();
+
+    admin
+        .execute(
+            "INSERT INTO tenant (tenant_id, shard_id, name) VALUES ($1, 1, 'Uji PR-4a')",
+            &[&tenant_id],
+        )
+        .await
+        .map_err(|e| format!("insert tenant: {e}"))?;
+    admin
+        .execute(
+            "INSERT INTO store (tenant_id, store_id, store_code, timezone) VALUES ($1, $2, 'T4A', 'Asia/Jakarta')",
+            &[&tenant_id, &store_id],
+        )
+        .await
+        .map_err(|e| format!("insert store: {e}"))?;
+    admin
+        .execute(
+            "INSERT INTO app_user (tenant_id, user_id, name, active) VALUES ($1, $2, 'Kasir', true)",
+            &[&tenant_id, &user_id],
+        )
+        .await
+        .map_err(|e| format!("insert user: {e}"))?;
+    admin
+        .execute(
+            "INSERT INTO device (tenant_id, device_id, store_id, device_code, public_key, status, last_seq) \
+             VALUES ($1, $2, $3, 'KSR-4A', $4, 'active', 0)",
+            &[&tenant_id, &device_id, &store_id, &vec![0x44u8; 32]],
+        )
+        .await
+        .map_err(|e| format!("insert device: {e}"))?;
+    admin
+        .execute(
+            "INSERT INTO product (tenant_id, product_id, sku, name) VALUES ($1, $2, 'SKU-SAMA', 'Barang Asli')",
+            &[&tenant_id, &prod_lama],
+        )
+        .await
+        .map_err(|e| format!("insert prod_lama: {e}"))?;
+
+    let now_row = admin
+        .query_one(
+            "SELECT (extract(epoch from now()) * 1000)::bigint, to_char(now() AT TIME ZONE 'Asia/Jakarta', 'YYYYMMDD')",
+            &[],
+        )
+        .await
+        .map_err(|e| format!("baca waktu DB: {e}"))?;
+    let occurred_at_ms: i64 = now_row.get(0);
+    let business_date: u32 = now_row
+        .get::<_, String>(1)
+        .parse()
+        .map_err(|e| format!("business_date rusak: {e}"))?;
+
+    let app = buat_router(store.clone());
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|e| format!("bind listener: {e}"))?;
+    let addr = listener
+        .local_addr()
+        .map_err(|e| format!("local_addr: {e}"))?;
+    let srv = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let http = reqwest::Client::new();
+    let kirim = |p: ata_core::perintah::PerintahTersandi| {
+        let http = http.clone();
+        async move {
+            http.post(format!("http://{addr}/v1/commands"))
+                .json(&KirimPerintahRequest {
+                    header: ke_hex(&p.header),
+                    body: ke_hex(&p.body),
+                    prev_hash: ke_hex(&p.prev_hash),
+                    hash: ke_hex(&p.hash),
+                })
+                .send()
+                .await
+                .map_err(|e| format!("POST /v1/commands: {e}"))
+        }
+    };
+    let hdr = |seq: u64, ver: u32, jenis: CommandType| CommandHeader {
+        format_version: ver,
+        tenant_id: tenant_id.as_bytes().to_vec(),
+        store_id: store_id.as_bytes().to_vec(),
+        device_id: device_id.as_bytes().to_vec(),
+        device_seq: seq,
+        command_id: Uuid::now_v7().as_bytes().to_vec(),
+        command_type: jenis as i32,
+        occurred_at_ms,
+        business_date,
+        catalog_version: 1,
+        actor_user_id: user_id.as_bytes().to_vec(),
+    };
+
+    // seq 1: SESSION_OPEN
+    let p1 = buat_perintah(
+        &hdr(1, VERSI_FORMAT_V1, CommandType::SessionOpen),
+        &SessionOpenBody {
+            session_id: session_id.as_bytes().to_vec(),
+            opening_cash: 100_000,
+        },
+        hash_awal(tenant_id.as_bytes(), device_id.as_bytes()),
+    )
+    .map_err(|e| format!("p1: {e:?}"))?;
+    assert_eq!(kirim(p1.clone()).await?.status(), reqwest::StatusCode::OK);
+
+    // seq 2: PRODUCT_CREATE gula dengan allow_fraction = true (kirim 2x -> idempoten).
+    let p2 = buat_perintah(
+        &hdr(2, VERSI_FORMAT_V1, CommandType::ProductCreate),
+        &ProductCreateBody {
+            product_id: prod_gula.as_bytes().to_vec(),
+            sku: "GULA-CURAH".to_owned(),
+            name: "Gula Curah".to_owned(),
+            active: true,
+            ownership_kind: String::new(), // bawaan: tidak ditulis ke log
+            primary_location: String::new(),
+            backup_location: String::new(),
+            track_expiry: false,
+            expiry_alert_days: None,
+            max_shrink_bps: None,
+            min_stock_milli: 0,
+            barcodes: Vec::new(),
+            units: vec![ProductUnitDraft {
+                unit_id: unit_kg.as_bytes().to_vec(),
+                unit_name: "Kg".to_owned(),
+                conversion_milli: 1_000,
+                barcode: None,
+                sell_price_rp: Some(18_000),
+                is_base: true,
+                active: true,
+                allow_fraction: true,
+            }],
+        },
+        p1.hash,
+    )
+    .map_err(|e| format!("p2: {e:?}"))?;
+    assert_eq!(kirim(p2.clone()).await?.status(), reqwest::StatusCode::OK);
+    // Kirim ulang persis perintah yang sama -> tetap OK, tidak membuat barang ganda.
+    assert_eq!(kirim(p2.clone()).await?.status(), reqwest::StatusCode::OK);
+
+    let jml_gula: i64 = admin
+        .query_one(
+            "SELECT count(*) FROM product WHERE tenant_id = $1 AND product_id = $2",
+            &[&tenant_id, &prod_gula],
+        )
+        .await
+        .map_err(|e| format!("cek gula: {e}"))?
+        .get(0);
+    assert_eq!(jml_gula, 1);
+
+    // Guard allow_fraction: tag 18 ditolak 409 UPDATE_REQUIRED, tag 19 diterima.
+    let err_18 = store
+        .ambil_paket_unduh_req(&DownlinkRequestValid {
+            tenant_id,
+            store_id,
+            cursor: 0,
+            limit: 10,
+            epoch: None,
+            cursor_token: None,
+            max_entity_tag: Some(TAG_STORE_SETTING),
+        })
+        .await
+        .err()
+        .ok_or_else(|| "tag 18 wajib ditolak bila ada product_unit allow_fraction".to_owned())?;
+    assert!(matches!(err_18, ErrorDownlink::UpdateWajib(_)));
+    let env_19 = store
+        .ambil_paket_unduh_req(&DownlinkRequestValid {
+            tenant_id,
+            store_id,
+            cursor: 0,
+            limit: 10,
+            epoch: None,
+            cursor_token: None,
+            max_entity_tag: Some(TAG_ALLOW_FRACTION_MIN),
+        })
+        .await
+        .map_err(|e| format!("tag 19 wajib diterima: {e}"))?;
+    let pkt_19 = verifikasi_dan_urai_amplop(&env_19, SumberPaket::Online, None)
+        .map_err(|e| e.to_string())?;
+    assert_eq!(pkt_19.changes.len(), 2);
+
+    // seq 3: PRODUCT_CREATE dengan SKU bentrok ('SKU-SAMA').
+    let p3 = buat_perintah(
+        &hdr(3, VERSI_FORMAT_V1, CommandType::ProductCreate),
+        &ProductCreateBody {
+            product_id: prod_bentrok.as_bytes().to_vec(),
+            sku: "SKU-SAMA".to_owned(),
+            name: "Barang Offline Bentrok".to_owned(),
+            active: true,
+            ownership_kind: String::new(),
+            primary_location: String::new(),
+            backup_location: String::new(),
+            track_expiry: false,
+            expiry_alert_days: None,
+            max_shrink_bps: None,
+            min_stock_milli: 0,
+            barcodes: Vec::new(),
+            units: vec![ProductUnitDraft {
+                unit_id: Uuid::now_v7().as_bytes().to_vec(),
+                unit_name: "Pcs".to_owned(),
+                conversion_milli: 1_000,
+                barcode: None,
+                sell_price_rp: Some(3_000),
+                is_base: true,
+                active: true,
+                allow_fraction: false,
+            }],
+        },
+        p2.hash,
+    )
+    .map_err(|e| format!("p3: {e:?}"))?;
+    assert_eq!(kirim(p3.clone()).await?.status(), reqwest::StatusCode::OK);
+
+    let jml_flag_sku: i64 = admin
+        .query_one(
+            "SELECT count(*) FROM product_review_flag \
+             WHERE tenant_id = $1 AND product_id = $2 AND reason = 'SKU_CONFLICT' AND original_sku = 'SKU-SAMA'",
+            &[&tenant_id, &prod_bentrok],
+        )
+        .await
+        .map_err(|e| format!("cek product_review_flag: {e}"))?
+        .get(0);
+    assert_eq!(
+        jml_flag_sku, 1,
+        "bentrok SKU wajib membuat tanda periksa pemilik"
+    );
+
+    // seq 4: SALE_COMPLETE (format v2) menjual gula per nominal (278g @ Rp 18.000/kg, total Rp 5.000)
+    //        DAN menjual prod_bentrok sekaligus -> penjualan TIDAK hilang dan TANPA tanda periksa palsu!
+    let sale_id = Uuid::now_v7();
+    let p4 = buat_perintah(
+        &hdr(4, VERSI_FORMAT_V2, CommandType::SaleComplete),
+        &SaleCompleteBody {
+            sale_id: sale_id.as_bytes().to_vec(),
+            session_id: session_id.as_bytes().to_vec(),
+            receipt_no: "STRUK-V2-001".to_owned(),
+            lines: vec![
+                SaleLine {
+                    line_no: 1,
+                    product_id: prod_gula.as_bytes().to_vec(),
+                    name: "Gula Curah".to_owned(),
+                    qty_milli: 278,
+                    unit_price: 18_000,
+                    discount: 0,
+                    tax: 0,
+                    locked_subtotal_rp: Some(5_000),
+                },
+                SaleLine {
+                    line_no: 2,
+                    product_id: prod_bentrok.as_bytes().to_vec(),
+                    name: "Barang Offline Bentrok".to_owned(),
+                    qty_milli: 1_000,
+                    unit_price: 3_000,
+                    discount: 0,
+                    tax: 0,
+                    locked_subtotal_rp: None,
+                },
+            ],
+            payments: vec![SalePayment {
+                payment_id: Uuid::now_v7().as_bytes().to_vec(),
+                method: PaymentMethod::Cash as i32,
+                amount: 8_000,
+                provider: String::new(),
+                provider_ref: String::new(),
+            }],
+            total: 8_000,
+            paid: 8_000,
+            change_due: 0,
+            cart_discount: 0,
+        },
+        p3.hash,
+    )
+    .map_err(|e| format!("p4: {e:?}"))?;
+    assert_eq!(kirim(p4.clone()).await?.status(), reqwest::StatusCode::OK);
+
+    let jml_flag: i64 = admin
+        .query_one(
+            "SELECT count(*) FROM sale_amount_review_flag WHERE tenant_id = $1 AND sale_id = $2",
+            &[&tenant_id, &sale_id],
+        )
+        .await
+        .map_err(|e| format!("cek flag: {e}"))?
+        .get(0);
+    assert_eq!(
+        jml_flag, 0,
+        "penjualan v2 per nominal tidak boleh memicu tanda periksa palsu"
+    );
+
+    // seq 5: PRODUCT_CREATE dengan barcode bentrok -> barang tetap dibuat, barcode dilewati,
+    //        dan tanda periksa BARCODE_CONFLICT tercatat untuk pemilik.
+    let prod_bc_bentrok = Uuid::now_v7();
+    admin
+        .execute(
+            "INSERT INTO product_barcode (tenant_id, code, product_id) VALUES ($1, 'BC-ASLI-4A', $2)",
+            &[&tenant_id, &prod_lama],
+        )
+        .await
+        .map_err(|e| format!("insert product_barcode asli: {e}"))?;
+    let p5_bc = buat_perintah(
+        &hdr(5, VERSI_FORMAT_V1, CommandType::ProductCreate),
+        &ProductCreateBody {
+            product_id: prod_bc_bentrok.as_bytes().to_vec(),
+            sku: "SKU-BC-BARU".to_owned(),
+            name: "Barang Barcode Bentrok".to_owned(),
+            active: true,
+            ownership_kind: String::new(),
+            primary_location: String::new(),
+            backup_location: String::new(),
+            track_expiry: false,
+            expiry_alert_days: None,
+            max_shrink_bps: None,
+            min_stock_milli: 0,
+            barcodes: vec!["BC-ASLI-4A".to_owned()],
+            units: vec![ProductUnitDraft {
+                unit_id: Uuid::now_v7().as_bytes().to_vec(),
+                unit_name: "Pcs".to_owned(),
+                conversion_milli: 1_000,
+                barcode: None,
+                sell_price_rp: Some(4_000),
+                is_base: true,
+                active: true,
+                allow_fraction: false,
+            }],
+        },
+        p4.hash,
+    )
+    .map_err(|e| format!("p5_bc: {e:?}"))?;
+    assert_eq!(
+        kirim(p5_bc.clone()).await?.status(),
+        reqwest::StatusCode::OK
+    );
+
+    let jml_flag_bc: i64 = admin
+        .query_one(
+            "SELECT count(*) FROM product_review_flag \
+             WHERE tenant_id = $1 AND product_id = $2 AND reason = 'BARCODE_CONFLICT' AND conflict_barcode = 'BC-ASLI-4A'",
+            &[&tenant_id, &prod_bc_bentrok],
+        )
+        .await
+        .map_err(|e| format!("cek product_review_flag BARCODE_CONFLICT: {e}"))?
+        .get(0);
+    assert_eq!(
+        jml_flag_bc, 1,
+        "bentrok barcode wajib membuat tanda periksa BARCODE_CONFLICT"
+    );
+
+    let pemilik_bc: Uuid = admin
+        .query_one(
+            "SELECT product_id FROM product_barcode WHERE tenant_id = $1 AND code = 'BC-ASLI-4A'",
+            &[&tenant_id],
+        )
+        .await
+        .map_err(|e| format!("cek pemilik barcode asli: {e}"))?
+        .get(0);
+    assert_eq!(pemilik_bc, prod_lama, "barcode asli tidak boleh direbut");
+
+    // seq 6: PRODUCT_CREATE memuat harga_setor -> ditolak validasi ata-core sebelum kirim.
+    let bad = buat_perintah(
+        &hdr(6, VERSI_FORMAT_V1, CommandType::ProductCreate),
+        &ProductCreateBody {
+            product_id: prod_terlarang.as_bytes().to_vec(),
+            sku: "BAD-COST".to_owned(),
+            name: "Barang harga_setor 5000".to_owned(),
+            active: true,
+            ownership_kind: String::new(),
+            primary_location: String::new(),
+            backup_location: String::new(),
+            track_expiry: false,
+            expiry_alert_days: None,
+            max_shrink_bps: None,
+            min_stock_milli: 0,
+            barcodes: Vec::new(),
+            units: Vec::new(),
+        },
+        p5_bc.hash,
+    );
+    assert!(
+        bad.is_err(),
+        "PRODUCT_CREATE memuat harga_setor wajib ditolak"
+    );
+
+    srv.abort();
+    Ok(())
+}

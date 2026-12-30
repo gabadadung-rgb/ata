@@ -31,6 +31,7 @@ pub(super) struct HasilValidasiUang {
 ///   disertai baris `sale_amount_review_flag` dalam transaksi yang sama).
 pub(super) fn validasi_uang_penjualan(
     body: &SaleCompleteBody,
+    format_version: u32,
 ) -> Result<HasilValidasiUang, ErrorDomain> {
     if body.lines.is_empty() {
         return Err(ErrorDomain::Permanen(
@@ -58,6 +59,7 @@ pub(super) fn validasi_uang_penjualan(
 
     let mut baris_keranjang = Vec::with_capacity(body.lines.len());
     let mut total_pajak: i64 = 0;
+    let mut locked_tidak_cocok = false;
 
     for line in &body.lines {
         if line.tax < 0 {
@@ -70,11 +72,49 @@ pub(super) fn validasi_uang_penjualan(
             .checked_add(line.tax)
             .ok_or_else(|| ErrorDomain::Permanen("OVERFLOW_SALE_TAX: pajak overflow".to_owned()))?;
 
-        baris_keranjang.push(BarisKeranjang {
-            jumlah: JumlahMilli::dari_i64(line.qty_milli),
-            harga_satuan: Rupiah::dari_i64(line.unit_price),
-            diskon: Diskon::Nominal(Rupiah::dari_i64(line.discount)),
-        });
+        if let Some(locked) = line.locked_subtotal_rp {
+            if format_version != ata_core::perintah::VERSI_FORMAT_V2 {
+                return Err(ErrorDomain::Permanen(format!(
+                    "INVALID_LOCKED_SUBTOTAL: locked_subtotal_rp hanya boleh pada format v2 (dapat v{format_version})"
+                )));
+            }
+            if locked < 0 {
+                return Err(ErrorDomain::Permanen(format!(
+                    "INVALID_LOCKED_SUBTOTAL: locked_subtotal_rp negatif ({locked})"
+                )));
+            }
+            // Cocokkan ulang qty_milli terhadap (locked_subtotal_rp, unit_price) sesuai ADR-0043.
+            // Bila tidak cocok, penjualan tetap disimpan tetapi diberi tanda periksa pemilik.
+            let cocok = if locked > 0 && line.unit_price > 0 {
+                i128::from(locked)
+                    .checked_mul(i128::from(ata_core::uang::SKALA_MILLI))
+                    .and_then(|num| {
+                        ata_core::uang::bagi_bulat_setengah_jauh_dari_nol(
+                            num,
+                            i128::from(line.unit_price),
+                        )
+                        .ok()
+                    })
+                    .is_some_and(|qty_harapan| qty_harapan == line.qty_milli)
+            } else {
+                false
+            };
+            if !cocok {
+                locked_tidak_cocok = true;
+            }
+            // Untuk baris beli per nominal, subtotal dikunci persis = locked_subtotal_rp.
+            baris_keranjang.push(BarisKeranjang {
+                jumlah: JumlahMilli::dari_i64(ata_core::uang::SKALA_MILLI),
+                harga_satuan: Rupiah::dari_i64(locked),
+                diskon: Diskon::Nominal(Rupiah::dari_i64(line.discount)),
+            });
+        } else {
+            baris_keranjang.push(BarisKeranjang {
+                jumlah: JumlahMilli::dari_i64(line.qty_milli),
+                harga_satuan: Rupiah::dari_i64(line.unit_price),
+                diskon: Diskon::Nominal(Rupiah::dari_i64(line.discount)),
+            });
+        }
     }
 
     let ringkasan = hitung_total_keranjang(
@@ -103,6 +143,9 @@ pub(super) fn validasi_uang_penjualan(
     }
 
     let mut daftar_alasan: Vec<&'static str> = Vec::new();
+    if locked_tidak_cocok {
+        daftar_alasan.push("LOCKED_SUBTOTAL_MISMATCH");
+    }
     if expected_total != body.total {
         daftar_alasan.push("TOTAL_MISMATCH");
     }
@@ -207,6 +250,7 @@ pub(super) struct KonteksSale<'a> {
     pub(super) cashier_id: Uuid,
     pub(super) tgl_bisnis: &'a str,
     pub(super) occurred_at_ms: i64,
+    pub(super) format_version: u32,
 }
 
 pub(super) async fn proses_sale_complete(
@@ -235,7 +279,7 @@ pub(super) async fn proses_sale_complete(
     )
     .await?;
     let status_sesi = validasi_sesi_transaksi(&sesi, device_id, tgl_bisnis)?;
-    let hasil_uang = validasi_uang_penjualan(&body)?;
+    let hasil_uang = validasi_uang_penjualan(&body, k.format_version)?;
 
     let prev_hash = perintah.prev_hash.as_slice();
     let hash = perintah.hash.as_slice();
@@ -510,6 +554,7 @@ mod tests {
                         unit_price,
                         discount: disc_baris,
                         tax: 0,
+                        locked_subtotal_rp: None,
                     }],
                     payments: vec![SalePayment {
                         payment_id: vec![4; 16],
@@ -526,8 +571,10 @@ mod tests {
             };
 
         // 1) Normal dengan pembulatan 1,5 x 3.333 = 5.000, tanpa tanda periksa.
-        let ok_bulat =
-            validasi_uang_penjualan(&contoh(1_500, 3_333, 0, 0, 5_000, 10_000, 5_000, 5_000));
+        let ok_bulat = validasi_uang_penjualan(
+            &contoh(1_500, 3_333, 0, 0, 5_000, 10_000, 5_000, 5_000),
+            ata_core::perintah::VERSI_FORMAT_V1,
+        );
         assert_eq!(
             ok_bulat.ok(),
             Some(HasilValidasiUang {
@@ -539,30 +586,37 @@ mod tests {
         );
 
         // 2) Diskon baris + diskon keranjang (2 x 12.000 - 4.000 - 2.000 = 18.000).
-        let ok_diskon = validasi_uang_penjualan(&contoh(
-            2_000, 12_000, 4_000, 2_000, 18_000, 20_000, 2_000, 18_000,
-        ));
+        let ok_diskon = validasi_uang_penjualan(
+            &contoh(2_000, 12_000, 4_000, 2_000, 18_000, 20_000, 2_000, 18_000),
+            ata_core::perintah::VERSI_FORMAT_V1,
+        );
         assert_eq!(ok_diskon.ok().and_then(|h| h.alasan_selisih), None);
 
         // 3) Total tidak cocok -> diterima + TOTAL_MISMATCH.
-        let beda_total =
-            validasi_uang_penjualan(&contoh(1_000, 10_000, 0, 0, 9_000, 9_000, 0, 9_000));
+        let beda_total = validasi_uang_penjualan(
+            &contoh(1_000, 10_000, 0, 0, 9_000, 9_000, 0, 9_000),
+            ata_core::perintah::VERSI_FORMAT_V1,
+        );
         assert_eq!(
             beda_total.ok().and_then(|h| h.alasan_selisih),
             Some("TOTAL_MISMATCH".to_owned())
         );
 
         // 4) Jumlah pembayaran != total -> diterima + PAYMENT_SUM_MISMATCH.
-        let beda_bayar =
-            validasi_uang_penjualan(&contoh(1_000, 10_000, 0, 0, 10_000, 10_000, 0, 8_000));
+        let beda_bayar = validasi_uang_penjualan(
+            &contoh(1_000, 10_000, 0, 0, 10_000, 10_000, 0, 8_000),
+            ata_core::perintah::VERSI_FORMAT_V1,
+        );
         assert_eq!(
             beda_bayar.ok().and_then(|h| h.alasan_selisih),
             Some("PAYMENT_SUM_MISMATCH".to_owned())
         );
 
         // 5) paid < total (keduanya >= 0) -> diterima + PAID_LESS_THAN_TOTAL.
-        let kurang_bayar =
-            validasi_uang_penjualan(&contoh(1_000, 10_000, 0, 0, 10_000, 7_000, 0, 10_000));
+        let kurang_bayar = validasi_uang_penjualan(
+            &contoh(1_000, 10_000, 0, 0, 10_000, 7_000, 0, 10_000),
+            ata_core::perintah::VERSI_FORMAT_V1,
+        );
         assert_eq!(
             kurang_bayar.ok(),
             Some(HasilValidasiUang {
@@ -574,8 +628,10 @@ mod tests {
         );
 
         // 6) change_due salah -> diterima + CHANGE_DUE_MISMATCH.
-        let beda_kembali =
-            validasi_uang_penjualan(&contoh(1_000, 10_000, 0, 0, 10_000, 15_000, 4_000, 10_000));
+        let beda_kembali = validasi_uang_penjualan(
+            &contoh(1_000, 10_000, 0, 0, 10_000, 15_000, 4_000, 10_000),
+            ata_core::perintah::VERSI_FORMAT_V1,
+        );
         assert_eq!(
             beda_kembali.ok().and_then(|h| h.alasan_selisih),
             Some("CHANGE_DUE_MISMATCH".to_owned())
@@ -583,19 +639,77 @@ mod tests {
 
         // 7) Data mustahil/negatif -> karantina (Err Permanen).
         assert!(matches!(
-            validasi_uang_penjualan(&contoh(0, 10_000, 0, 0, 0, 0, 0, 0)),
+            validasi_uang_penjualan(
+                &contoh(0, 10_000, 0, 0, 0, 0, 0, 0),
+                ata_core::perintah::VERSI_FORMAT_V1,
+            ),
             Err(ErrorDomain::Permanen(_))
         ));
         assert!(matches!(
-            validasi_uang_penjualan(&contoh(1_000, 10_000, 0, -1, 10_000, 10_000, 0, 10_000)),
+            validasi_uang_penjualan(
+                &contoh(1_000, 10_000, 0, -1, 10_000, 10_000, 0, 10_000),
+                ata_core::perintah::VERSI_FORMAT_V1,
+            ),
             Err(ErrorDomain::Permanen(_))
         ));
         assert!(matches!(
-            validasi_uang_penjualan(&contoh(1_000, 10_000, 0, 0, 10_000, -1, 0, 10_000)),
+            validasi_uang_penjualan(
+                &contoh(1_000, 10_000, 0, 0, 10_000, -1, 0, 10_000),
+                ata_core::perintah::VERSI_FORMAT_V1,
+            ),
             Err(ErrorDomain::Permanen(_))
         ));
         assert!(matches!(
-            validasi_uang_penjualan(&contoh(1_000, 10_000, 0, 0, 10_000, 10_000, 0, -1)),
+            validasi_uang_penjualan(
+                &contoh(1_000, 10_000, 0, 0, 10_000, 10_000, 0, -1),
+                ata_core::perintah::VERSI_FORMAT_V1,
+            ),
+            Err(ErrorDomain::Permanen(_))
+        ));
+
+        // 7b) Format v2 beli per nominal: gula 278g @ Rp 18.000/kg, locked_subtotal_rp = 5.000.
+        //     Diterima TANPA tanda periksa palsu (alasan_selisih = None).
+        let mut gula = contoh(278, 18_000, 0, 0, 5_000, 5_000, 0, 5_000);
+        gula.lines[0].locked_subtotal_rp = Some(5_000);
+        let ok_nominal = validasi_uang_penjualan(&gula, ata_core::perintah::VERSI_FORMAT_V2);
+        assert_eq!(
+            ok_nominal.ok(),
+            Some(HasilValidasiUang {
+                expected_total: 5_000,
+                sum_payments: 5_000,
+                expected_change_due: Some(0),
+                alasan_selisih: None,
+            })
+        );
+        // locked_subtotal_rp jauh lebih kecil dari seharusnya (1 kg @ 18.000 dikunci 1.000)
+        // -> tetap disimpan tetapi diberi tanda periksa LOCKED_SUBTOTAL_MISMATCH.
+        let mut terlalu_kecil = contoh(1_000, 18_000, 0, 0, 1_000, 1_000, 0, 1_000);
+        terlalu_kecil.lines[0].locked_subtotal_rp = Some(1_000);
+        assert_eq!(
+            validasi_uang_penjualan(&terlalu_kecil, ata_core::perintah::VERSI_FORMAT_V2)
+                .ok()
+                .and_then(|h| h.alasan_selisih),
+            Some("LOCKED_SUBTOTAL_MISMATCH".to_owned())
+        );
+        // locked_subtotal_rp jauh lebih besar dari seharusnya (278g @ 18.000 dikunci 50.000)
+        // -> tetap disimpan tetapi diberi tanda periksa LOCKED_SUBTOTAL_MISMATCH.
+        let mut terlalu_besar = contoh(278, 18_000, 0, 0, 50_000, 50_000, 0, 50_000);
+        terlalu_besar.lines[0].locked_subtotal_rp = Some(50_000);
+        assert_eq!(
+            validasi_uang_penjualan(&terlalu_besar, ata_core::perintah::VERSI_FORMAT_V2)
+                .ok()
+                .and_then(|h| h.alasan_selisih),
+            Some("LOCKED_SUBTOTAL_MISMATCH".to_owned())
+        );
+        // locked_subtotal_rp pada format v1 ditolak.
+        assert!(matches!(
+            validasi_uang_penjualan(&gula, ata_core::perintah::VERSI_FORMAT_V1),
+            Err(ErrorDomain::Permanen(_))
+        ));
+        // locked_subtotal_rp negatif pada format v2 ditolak.
+        gula.lines[0].locked_subtotal_rp = Some(-1);
+        assert!(matches!(
+            validasi_uang_penjualan(&gula, ata_core::perintah::VERSI_FORMAT_V2),
             Err(ErrorDomain::Permanen(_))
         ));
 

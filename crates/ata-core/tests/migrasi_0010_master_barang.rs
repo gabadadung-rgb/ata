@@ -99,8 +99,10 @@ fn upgrade_0009_ke_0010_menjaga_data_lama_aturan_satuan_dan_staging() -> Result<
     buat_db_versi_9_dengan_data_lama(&path)?;
 
     let db = buka_db(&path, &KunciDb::dari_bytes(KUNCI_UJI)).map_err(|e| format!("{e:?}"))?;
-    assert_eq!(db.versi_skema().map_err(|e| format!("{e:?}"))?, 10);
-    assert_eq!(VERSI_SKEMA_TERBARU, 10);
+    assert_eq!(
+        db.versi_skema().map_err(|e| format!("{e:?}"))?,
+        VERSI_SKEMA_TERBARU
+    );
 
     // Data produk lama tetap utuh dengan default aman.
     let (name, ownership, alert_days, max_shrink, min_stock): (

@@ -127,6 +127,7 @@ message ProductUnitChange {
   optional int64 sell_price_rp = 6;  // rupiah bulat >= 0 bila diisi
   bool is_base = 7;
   bool active = 8;
+  bool allow_fraction = 9;           // false = bijian/utuh, true = boleh pecahan/nominal
 }
 
 // Pengaturan toko aman kasir (batas susut bawaan & mode cetak struk).

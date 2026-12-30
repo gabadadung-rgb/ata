@@ -389,16 +389,17 @@ impl StorePg {
         .await
         .map_err(|e| ErrorDownlink::Database(format!("gagal mengatur app.tenant_id: {e}")))?;
 
-        // 0) Guard kompatibilitas HP lama (RFC-0021 2.1, ADR-0044, 4C.1 PR-2 Pilihan A):
+        // 0) Guard kompatibilitas HP lama (RFC-0021 2.1, ADR-0044, 4C.1 PR-2 Pilihan A, PR-4a):
         //    Balas 409 UPDATE_REQUIRED HANYA jika HP belum mendukung entity_type atau
-        //    kolom baru product (5-11) yang sudah ada di sync_change_log tenant ini:
+        //    kolom baru yang sudah ada di sync_change_log tenant ini:
         //      - server_enc_key butuh max_entity_tag >= 16
         //      - product_unit   butuh max_entity_tag >= 17
         //      - store_setting  butuh max_entity_tag >= 18
         //      - product dengan salah satu kolom 5-11 butuh max_entity_tag >= 18
+        //      - product_unit dengan allow_fraction   butuh max_entity_tag >= 19
         //    HP baru tidak pernah ditolak; HP lama di tenant yang belum punya data baru tetap 200 OK.
         let tag_hp = max_entity_tag.unwrap_or(0);
-        if tag_hp < crate::downlink::TAG_STORE_SETTING {
+        if tag_hp < crate::downlink::TAG_ALLOW_FRACTION_MIN {
             let mut perlu_cek: Vec<&'static str> = Vec::new();
             if tag_hp < crate::downlink::TAG_SERVER_ENC_KEY {
                 perlu_cek.push("server_enc_key");
@@ -409,6 +410,7 @@ impl StorePg {
             if tag_hp < crate::downlink::TAG_STORE_SETTING {
                 perlu_cek.push("store_setting");
             }
+            let cek_kolom_produk = tag_hp < crate::downlink::TAG_STORE_SETTING;
             let ada_row = tx
                 .query_one(
                     "SELECT EXISTS ( \
@@ -417,7 +419,7 @@ impl StorePg {
                          AND ( \
                            entity_type = ANY($2) \
                            OR ( \
-                             entity_type = 'product' \
+                             $3 AND entity_type = 'product' \
                              AND payload ?| ARRAY[ \
                                'ownership_kind', \
                                'primary_location', \
@@ -428,9 +430,13 @@ impl StorePg {
                                'min_stock_milli' \
                              ] \
                            ) \
+                           OR ( \
+                             entity_type = 'product_unit' \
+                             AND payload ? 'allow_fraction' \
+                           ) \
                          ) \
                      ) AS ada",
-                    &[&tenant_id, &perlu_cek],
+                    &[&tenant_id, &perlu_cek, &cek_kolom_produk],
                 )
                 .await
                 .map_err(|e| {
@@ -443,7 +449,7 @@ impl StorePg {
                 .map_err(|e| ErrorDownlink::Database(format!("kolom ada tidak terbaca: {e}")))?;
             if ada_entitas_baru {
                 return Err(ErrorDownlink::UpdateWajib(
-                    "aplikasi perlu diperbarui untuk mendukung entity_type/kolom product baru (max_entity_tag >= 18)",
+                    "aplikasi perlu diperbarui untuk mendukung entity_type/kolom baru (max_entity_tag >= 19)",
                 ));
             }
         }

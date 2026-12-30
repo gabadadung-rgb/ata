@@ -111,6 +111,7 @@ fn downlink_bertahap_menerapkan_kolom_produk_unit_dan_store_setting() {
                     sell_price_rp: Some(3_500),
                     is_base: true,
                     active: true,
+                    allow_fraction: false,
                 })),
             },
             DownlinkChange {
@@ -125,6 +126,7 @@ fn downlink_bertahap_menerapkan_kolom_produk_unit_dan_store_setting() {
                     sell_price_rp: Some(20_000),
                     is_base: false,
                     active: true,
+                    allow_fraction: false,
                 })),
             },
             DownlinkChange {
@@ -240,6 +242,7 @@ fn unduh_ulang_penuh_membawa_satuan_dan_pengaturan_toko() {
                     sell_price_rp: Some(20_000),
                     is_base: false,
                     active: true,
+                    allow_fraction: false,
                 })),
             },
         ],
@@ -280,6 +283,7 @@ fn unduh_ulang_penuh_membawa_satuan_dan_pengaturan_toko() {
                     sell_price_rp: Some(76_000),
                     is_base: false,
                     active: true,
+                    allow_fraction: false,
                 })),
             },
             DownlinkChange {
@@ -407,6 +411,7 @@ fn masukan_rusak_ditolak_sebelum_database_berubah() {
                     sell_price_rp: None,
                     is_base: true,
                     active: true,
+                    allow_fraction: false,
                 })),
             }],
         ),

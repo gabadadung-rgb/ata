@@ -8,6 +8,7 @@
 //! - Setiap transaksi wajib menjalankan `set_config('app.tenant_id', $1, true)`
 //!   (setara `SET LOCAL app.tenant_id`) sebelum menyentuh tabel mana pun.
 
+mod barang;
 mod cek_partisi;
 mod daftar;
 mod error_pg;
@@ -141,6 +142,7 @@ pub(super) struct KonteksTerapkan<'a> {
     pub(super) command_type: i32,
     pub(super) occurred_at_ms: i64,
     pub(super) tgl_bisnis: &'a str,
+    pub(super) format_version: u32,
 }
 
 /// Kesalahan saat mengimpor katalog produk CSV atau membaca katalog kasir.

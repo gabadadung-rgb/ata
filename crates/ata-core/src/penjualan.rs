@@ -1010,6 +1010,7 @@ pub fn bayar_tunai(
             unit_price: baris.unit_price,
             discount: baris.discount,
             tax: 0,
+            locked_subtotal_rp: None,
         });
     }
 

@@ -1,3 +1,4 @@
+use super::barang::terapkan_product_create;
 use super::cek_partisi::{
     BATAS_BAWAH_BUSINESS_DATE, dalam_batas_business_date, partisi_bulanan_lengkap,
     tanggal_kalender_valid,
@@ -11,7 +12,7 @@ use super::{ErrorDomain, ErrorStore, KonteksTerapkan, StorePg};
 use crate::proto_api::{BalasanPerintah, PerintahMasuk, cek_id_16, format_tanggal_bisnis};
 use ata_core::perintah::{
     CommandHeader, CommandType, ErrorPerintah, PANJANG_HASH, PerintahTersandi, VERSI_FORMAT_V1,
-    hash_awal, verifikasi_perintah,
+    VERSI_FORMAT_V2, hash_awal, verifikasi_perintah,
 };
 use deadpool_postgres::Transaction;
 use prost::Message;
@@ -95,7 +96,7 @@ impl StorePg {
             }
 
             // Koreksi #2: UNSUPPORTED_VERSION wajib membawa last_seq perangkat yang asli.
-            if header.format_version != VERSI_FORMAT_V1 {
+            if !matches!(header.format_version, VERSI_FORMAT_V1 | VERSI_FORMAT_V2) {
                 return Ok(BalasanPerintah::unsupported_version(
                     last_seq_awal,
                     header.format_version,
@@ -202,7 +203,7 @@ impl StorePg {
             ));
         }
 
-        if header.format_version != VERSI_FORMAT_V1 {
+        if !matches!(header.format_version, VERSI_FORMAT_V1 | VERSI_FORMAT_V2) {
             return Ok(BalasanPerintah::unsupported_version(
                 last_seq,
                 header.format_version,
@@ -456,6 +457,7 @@ impl StorePg {
             command_type: header.command_type,
             occurred_at_ms: header.occurred_at_ms,
             tgl_bisnis,
+            format_version: header.format_version,
         };
 
         match terapkan_perintah_domain(&tx, &konteks, perintah).await {
@@ -580,6 +582,7 @@ pub(super) async fn terapkan_perintah_domain(
                 cashier_id: k.actor_user_id,
                 tgl_bisnis: k.tgl_bisnis,
                 occurred_at_ms: k.occurred_at_ms,
+                format_version: k.format_version,
             };
             proses_sale_complete(tx, &ks, perintah).await?
         }
@@ -605,6 +608,9 @@ pub(super) async fn terapkan_perintah_domain(
         }
         CommandType::Checkpoint => {
             proses_checkpoint(tx, k.tenant_id, k.device_id, k.tgl_bisnis, &perintah.body).await?
+        }
+        CommandType::ProductCreate => {
+            terapkan_product_create(tx, k.tenant_id, &perintah.body).await?
         }
         _ => {
             return Err(ErrorDomain::Permanen(format!(

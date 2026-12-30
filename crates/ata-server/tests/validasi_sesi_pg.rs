@@ -315,6 +315,7 @@ fn buat_sale_tunai(
             unit_price: total,
             discount: 0,
             tax: 0,
+            locked_subtotal_rp: None,
         }],
         payments: vec![SalePayment {
             payment_id: Uuid::now_v7().as_bytes().to_vec(),
@@ -364,6 +365,7 @@ fn buat_sale_qris(
             unit_price: total,
             discount: 0,
             tax: 0,
+            locked_subtotal_rp: None,
         }],
         payments: vec![SalePayment {
             payment_id: Uuid::now_v7().as_bytes().to_vec(),

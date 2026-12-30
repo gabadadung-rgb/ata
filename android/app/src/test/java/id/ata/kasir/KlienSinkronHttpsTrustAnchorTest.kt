@@ -95,7 +95,7 @@ class KlienSinkronHttpsTrustAnchorTest {
     }
 
     @Test
-    fun unduh_halaman_mengirim_max_entity_tag_18() {
+    fun unduh_halaman_mengirim_max_entity_tag_19() {
         val queryTercatat = AtomicReference<String>("")
         handlerDownlink.set { ex ->
             queryTercatat.set(ex.requestURI.query.orEmpty())
@@ -104,8 +104,8 @@ class KlienSinkronHttpsTrustAnchorTest {
         val hasil = buatKlien().unduhHalaman(tenantId, storeId, 0L, 100u, null, null)
         assertArrayEquals(byteArrayOf(7, 8, 9), hasil)
         assertTrue(
-            "query wajib memuat max_entity_tag=18, aktual: ${queryTercatat.get()}",
-            queryTercatat.get().contains("max_entity_tag=18"),
+            "query wajib memuat max_entity_tag=19, aktual: ${queryTercatat.get()}",
+            queryTercatat.get().contains("max_entity_tag=19"),
         )
     }
 

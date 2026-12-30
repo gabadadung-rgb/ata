@@ -26,6 +26,9 @@ pub const TAG_PRODUCT_UNIT: i32 = 17;
 
 /// Tag Protobuf `oneof entity` untuk `StoreSettingChange` (`4C.1 PR-2`).
 pub const TAG_STORE_SETTING: i32 = 18;
+
+/// Batas minimum `max_entity_tag` untuk HP yang sudah mengenal `ProductUnitChange.allow_fraction` (`4C.1 PR-4a`).
+pub const TAG_ALLOW_FRACTION_MIN: i32 = 19;
 use ata_core::sinkron_turun::{
     ALG_ED25519, BATAS_DEFAULT_PERUBAHAN_PAKET, BATAS_MAKS_BYTE_PAKET, BATAS_MAKS_PERUBAHAN_PAKET,
     ErrorUnduh, PemverifikasiTandaTangan, VERSI_FORMAT_UNDUH, hitung_hash_paket,
@@ -614,6 +617,10 @@ pub fn bangun_downlink_change(
                 .get("active")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(true);
+            let allow_fraction = payload
+                .get("allow_fraction")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
             if conversion_milli <= 0 {
                 return Err(ErrorDownlink::FormatPaket(format!(
                     "conversion_milli wajib > 0: {conversion_milli}"
@@ -659,6 +666,7 @@ pub fn bangun_downlink_change(
                 sell_price_rp,
                 is_base,
                 active,
+                allow_fraction,
             })
         }
         "store_setting" => {
