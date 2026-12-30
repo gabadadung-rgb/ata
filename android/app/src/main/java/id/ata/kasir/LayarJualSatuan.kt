@@ -21,6 +21,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -41,24 +42,9 @@ enum class ModeJualSatuan {
 }
 
 /**
- * Pembagian bulat setengah menjauh dari nol (tanpa float, sama dengan `ata-core` ADR-0043).
- */
-internal fun bagiBulatHalfAwayFromZero(pembilang: Long, penyebut: Long): Long {
-    if (penyebut <= 0L) return 0L
-    val negatif = pembilang < 0L
-    val absNum = kotlin.math.abs(pembilang)
-    var hasil = absNum / penyebut
-    val sisa = absNum % penyebut
-    if (sisa >= penyebut - sisa) {
-        hasil += 1L
-    }
-    return if (negatif) -hasil else hasil
-}
-
-/**
- * Layar Jual per Biji / Berat / Nominal (PR-4b, bahasa awam).
+ * Layar Jual per Biji / Berat / Nominal (PR-2.1, bahasa awam).
  *
- * Contoh bawaan: Gula Pasir Rp 18.000/kg, beli Rp 5.000 = 278 gram (total terkunci Rp 5.000).
+ * Seluruh hitungan, pembulatan, dan skala `milli` dilakukan di `ata-core` lewat UniFFI.
  */
 @Composable
 fun LayarJualSatuan(
@@ -68,6 +54,7 @@ fun LayarJualSatuan(
     pesanGagal: String? = null,
     pesanSukses: String? = null,
     sedangProses: Boolean = false,
+    onHitungPratinjau: (suspend (Int, ModeJualSatuan, String) -> uniffi.ata_ffi.FfiPratinjauJualSatuan?)? = null,
     onTambahKeKeranjang: ((SatuanLatihan, ModeJualSatuan, Long?, Long?) -> Unit)? = null,
 ) {
     var indeksSatuan by remember { mutableIntStateOf(0) }
@@ -81,38 +68,38 @@ fun LayarJualSatuan(
     var beratGram by remember { mutableStateOf("1500") }
     var nominalRp by remember { mutableStateOf("5000") }
 
-    val (teksJumlah, totalTerkunciRp, catatan) = when (mode) {
-        ModeJualSatuan.UTUH -> {
-            val qty = jumlahUtuh.toLongOrNull() ?: 0L
-            val total = qty * satuan.hargaJualRp
-            Triple(
-                "$qty ${satuan.nama} (= ${qty * satuan.isiDasar} satuan dasar)",
-                total,
-                "Dijual utuh tanpa pecahan.",
-            )
+    val teksInputAktif = when (mode) {
+        ModeJualSatuan.UTUH -> jumlahUtuh
+        ModeJualSatuan.BERAT -> beratGram
+        ModeJualSatuan.NOMINAL -> nominalRp
+    }
+    val penjagaPratinjau = remember { PenjagaVersiPratinjau() }
+    var pratinjau by remember { mutableStateOf<uniffi.ata_ffi.FfiPratinjauJualSatuan?>(null) }
+    var sedangHitungPratinjau by remember { mutableStateOf(false) }
+
+    LaunchedEffect(barang.nama, indeksSatuan, mode, teksInputAktif, onHitungPratinjau) {
+        val hitung = onHitungPratinjau
+        val kunciIsian = "${barang.nama}|$indeksSatuan|${mode.name}|$teksInputAktif"
+        val versi = penjagaPratinjau.mulai(kunciIsian)
+        pratinjau = null
+        if (hitung == null) {
+            sedangHitungPratinjau = false
+            return@LaunchedEffect
         }
-        ModeJualSatuan.BERAT -> {
-            val gram = beratGram.toLongOrNull() ?: 0L
-            val total = bagiBulatHalfAwayFromZero(gram * satuan.hargaJualRp, 1_000L)
-            Triple(
-                "${formatAngkaId(gram)} gram",
-                total,
-                "Subtotal dihitung dari berat dan dibulatkan setengah menjauh dari nol.",
-            )
+        sedangHitungPratinjau = true
+        val hasil = hitung(indeksSatuan, mode, teksInputAktif)
+        if (penjagaPratinjau.apakahHasilMasihBerlaku(versi, kunciIsian)) {
+            pratinjau = hasil
+            sedangHitungPratinjau = false
         }
-        ModeJualSatuan.NOMINAL -> {
-            val nom = nominalRp.toLongOrNull() ?: 0L
-            val gram = bagiBulatHalfAwayFromZero(nom * 1_000L, satuan.hargaJualRp)
-            Triple(
-                "${formatAngkaId(gram)} gram",
-                nom,
-                if (gram <= 0L) {
-                    "Nominal terlalu kecil (kurang dari 1 gram)."
-                } else {
-                    "Total dikunci Rp ${formatAngkaId(nom)} (tidak dihitung ulang dari berat)."
-                },
-            )
-        }
+    }
+
+    val teksJumlah = if (sedangHitungPratinjau) "Menghitung..." else (pratinjau?.teksJumlah ?: "-")
+    val totalTerkunciRp = pratinjau?.totalRp ?: 0L
+    val catatan = if (sedangHitungPratinjau) {
+        "Sedang menghitung dari database HP..."
+    } else {
+        pratinjau?.catatan ?: "Menunggu perhitungan dari database HP..."
     }
 
     Column(
@@ -330,29 +317,25 @@ fun LayarJualSatuan(
         }
 
         if (onTambahKeKeranjang != null) {
+            val hasilAktif = pratinjau
             Button(
-                enabled = !sedangProses,
+                enabled = !sedangProses && !sedangHitungPratinjau && hasilAktif != null && hasilAktif.pesanGagal == null,
                 onClick = {
-                    when (mode) {
-                        ModeJualSatuan.UTUH -> {
-                            val jml = (jumlahUtuh.toLongOrNull() ?: 1L).coerceAtLeast(1L)
-                            onTambahKeKeranjang(satuan, mode, jml * 1_000L, null)
-                        }
-                        ModeJualSatuan.BERAT -> {
-                            val gram = (beratGram.toLongOrNull() ?: 0L).coerceAtLeast(0L)
-                            onTambahKeKeranjang(satuan, mode, gram, null)
-                        }
-                        ModeJualSatuan.NOMINAL -> {
-                            val nom = (nominalRp.toLongOrNull() ?: 0L).coerceAtLeast(0L)
-                            onTambahKeKeranjang(satuan, mode, null, nom)
-                        }
+                    if (!sedangHitungPratinjau && hasilAktif != null && hasilAktif.pesanGagal == null) {
+                        onTambahKeKeranjang(satuan, mode, hasilAktif.qtyMilli, hasilAktif.nominalTerkunciRp)
                     }
                 },
                 shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = AtaColors.Accent),
                 modifier = Modifier.fillMaxWidth().height(48.dp),
             ) {
-                Text(if (sedangProses) "Menambahkan..." else "Masukkan ke Keranjang")
+                Text(
+                    when {
+                        sedangProses -> "Menambahkan..."
+                        sedangHitungPratinjau -> "Menghitung..."
+                        else -> "Masukkan ke Keranjang"
+                    },
+                )
             }
         }
     }

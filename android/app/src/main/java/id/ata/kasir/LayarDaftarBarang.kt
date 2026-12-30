@@ -161,10 +161,9 @@ private fun KartuBarangTersimpan(
                 )
             } else {
                 for (u in item.units) {
-                    val isiBulat = u.conversionMilli / 1_000L
                     val hargaTeks = u.sellPriceRp?.let { "Rp ${formatAngkaId(it)}" } ?: "Ikut harga dasar"
                     val jenisTeks = if (u.allowFraction) "Timbangan / nominal" else "Utuh"
-                    val labelDasar = if (u.isBase) " (Dasar)" else " (isi $isiBulat)"
+                    val labelDasar = if (u.isBase) " (Dasar)" else " (isi ${u.isiTeks})"
                     Text(
                         text = "• ${u.unitName}$labelDasar — $hargaTeks · $jenisTeks",
                         color = AtaColors.Ink,
@@ -196,7 +195,7 @@ internal fun FfiBarangDenganSatuanView.keBarangLatihan(): BarangLatihan = Barang
     satuanList = units.map { u ->
         SatuanLatihan(
             nama = u.unitName,
-            isiDasar = (u.conversionMilli / 1_000L).coerceAtLeast(1L),
+            isiDasar = u.isiDasarBulat.coerceAtLeast(1L),
             hargaJualRp = u.sellPriceRp ?: 0L,
             adalahDasar = u.isBase,
             bolehPecahan = u.allowFraction,

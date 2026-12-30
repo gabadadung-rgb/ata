@@ -96,3 +96,25 @@ class PenjagaSimpanGanda {
 
     fun sedangSimpan(): Boolean = sedangBerjalan.get()
 }
+
+/**
+ * Penjaga urutan permintaan pratinjau jual satuan.
+ * Memastikan hasil pratinjau lama yang selesai terlambat tidak pernah menimpa
+ * atau dipakai untuk isian yang sudah berubah.
+ */
+class PenjagaVersiPratinjau {
+    private val nomorUrut = java.util.concurrent.atomic.AtomicLong(0L)
+
+    @Volatile
+    private var kunciTerbaru: String = ""
+
+    /** Memulai permintaan baru dan mengembalikan nomor versi yang wajib dicocokkan saat hasil tiba. */
+    fun mulai(kunciIsian: String): Long {
+        kunciTerbaru = kunciIsian
+        return nomorUrut.incrementAndGet()
+    }
+
+    /** Mengembalikan `true` hanya jika hasil ini milik permintaan dan isian paling baru. */
+    fun apakahHasilMasihBerlaku(versi: Long, kunciIsian: String): Boolean =
+        versi == nomorUrut.get() && kunciIsian == kunciTerbaru
+}

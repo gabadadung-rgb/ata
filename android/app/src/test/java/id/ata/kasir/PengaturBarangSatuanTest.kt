@@ -69,4 +69,20 @@ class PengaturBarangSatuanTest {
             PengaturBarangSatuan.layarUjiDiizinkan(adalahDebug = true, namaLayarIntent = "tidak_dikenal"),
         )
     }
+
+    @Test
+    fun penjagaVersiPratinjauMenolakHasilLama() {
+        val penjaga = PenjagaVersiPratinjau()
+        val kunciAwal = "0|NOMINAL|5000"
+        val kunciBaru = "0|NOMINAL|10000"
+
+        val versi1 = penjaga.mulai(kunciAwal)
+        assertTrue(penjaga.apakahHasilMasihBerlaku(versi1, kunciAwal))
+
+        val versi2 = penjaga.mulai(kunciBaru)
+        assertFalse(penjaga.apakahHasilMasihBerlaku(versi1, kunciAwal))
+        assertFalse(penjaga.apakahHasilMasihBerlaku(versi1, kunciBaru))
+        assertFalse(penjaga.apakahHasilMasihBerlaku(versi2, kunciAwal))
+        assertTrue(penjaga.apakahHasilMasihBerlaku(versi2, kunciBaru))
+    }
 }

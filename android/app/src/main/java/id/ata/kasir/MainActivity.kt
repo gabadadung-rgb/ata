@@ -372,6 +372,20 @@ class MainActivity : ComponentActivity() {
                                     pesanGagal = pesanErrorTampil,
                                     pesanSukses = pesanSuksesPr4b,
                                     sedangProses = sedangProsesSatuan,
+                                    onHitungPratinjau = { idxSatuan, mode, teksInput ->
+                                        val dbItem = barangTersimpanDb
+                                        val dbUnit = dbItem?.units?.getOrNull(idxSatuan)
+                                        if (dbItem == null || dbUnit == null) {
+                                            null
+                                        } else {
+                                            viewModel.pratinjauJualSatuan(
+                                                productId = dbItem.productId,
+                                                unitId = dbUnit.unitId,
+                                                mode = mode,
+                                                teksInput = teksInput,
+                                            )
+                                        }
+                                    },
                                     onKembali = {
                                         pesanGagalPr4b = null
                                         pesanSuksesPr4b = null
@@ -421,11 +435,11 @@ class MainActivity : ComponentActivity() {
                                             lineNo = 2L,
                                             productId = ByteArray(16),
                                             name = "Gula Pasir (Karung 25kg)",
-                                            qtyMilli = 1_000L,
+                                            qtyMilli = 2_000L,
                                             unitPrice = 440_000L,
                                             discount = 0L,
-                                            grossAmount = 440_000L,
-                                            lineTotal = 440_000L,
+                                            grossAmount = 880_000L,
+                                            lineTotal = 880_000L,
                                         ),
                                     ),
                                 )
@@ -470,20 +484,7 @@ class MainActivity : ComponentActivity() {
                                                 line = line,
                                                 revision = 1L,
                                                 sibuk = false,
-                                                onUbahJumlah = { lineNo, newQty, _ ->
-                                                    barisContoh = barisContoh.map {
-                                                        if (it.lineNo == lineNo) {
-                                                            val total = (it.unitPrice * newQty) / 1_000L
-                                                            it.copy(
-                                                                qtyMilli = newQty,
-                                                                grossAmount = total,
-                                                                lineTotal = total,
-                                                            )
-                                                        } else {
-                                                            it
-                                                        }
-                                                    }
-                                                },
+                                                onLangkahJumlah = { _, _, _ -> },
                                                 onHapusBaris = { lineNo, _ ->
                                                     barisContoh = barisContoh.filterNot { it.lineNo == lineNo }
                                                 },
@@ -546,7 +547,7 @@ class MainActivity : ComponentActivity() {
                                     ) {
                                         ChipBarangCepat(
                                             namaBarang = "Beras Premium 1kg (Contoh)",
-                                            hargaRp = 16_000L,
+                                            hargaRp = 15_000L,
                                             aktif = true,
                                             onKlik = {},
                                         )
@@ -823,9 +824,9 @@ class MainActivity : ComponentActivity() {
                                         onTambahProduk = { productId ->
                                             scope.launch { viewModel.tambahProduk(productId) }
                                         },
-                                        onUbahJumlah = { lineNo, qtyMilli, revision ->
+                                        onLangkahJumlah = { lineNo, revision, tambah ->
                                             scope.launch {
-                                                viewModel.ubahJumlahBaris(lineNo, qtyMilli, revision)
+                                                viewModel.langkahJumlahBaris(lineNo, revision, tambah)
                                             }
                                         },
                                         onHapusBaris = { lineNo, revision ->

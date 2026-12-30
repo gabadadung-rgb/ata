@@ -8,6 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 pub mod barang_satuan;
+pub mod tampilan_thin_ui;
 
 use ata_core::db::KunciDb;
 use ata_core::pendaftaran::{hash_kode_daftar, pesan_bukti_kunci};
