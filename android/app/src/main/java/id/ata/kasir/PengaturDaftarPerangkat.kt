@@ -38,6 +38,12 @@ interface KlienDaftarPerangkat {
 /** Kontrak penyimpanan identitas ke `ata_toko.db` melalui `ata-core`/`ata-ffi`. */
 interface PenyimpanIdentitasDb {
     fun simpanIdentitasPerangkat(identitas: FfiIdentitasPerangkatBaru)
+    fun simpanIdentitasPerangkat(
+        identitas: FfiIdentitasPerangkatBaru,
+        verifyKeyEd25519: ByteArray?,
+    ) {
+        simpanIdentitasPerangkat(identitas)
+    }
     /** Mengembalikan pasangan `(deviceRegistered, initialSyncDone)`. */
     fun statusPerangkat(): Pair<Boolean, Boolean>
 }
@@ -371,6 +377,7 @@ class PengaturDaftarPerangkat(
                     storeCode = balasan.storeCode,
                     deviceCode = balasan.deviceCode,
                 ),
+                balasan.verifyKeyEd25519,
             )
         } catch (_: Throwable) {
             // 201 sudah diterima tetapi simpan DB gagal -> status tetap MENDAFTAR.

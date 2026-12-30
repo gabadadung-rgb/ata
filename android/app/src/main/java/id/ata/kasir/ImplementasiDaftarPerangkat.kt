@@ -54,7 +54,14 @@ class PenyimpanIdentitasDbFfi(
     private val mesin: FfiMesinKasir,
 ) : PenyimpanIdentitasDb {
     override fun simpanIdentitasPerangkat(identitas: FfiIdentitasPerangkatBaru) {
-        mesin.simpanIdentitasPerangkat(identitas)
+        mesin.simpanIdentitasPerangkatDenganTrustAnchor(identitas, null)
+    }
+
+    override fun simpanIdentitasPerangkat(
+        identitas: FfiIdentitasPerangkatBaru,
+        verifyKeyEd25519: ByteArray?,
+    ) {
+        mesin.simpanIdentitasPerangkatDenganTrustAnchor(identitas, verifyKeyEd25519)
     }
 
     override fun statusPerangkat(): Pair<Boolean, Boolean> {

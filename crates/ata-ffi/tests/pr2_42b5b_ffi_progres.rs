@@ -68,6 +68,14 @@ impl FfiPengunduhSinkron for PengunduhFfiAntrean {
                 pesan: "antrean habis".to_owned(),
             })
     }
+
+    fn ambil_trust_anchor(
+        &self,
+        _tenant_id: Vec<u8>,
+        _device_id: Vec<u8>,
+    ) -> Result<Option<Vec<u8>>, FfiErrorUnduhJaringan> {
+        Ok(None)
+    }
 }
 
 fn perubahan_produk(seq: i64) -> DownlinkChange {

@@ -1061,6 +1061,14 @@ pub trait FfiPengunduhSinkron: Send + Sync {
         epoch: Option<Vec<u8>>,
         cursor_token: Option<Vec<u8>>,
     ) -> Result<Vec<u8>, FfiErrorUnduhJaringan>;
+
+    /// Mengambil *trust anchor* Ed25519 (32 byte) lewat TLS (`GET /v1/devices/trust-anchor`).
+    /// Mengembalikan `Ok(None)` hanya bila server membalas `503 TRUST_ANCHOR_NOT_CONFIGURED`.
+    fn ambil_trust_anchor(
+        &self,
+        tenant_id: Vec<u8>,
+        device_id: Vec<u8>,
+    ) -> Result<Option<Vec<u8>>, FfiErrorUnduhJaringan>;
 }
 
 struct AdaptorPengunduh {
@@ -1109,6 +1117,34 @@ impl ata_core::sinkron_turun::PengunduhSinkron for AdaptorPengunduh {
                 }
             })
     }
+
+    fn ambil_trust_anchor(
+        &self,
+        tenant_id: [u8; 16],
+        device_id: [u8; 16],
+    ) -> Result<Option<[u8; 32]>, ata_core::sinkron_turun::ErrorUnduhJaringan> {
+        let hasil = self
+            .inner
+            .ambil_trust_anchor(tenant_id.to_vec(), device_id.to_vec())
+            .map_err(|e| match e {
+                FfiErrorUnduhJaringan::Sementara { pesan }
+                | FfiErrorUnduhJaringan::UpdateRequired { pesan }
+                | FfiErrorUnduhJaringan::ResyncRequired { pesan, .. } => {
+                    ata_core::sinkron_turun::ErrorUnduhJaringan::Sementara(pesan)
+                }
+            })?;
+        match hasil {
+            None => Ok(None),
+            Some(bytes) => {
+                let key: [u8; 32] = bytes.as_slice().try_into().map_err(|_| {
+                    ata_core::sinkron_turun::ErrorUnduhJaringan::Sementara(
+                        "panjang verify_key_ed25519 dari server wajib 32 byte".to_owned(),
+                    )
+                })?;
+                Ok(Some(key))
+            }
+        }
+    }
 }
 
 #[uniffi::export]
@@ -1118,6 +1154,16 @@ impl FfiMesinKasir {
         &self,
         input: FfiIdentitasPerangkatBaru,
     ) -> Result<FfiViewState, FfiUiError> {
+        self.simpan_identitas_perangkat_dengan_trust_anchor(input, None)
+    }
+
+    /// Menyimpan identitas perangkat baru dan (opsional) *trust anchor* Ed25519 (32 byte)
+    /// dalam satu transaksi SQLite atomik (`ADR-0044`).
+    pub fn simpan_identitas_perangkat_dengan_trust_anchor(
+        &self,
+        input: FfiIdentitasPerangkatBaru,
+        verify_key_ed25519: Option<Vec<u8>>,
+    ) -> Result<FfiViewState, FfiUiError> {
         let core_input = ata_core::sinkron_turun::IdentitasPerangkatBaru {
             tenant_id: parse_id_16(&input.tenant_id, "tenant_id")?,
             store_id: parse_id_16(&input.store_id, "store_id")?,
@@ -1125,8 +1171,20 @@ impl FfiMesinKasir {
             store_code: input.store_code,
             device_code: input.device_code,
         };
+        let vk_opt = match verify_key_ed25519 {
+            None => None,
+            Some(bytes) => {
+                let arr: [u8; 32] = bytes.as_slice().try_into().map_err(|_| {
+                    FfiUiError::dari(
+                        FfiUiErrorCode::InvalidInput,
+                        Some("verify_key_ed25519 wajib tepat 32 byte".to_owned()),
+                    )
+                })?;
+                Some(arr)
+            }
+        };
         self.mesin
-            .simpan_identitas_perangkat(&core_input)
+            .simpan_identitas_perangkat_dengan_trust_anchor(&core_input, vk_opt.as_ref())
             .map(peta_view_state)
             .map_err(peta_error)
     }

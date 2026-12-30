@@ -983,6 +983,21 @@ pub fn simpan_identitas_perangkat(
     conn: &mut Connection,
     input: &IdentitasPerangkatBaru,
 ) -> Result<(), ErrorUnduh> {
+    simpan_identitas_perangkat_dengan_trust_anchor(conn, input, None, 0)
+}
+
+/// Menyimpan `device_state` dan (opsional) *trust anchor* Ed25519 ke `server_enc_verify_key`
+/// dalam **satu transaksi SQLite atomik** (`BEGIN IMMEDIATE ... COMMIT`).
+///
+/// Jika penyimpanan `server_enc_verify_key` gagal atau aplikasi mati sebelum `COMMIT`,
+/// **keduanya di-rollback** sehingga pendaftaran tidak pernah macet setengah jadi.
+/// `tenant_id` yang disimpan wajib berasal dari data pendaftaran HP sendiri (`input.tenant_id`).
+pub fn simpan_identitas_perangkat_dengan_trust_anchor(
+    conn: &mut Connection,
+    input: &IdentitasPerangkatBaru,
+    verify_key_ed25519: Option<&[u8; 32]>,
+    installed_at_ms: i64,
+) -> Result<(), ErrorUnduh> {
     let store_code =
         validasi_kode_identitas("store_code", &input.store_code, MAKS_PANJANG_STORE_CODE)?;
     let device_code =
@@ -1018,6 +1033,18 @@ pub fn simpan_identitas_perangkat(
     )
     .map_err(|e| ErrorUnduh::Database(format!("gagal menyimpan identitas perangkat: {e}")))?;
 
+    if let Some(vk) = verify_key_ed25519 {
+        tx.execute(
+            "INSERT INTO server_enc_verify_key \
+               (one, tenant_id, verify_key_ed25519, installed_at_ms) \
+             VALUES (1, ?1, ?2, ?3)",
+            params![&input.tenant_id[..], &vk[..], installed_at_ms],
+        )
+        .map_err(|e| {
+            ErrorUnduh::Database(format!("gagal menyimpan trust anchor saat enroll: {e}"))
+        })?;
+    }
+
     tx.commit()
         .map_err(|e| ErrorUnduh::Database(format!("gagal commit identitas perangkat: {e}")))?;
     Ok(())
@@ -1051,7 +1078,11 @@ pub trait PengunduhSinkron: Send + Sync {
 
     /// Mengambil kunci verifikasi publik Ed25519 (*trust anchor*) dari server lewat TLS
     /// (`GET /v1/devices/trust-anchor`). Default `Ok(None)` menjaga kompatibilitas pemanggil lama.
-    fn ambil_trust_anchor(&self) -> Result<Option<[u8; 32]>, ErrorUnduhJaringan> {
+    fn ambil_trust_anchor(
+        &self,
+        _tenant_id: [u8; 16],
+        _device_id: [u8; 16],
+    ) -> Result<Option<[u8; 32]>, ErrorUnduhJaringan> {
         Ok(None)
     }
 }
@@ -1233,6 +1264,7 @@ fn validasi_epoch_dan_token(
 pub struct PermintaanUnduhLanjutan {
     pub tenant_id: [u8; 16],
     pub store_id: [u8; 16],
+    pub device_id: [u8; 16],
     pub cursor: i64,
     pub limit: u32,
     pub epoch: Option<[u8; 16]>,
@@ -1253,6 +1285,7 @@ pub fn siapkan_unduh_lanjutan(
     struct BarisLanjutan {
         tenant_id: Vec<u8>,
         store_id: Vec<u8>,
+        device_id: Vec<u8>,
         sync_cursor: i64,
         epoch_raw: Option<Vec<u8>>,
         token_raw: Option<Vec<u8>>,
@@ -1265,7 +1298,7 @@ pub fn siapkan_unduh_lanjutan(
 
     let baris: Option<BarisLanjutan> = conn
         .query_row(
-            "SELECT tenant_id, store_id, sync_cursor, server_restore_epoch, sync_cursor_token, \
+            "SELECT tenant_id, store_id, device_id, sync_cursor, server_restore_epoch, sync_cursor_token, \
                     resync_target_epoch, resync_cursor, resync_cursor_token, \
                     initial_sync_done, downlink_next_retry_at_ms \
              FROM device_state WHERE one = 1",
@@ -1274,14 +1307,15 @@ pub fn siapkan_unduh_lanjutan(
                 Ok(BarisLanjutan {
                     tenant_id: r.get(0)?,
                     store_id: r.get(1)?,
-                    sync_cursor: r.get(2)?,
-                    epoch_raw: r.get(3)?,
-                    token_raw: r.get(4)?,
-                    resync_epoch_raw: r.get(5)?,
-                    resync_cursor: r.get(6)?,
-                    resync_token_raw: r.get(7)?,
-                    done: r.get(8)?,
-                    next_retry_at_ms: r.get(9)?,
+                    device_id: r.get(2)?,
+                    sync_cursor: r.get(3)?,
+                    epoch_raw: r.get(4)?,
+                    token_raw: r.get(5)?,
+                    resync_epoch_raw: r.get(6)?,
+                    resync_cursor: r.get(7)?,
+                    resync_token_raw: r.get(8)?,
+                    done: r.get(9)?,
+                    next_retry_at_ms: r.get(10)?,
                 })
             },
         )
@@ -1299,6 +1333,10 @@ pub fn siapkan_unduh_lanjutan(
         .store_id
         .try_into()
         .map_err(|_| ErrorUnduh::FormatRusak("store_id lokal bukan 16 byte".to_owned()))?;
+    let device_id: [u8; 16] = b
+        .device_id
+        .try_into()
+        .map_err(|_| ErrorUnduh::FormatRusak("device_id lokal bukan 16 byte".to_owned()))?;
 
     let epoch_lokal = parse_blob_16_opsional(b.epoch_raw, "server_restore_epoch")?;
     let token_lokal = parse_blob_16_opsional(b.token_raw, "sync_cursor_token")?;
@@ -1317,6 +1355,7 @@ pub fn siapkan_unduh_lanjutan(
     Ok(Some(PermintaanUnduhLanjutan {
         tenant_id,
         store_id,
+        device_id,
         cursor,
         limit: LIMIT_HALAMAN_UNDUH,
         epoch,

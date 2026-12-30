@@ -46,7 +46,7 @@ use crate::sinkron_naik::{
 };
 use crate::sinkron_turun::{
     ErrorUnduh, HasilTerapUnduh, IdentitasPerangkatBaru, PemverifikasiTandaTangan,
-    PengunduhSinkron, simpan_identitas_perangkat as simpan_identitas_db, terapkan_unduh_online,
+    PengunduhSinkron, terapkan_unduh_online,
 };
 
 /// Versi kontrak antarmuka UI ↔ `ata-core` saat ini.
@@ -341,13 +341,30 @@ impl MesinKasir {
         &self,
         input: &IdentitasPerangkatBaru,
     ) -> Result<ViewState, UiError> {
+        self.simpan_identitas_perangkat_dengan_trust_anchor(input, None)
+    }
+
+    /// Menyimpan identitas perangkat baru dan (opsional) *trust anchor* Ed25519
+    /// dalam satu transaksi SQLite atomik (`ADR-0044`).
+    pub fn simpan_identitas_perangkat_dengan_trust_anchor(
+        &self,
+        input: &IdentitasPerangkatBaru,
+        verify_key_ed25519: Option<&[u8; 32]>,
+    ) -> Result<ViewState, UiError> {
+        let sekarang_ms = self.inti.jam.sekarang_ms();
         let (seq, state) = {
             let mut dalam = self
                 .inti
                 .dalam
                 .lock()
                 .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
-            simpan_identitas_db(dalam.db.conn_mut(), input).map_err(|e| match e {
+            crate::sinkron_turun::simpan_identitas_perangkat_dengan_trust_anchor(
+                dalam.db.conn_mut(),
+                input,
+                verify_key_ed25519,
+                sekarang_ms,
+            )
+            .map_err(|e| match e {
                 ErrorUnduh::FormatRusak(pesan) => {
                     UiError::dengan_detail(UiErrorCode::InvalidInput, pesan)
                 }
@@ -358,7 +375,7 @@ impl MesinKasir {
                 _ => UiError::kode(UiErrorCode::InvalidInput),
             })?;
             dalam.state_seq = dalam.state_seq.saturating_add(1);
-            let s = susun_view_state(&dalam, self.inti.jam.sekarang_ms())?;
+            let s = susun_view_state(&dalam, sekarang_ms)?;
             (dalam.state_seq, s)
         };
         self.inti.kirim_ke_pengamat(seq, &state);
