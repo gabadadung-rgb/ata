@@ -696,10 +696,10 @@ class PengaturDaftarPerangkatTest {
         val balasanDenganKunci = balasanValid.copy(verifyKeyEd25519 = verifyKey)
         val db = FakeDb(jejak)
         val pengatur = PengaturDaftarPerangkat(
-            seedStore = FakeSeedStore(jejak),
-            statusStore = FakeStatusStore(jejak),
+            penyimpanSeed = FakeSeedStore(jejak),
+            penyimpanStatus = FakeStatusStore(jejak),
             pembuatBukti = FakeBukti(jejak),
-            klien = FakeKlien(jejak) { balasanDenganKunci },
+            klienDaftar = FakeKlien(jejak) { balasanDenganKunci },
             penyimpanDb = db,
             pemasangKlien = FakePemasang(jejak),
         )
@@ -717,10 +717,10 @@ class PengaturDaftarPerangkatTest {
         val jejak = mutableListOf<String>()
         val db = FakeDb(jejak)
         val pengatur = PengaturDaftarPerangkat(
-            seedStore = FakeSeedStore(jejak),
-            statusStore = FakeStatusStore(jejak),
+            penyimpanSeed = FakeSeedStore(jejak),
+            penyimpanStatus = FakeStatusStore(jejak),
             pembuatBukti = FakeBukti(jejak),
-            klien = FakeKlien(jejak) { balasanValid.copy(verifyKeyEd25519 = null) },
+            klienDaftar = FakeKlien(jejak) { balasanValid.copy(verifyKeyEd25519 = null) },
             penyimpanDb = db,
             pemasangKlien = FakePemasang(jejak),
         )
