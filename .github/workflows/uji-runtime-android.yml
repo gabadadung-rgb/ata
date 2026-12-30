@@ -1,6 +1,12 @@
 name: Uji Runtime Android (Emulator x86_64)
 
 on:
+  # SEMENTARA: hanya untuk membuktikan uji emulator di PR #90.
+  # WAJIB dihapus sebelum PR #90 diubah dari draf menjadi siap merge.
+  pull_request:
+    paths:
+      - ".github/workflows/uji-runtime-android.yml"
+      - "crates/ata-core/tests/uji_runtime_android_4p2.rs"
   schedule:
     # 20:00 UTC = 03:00 WIB setiap Minggu malam.
     - cron: "0 20 * * 0"
