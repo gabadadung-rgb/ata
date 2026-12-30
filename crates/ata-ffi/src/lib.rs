@@ -21,6 +21,9 @@ use zeroize::{Zeroize, Zeroizing};
 
 uniffi::setup_scaffolding!();
 
+#[cfg(feature = "uji-runtime")]
+mod uji_runtime;
+
 /// Mengembalikan versi `ata-core` untuk ditampilkan pada aplikasi platform.
 #[uniffi::export]
 #[must_use]

@@ -19,6 +19,7 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
@@ -57,4 +58,8 @@ dependencies {
     testImplementation(libs.junit)
     // Hanya untuk unit test JVM agar org.json.JSONObject bukan stub android.jar; tidak masuk APK.
     testImplementation(libs.org.json)
+
+    // Khusus tes instrumentasi androidTest (tidak masuk APK rilis).
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
 }
