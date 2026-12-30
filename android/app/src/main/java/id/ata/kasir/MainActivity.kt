@@ -1,5 +1,6 @@
 package id.ata.kasir
 
+import android.content.pm.ApplicationInfo
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -105,6 +106,45 @@ class MainActivity : ComponentActivity() {
         setContent {
             val temaAktif by viewModel.temaAktif.collectAsState()
             var bukaPilihTema by remember { mutableStateOf(false) }
+            val adalahDebug = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+            var layarPr4b by remember {
+                mutableStateOf(
+                    PengaturBarangSatuan.layarUjiDiizinkan(
+                        adalahDebug = adalahDebug,
+                        namaLayarIntent = intent?.getStringExtra("pr4b_screen"),
+                    ),
+                )
+            }
+            var barangPr4b by remember {
+                mutableStateOf(
+                    BarangLatihan(
+                        nama = "Gula Pasir",
+                        kode = "GULA-01",
+                        rakUtama = "Rak A1",
+                        rakCadangan = "Gudang B1",
+                        barangTitipan = false,
+                        pantauKedaluwarsa = true,
+                        pengingatHari = 30,
+                        satuanList = listOf(
+                            SatuanLatihan("Kg", 1L, 18_000L, adalahDasar = true, bolehPecahan = true),
+                            SatuanLatihan("Karung 25kg", 25L, 440_000L, adalahDasar = false, bolehPecahan = false),
+                        ),
+                    ),
+                )
+            }
+
+            var barangTersimpanDb by remember {
+                mutableStateOf<uniffi.ata_ffi.FfiBarangDenganSatuanView?>(null)
+            }
+            var daftarBarangDb by remember {
+                mutableStateOf<List<uniffi.ata_ffi.FfiBarangDenganSatuanView>>(emptyList())
+            }
+            var sedangMuatDaftar by remember { mutableStateOf(false) }
+            var sedangSimpanBarang by remember { mutableStateOf(false) }
+            var sedangProsesSatuan by remember { mutableStateOf(false) }
+            var pesanGagalPr4b by remember { mutableStateOf<String?>(null) }
+            var pesanSuksesPr4b by remember { mutableStateOf<String?>(null) }
+            var sudahUjiSimpan by remember { mutableStateOf(false) }
 
             AtaTheme(tema = temaAktif) {
                 Surface(
@@ -126,11 +166,274 @@ class MainActivity : ComponentActivity() {
                         viewModel.inisialisasiJikaPerlu()
                     }
 
+                    // Mode debug khusus CI emulator: buka Mode Latihan otomatis dan muat/simpan barang nyata.
+                    LaunchedEffect(layarPr4b, uiState) {
+                        if (adalahDebug && (layarPr4b == "daftar_barang" || layarPr4b == "uji_persistensi_simpan")) {
+                            if (uiState is UiKasirState.PilihanAwal) {
+                                viewModel.pilihModeContoh()
+                            } else if (uiState is UiKasirState.Siap) {
+                                if (layarPr4b == "uji_persistensi_simpan" && !sudahUjiSimpan) {
+                                    sudahUjiSimpan = true
+                                    sedangSimpanBarang = true
+                                    val contohPersistensi = BarangLatihan(
+                                        nama = "Gula Uji Persistensi",
+                                        kode = "GULA-PR4E",
+                                        rakUtama = "Rak A1",
+                                        rakCadangan = "Gudang B1",
+                                        barangTitipan = false,
+                                        pantauKedaluwarsa = true,
+                                        pengingatHari = 30,
+                                        satuanList = listOf(
+                                            SatuanLatihan("Kg", 1L, 18_000L, adalahDasar = true, bolehPecahan = true),
+                                            SatuanLatihan("Karung 25kg", 25L, 440_000L, adalahDasar = false, bolehPecahan = false),
+                                        ),
+                                    )
+                                    viewModel.simpanBarangBaruKeDb(contohPersistensi) { hasil ->
+                                        sedangSimpanBarang = false
+                                        hasil.onSuccess { item ->
+                                            pesanSuksesPr4b = "Tersimpan di SQLCipher: ${item.name} (${item.units.size} satuan)."
+                                        }.onFailure { err ->
+                                            pesanGagalPr4b = err.message
+                                        }
+                                        sedangMuatDaftar = true
+                                        viewModel.muatBarangDenganSatuan { list ->
+                                            daftarBarangDb = list
+                                            sedangMuatDaftar = false
+                                        }
+                                        layarPr4b = "daftar_barang"
+                                    }
+                                } else if (layarPr4b == "daftar_barang") {
+                                    sedangMuatDaftar = true
+                                    viewModel.muatBarangDenganSatuan { list ->
+                                        daftarBarangDb = list
+                                        sedangMuatDaftar = false
+                                    }
+                                }
+                            }
+                        } else if (layarPr4b == "daftar_barang" && uiState is UiKasirState.Siap) {
+                            sedangMuatDaftar = true
+                            viewModel.muatBarangDenganSatuan { list ->
+                                daftarBarangDb = list
+                                sedangMuatDaftar = false
+                            }
+                        }
+                    }
+
                     Scaffold(
                         modifier = Modifier.fillMaxSize(),
                         containerColor = AtaColors.Background,
                     ) { innerPadding ->
-                        when (val s = uiState) {
+                        if (layarPr4b == "daftar_barang" || (adalahDebug && layarPr4b == "uji_persistensi_simpan")) {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(innerPadding),
+                                color = AtaColors.Background,
+                            ) {
+                                LayarDaftarBarang(
+                                    daftar = daftarBarangDb,
+                                    sedangMemuat = sedangMuatDaftar || sedangSimpanBarang,
+                                    pesanStatus = pesanSuksesPr4b,
+                                    onTambahBarang = {
+                                        pesanGagalPr4b = null
+                                        pesanSuksesPr4b = null
+                                        layarPr4b = "tambah_barang"
+                                    },
+                                    onJualBarang = { dbItem ->
+                                        barangTersimpanDb = dbItem
+                                        barangPr4b = dbItem.keBarangLatihan()
+                                        pesanGagalPr4b = null
+                                        pesanSuksesPr4b = null
+                                        layarPr4b = "jual_satuan"
+                                    },
+                                    onKembali = {
+                                        pesanGagalPr4b = null
+                                        pesanSuksesPr4b = null
+                                        layarPr4b = null
+                                    },
+                                )
+                            }
+                        } else if (layarPr4b == "tambah_barang") {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(innerPadding),
+                                color = AtaColors.Background,
+                            ) {
+                                LayarTambahBarang(
+                                    sedangSimpan = sedangSimpanBarang,
+                                    pesanGagal = pesanGagalPr4b,
+                                    pesanSukses = pesanSuksesPr4b,
+                                    onKembali = {
+                                        pesanGagalPr4b = null
+                                        pesanSuksesPr4b = null
+                                        layarPr4b = "daftar_barang"
+                                    },
+                                    onLanjutJual = { baru ->
+                                        sedangSimpanBarang = true
+                                        pesanGagalPr4b = null
+                                        pesanSuksesPr4b = null
+                                        viewModel.simpanBarangBaruKeDb(baru) { hasil ->
+                                            sedangSimpanBarang = false
+                                            hasil.onSuccess { dbItem ->
+                                                barangPr4b = baru
+                                                barangTersimpanDb = dbItem
+                                                pesanSuksesPr4b = "Tersimpan di database HP: ${dbItem.name} (${dbItem.units.size} satuan)."
+                                                layarPr4b = "jual_satuan"
+                                            }.onFailure { err ->
+                                                pesanGagalPr4b = err.message
+                                            }
+                                        }
+                                    },
+                                )
+                            }
+                        } else if (layarPr4b == "jual_satuan" || (adalahDebug && layarPr4b == "pesan_gagal")) {
+                            val pesanErrorTampil = if (layarPr4b == "pesan_gagal" && adalahDebug) {
+                                PengaturBarangSatuan.terjemahkanErrorSatuan(
+                                    "isi satuan 'Karung 25kg' berubah dari 25000 menjadi 20000 milli",
+                                )
+                            } else {
+                                pesanGagalPr4b
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(innerPadding),
+                                color = AtaColors.Background,
+                            ) {
+                                LayarJualSatuan(
+                                    barang = barangPr4b,
+                                    pesanGagal = pesanErrorTampil,
+                                    pesanSukses = pesanSuksesPr4b,
+                                    sedangProses = sedangProsesSatuan,
+                                    onKembali = {
+                                        pesanGagalPr4b = null
+                                        pesanSuksesPr4b = null
+                                        layarPr4b = "daftar_barang"
+                                    },
+                                    onTambahKeKeranjang = { satuan, _, qtyMilli, nominalRp ->
+                                        val dbItem = barangTersimpanDb
+                                        val dbUnit = dbItem?.units?.firstOrNull { it.unitName == satuan.nama }
+                                        if (dbItem == null || dbUnit == null) {
+                                            pesanGagalPr4b = "Simpan barang terlebih dahulu agar terhubung ke database HP."
+                                        } else {
+                                            sedangProsesSatuan = true
+                                            pesanGagalPr4b = null
+                                            pesanSuksesPr4b = null
+                                            viewModel.tambahBarisJualSatuanKeDb(
+                                                productId = dbItem.productId,
+                                                unitId = dbUnit.unitId,
+                                                qtyMilli = qtyMilli,
+                                                nominalRp = nominalRp,
+                                            ) { hasil ->
+                                                sedangProsesSatuan = false
+                                                hasil.onSuccess { res ->
+                                                    pesanSuksesPr4b = "Masuk keranjang: ${res.unitName}, harga Rp ${formatAngkaId(res.unitPrice)}, jumlah ${formatAngkaId(res.qtyMilli)} milli, total Rp ${formatAngkaId(res.lineTotal)}."
+                                                }.onFailure { err ->
+                                                    pesanGagalPr4b = err.message
+                                                }
+                                            }
+                                        }
+                                    },
+                                )
+                            }
+                        } else if (adalahDebug && layarPr4b == "uji_keranjang_hapus") {
+                            var barisContoh by remember {
+                                mutableStateOf(
+                                    listOf(
+                                        uniffi.ata_ffi.FfiCartLineView(
+                                            lineNo = 1L,
+                                            productId = ByteArray(16),
+                                            name = "Gula Pasir (Kg)",
+                                            qtyMilli = 5_000L,
+                                            unitPrice = 18_000L,
+                                            discount = 0L,
+                                            grossAmount = 90_000L,
+                                            lineTotal = 90_000L,
+                                        ),
+                                        uniffi.ata_ffi.FfiCartLineView(
+                                            lineNo = 2L,
+                                            productId = ByteArray(16),
+                                            name = "Gula Pasir (Karung 25kg)",
+                                            qtyMilli = 1_000L,
+                                            unitPrice = 440_000L,
+                                            discount = 0L,
+                                            grossAmount = 440_000L,
+                                            lineTotal = 440_000L,
+                                        ),
+                                    ),
+                                )
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(innerPadding),
+                                color = AtaColors.Background,
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Text(
+                                        text = "Keranjang Aktif (Pratinjau Debug)",
+                                        color = AtaColors.Ink,
+                                        fontSize = 20.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    Text(
+                                        text = "Setiap baris memiliki tombol Hapus langsung tanpa harus menekan tanda minus berulang kali. Pratinjau ini hanya aktif di build debug.",
+                                        color = AtaColors.Muted,
+                                        fontSize = 13.sp,
+                                    )
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(AtaColors.White)
+                                            .border(1.dp, AtaColors.Border, RoundedCornerShape(14.dp))
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        barisContoh.forEachIndexed { index, line ->
+                                            if (index > 0) {
+                                                HorizontalDivider(color = AtaColors.Border)
+                                            }
+                                            BarisKeranjang(
+                                                line = line,
+                                                revision = 1L,
+                                                sibuk = false,
+                                                onUbahJumlah = { lineNo, newQty, _ ->
+                                                    barisContoh = barisContoh.map {
+                                                        if (it.lineNo == lineNo) {
+                                                            val total = (it.unitPrice * newQty) / 1_000L
+                                                            it.copy(
+                                                                qtyMilli = newQty,
+                                                                grossAmount = total,
+                                                                lineTotal = total,
+                                                            )
+                                                        } else {
+                                                            it
+                                                        }
+                                                    }
+                                                },
+                                                onHapusBaris = { lineNo, _ ->
+                                                    barisContoh = barisContoh.filterNot { it.lineNo == lineNo }
+                                                },
+                                            )
+                                        }
+                                        if (barisContoh.isEmpty()) {
+                                            Text(
+                                                text = "Keranjang kosong.",
+                                                color = AtaColors.Muted,
+                                                fontSize = 13.sp,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else when (val s = uiState) {
                             UiKasirState.Memuat -> LayarMemuat(
                                 versiCore = versi,
                                 modifier = Modifier.padding(innerPadding),
@@ -265,23 +568,43 @@ class MainActivity : ComponentActivity() {
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Medium,
                                         )
-                                        OutlinedButton(
-                                            onClick = { viewModel.kembaliKePilihanAwal() },
-                                            enabled = !s.sibuk,
-                                            shape = RoundedCornerShape(8.dp),
-                                            border = BorderStroke(1.dp, AtaColors.BorderStrong),
-                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                                                horizontal = 10.dp,
-                                                vertical = 0.dp,
-                                            ),
-                                            modifier = Modifier.height(28.dp),
-                                        ) {
-                                            Text(
-                                                text = "Pilihan Awal",
-                                                color = AtaColors.Ink,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Medium,
-                                            )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            OutlinedButton(
+                                                onClick = { layarPr4b = "daftar_barang" },
+                                                enabled = !s.sibuk,
+                                                shape = RoundedCornerShape(8.dp),
+                                                border = BorderStroke(1.dp, AtaColors.Accent),
+                                                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                                                    horizontal = 10.dp,
+                                                    vertical = 0.dp,
+                                                ),
+                                                modifier = Modifier.height(28.dp),
+                                            ) {
+                                                Text(
+                                                    text = "Daftar Barang",
+                                                    color = AtaColors.Accent,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                )
+                                            }
+                                            OutlinedButton(
+                                                onClick = { viewModel.kembaliKePilihanAwal() },
+                                                enabled = !s.sibuk,
+                                                shape = RoundedCornerShape(8.dp),
+                                                border = BorderStroke(1.dp, AtaColors.BorderStrong),
+                                                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                                                    horizontal = 10.dp,
+                                                    vertical = 0.dp,
+                                                ),
+                                                modifier = Modifier.height(28.dp),
+                                            ) {
+                                                Text(
+                                                    text = "Pilihan Awal",
+                                                    color = AtaColors.Ink,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                )
+                                            }
                                         }
                                     }
                                 }

@@ -1,0 +1,187 @@
+name: Tangkapan Layar PR-4b (Emulator x86_64)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - "android/app/src/main/java/id/ata/kasir/LayarDaftarBarang.kt"
+      - "android/app/src/main/java/id/ata/kasir/LayarTambahBarang.kt"
+      - "android/app/src/main/java/id/ata/kasir/LayarJualSatuan.kt"
+      - "android/app/src/main/java/id/ata/kasir/MainActivity.kt"
+      - ".github/workflows/tangkapan-layar-pr4b.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tangkapan-layar:
+    name: Ambil tangkapan layar PR-4b di emulator Android x86_64
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Ambil kode sumber
+        uses: actions/checkout@v7
+
+      - name: Pasang Rust stable dengan target Android x86_64
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android
+
+      - name: Pasang protobuf-compiler (protoc)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq protobuf-compiler
+          protoc --version
+
+      - name: Pasang JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Siapkan Gradle 9.6.1 dengan cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.6.1"
+
+      - name: Gunakan cache build Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: android-x86_64-runtime
+
+      - name: Siapkan Android SDK, NDK, dan emulator x86_64 resmi
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
+          NDK_DIR="$(find "${SDK_ROOT}/ndk" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [[ -z "$NDK_DIR" ]]; then
+            echo "ERROR: Android NDK tidak ditemukan di ${SDK_ROOT}/ndk" >&2
+            exit 1
+          fi
+          echo "ANDROID_NDK_HOME=${NDK_DIR}" >> "$GITHUB_ENV"
+          SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$SDKMANAGER" ]]; then
+            SDKMANAGER="$(find "${SDK_ROOT}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+          fi
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" --install \
+            "platform-tools" \
+            "emulator" \
+            "system-images;android-34;google_apis;x86_64"
+
+      - name: Pasang cargo-ndk 4.1.2
+        run: |
+          set -euo pipefail
+          cargo install --locked cargo-ndk --version 4.1.2
+
+      - name: Bangun libata_ffi.so (x86_64, dev-seed), binding Kotlin, dan app-debug.apk
+        run: |
+          set -euo pipefail
+          cargo ndk -t x86_64 -o "${PWD}/android/app/src/main/jniLibs" \
+            build --locked -p ata-ffi --lib --features "dev-seed"
+          cargo run --locked -p ata-ffi --features cli --bin uniffi-bindgen -- \
+            generate \
+            --library "${PWD}/android/app/src/main/jniLibs/x86_64/libata_ffi.so" \
+            --language kotlin \
+            --out-dir "${PWD}/android/app/src/main/java"
+          cd android
+          gradle assembleDebug --no-daemon
+
+      - name: Jalankan emulator x86_64 dan ambil tangkapan layar layar baru
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME}"
+          AVDMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/avdmanager"
+          if [[ ! -x "$AVDMANAGER" ]]; then
+            AVDMANAGER="$(find "${SDK_ROOT}/cmdline-tools" -name avdmanager -type f | head -n 1)"
+          fi
+
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
+          sudo udevadm control --reload-rules || true
+          sudo udevadm trigger --name-match=kvm || true
+          ls -la /dev/kvm
+
+          export ANDROID_AVD_HOME="${HOME}/.android/avd"
+          mkdir -p "${ANDROID_AVD_HOME}" tangkapan-layar
+
+          echo "no" | "${AVDMANAGER}" create avd \
+            --force \
+            --name ata_pr4b \
+            --package "system-images;android-34;google_apis;x86_64" \
+            --abi x86_64 \
+            --device "pixel_6"
+
+          "${SDK_ROOT}/emulator/emulator" -avd ata_pr4b \
+            -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
+            -gpu swiftshader_indirect -memory 2048 \
+            > /tmp/emu_pr4b.log 2>&1 &
+          EMU_PID=$!
+          trap 'kill "${EMU_PID}" 2>/dev/null || true' EXIT
+
+          ADB="${SDK_ROOT}/platform-tools/adb"
+          SIAP=0
+          for _ in $(seq 1 80); do
+            if ! kill -0 "${EMU_PID}" 2>/dev/null; then
+              echo "ERROR: emulator berhenti sebelum siap" >&2
+              tail -n 60 /tmp/emu_pr4b.log >&2 || true
+              exit 1
+            fi
+            BOOT="$("${ADB}" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+            if [[ "${BOOT}" == "1" ]]; then
+              SIAP=1
+              break
+            fi
+            sleep 3
+          done
+          if [[ "${SIAP}" != "1" ]]; then
+            echo "ERROR: emulator timeout" >&2
+            tail -n 60 /tmp/emu_pr4b.log >&2 || true
+            kill "${EMU_PID}" || true
+            exit 1
+          fi
+
+          "${ADB}" install -r android/app/build/outputs/apk/debug/app-debug.apk
+
+          # 1) Simpan barang nyata ke SQLCipher (ata.db Mode Latihan), lalu TUTUP PAKSA.
+          "${ADB}" shell am start -W -S -n id.ata.kasir/.MainActivity --es pr4b_screen uji_persistensi_simpan
+          sleep 10
+          "${ADB}" shell am force-stop id.ata.kasir
+          sleep 2
+
+          # 2) Buka ulang aplikasi langsung ke Daftar Barang -> barang harus tetap ada!
+          "${ADB}" shell am start -W -n id.ata.kasir/.MainActivity --es pr4b_screen daftar_barang
+          sleep 8
+          "${ADB}" exec-out screencap -p > tangkapan-layar/layar_daftar_barang_sesudah_tutup_paksa.png
+
+          "${ADB}" shell am start -W -S -n id.ata.kasir/.MainActivity --es pr4b_screen tambah_barang
+          sleep 4
+          "${ADB}" exec-out screencap -p > tangkapan-layar/layar_tambah_barang.png
+
+          "${ADB}" shell am start -W -S -n id.ata.kasir/.MainActivity --es pr4b_screen jual_satuan
+          sleep 4
+          "${ADB}" exec-out screencap -p > tangkapan-layar/layar_jual_satuan_nominal.png
+
+          "${ADB}" shell am start -W -S -n id.ata.kasir/.MainActivity --es pr4b_screen pesan_gagal
+          sleep 4
+          "${ADB}" exec-out screencap -p > tangkapan-layar/layar_pesan_gagal_satuan.png
+
+          "${ADB}" shell am start -W -S -n id.ata.kasir/.MainActivity --es pr4b_screen uji_keranjang_hapus
+          sleep 4
+          "${ADB}" exec-out screencap -p > tangkapan-layar/layar_keranjang_hapus_baris.png
+
+          ls -lh tangkapan-layar/
+          kill "${EMU_PID}" || true
+
+      - name: Unggah artifact tangkapan layar
+        uses: actions/upload-artifact@v4
+        with:
+          name: tangkapan-layar-pr4b
+          path: tangkapan-layar/*.png
+          retention-days: 14

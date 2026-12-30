@@ -1007,89 +1007,110 @@ private fun PanelKeranjangDominan(
 }
 
 @Composable
-private fun BarisKeranjang(
+internal fun BarisKeranjang(
     line: FfiCartLineView,
     revision: Long,
     sibuk: Boolean,
     onUbahJumlah: (Long, Long, Long) -> Unit,
     onHapusBaris: (Long, Long) -> Unit,
 ) {
-    Row(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = line.name,
+                    color = AtaColors.Ink,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "Rp ${formatAngkaRibuan(line.unitPrice)}",
+                    color = AtaColors.Muted,
+                    fontSize = 12.sp,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                )
+            }
             Text(
-                text = line.name,
+                text = "Rp ${formatAngkaRibuan(line.lineTotal)}",
                 color = AtaColors.Ink,
                 fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = "Rp ${formatAngkaRibuan(line.unitPrice)}",
-                color = AtaColors.Muted,
-                fontSize = 12.sp,
-                style = TextStyle(fontFeatureSettings = "tnum"),
-            )
-        }
-
-        // Stepper jumlah lembut (- 1 +).
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .background(AtaColors.SurfaceSubtle)
-                .padding(3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(AtaColors.White)
-                    .clickable(enabled = !sibuk) {
-                        if (line.qtyMilli > SATU_BARANG_MILLI) {
-                            onUbahJumlah(line.lineNo, line.qtyMilli - SATU_BARANG_MILLI, revision)
-                        } else {
-                            onHapusBaris(line.lineNo, revision)
-                        }
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(text = "−", color = AtaColors.Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            }
-            Text(
-                text = formatQtyMilli(line.qtyMilli),
-                color = AtaColors.Ink,
-                fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 style = TextStyle(fontFeatureSettings = "tnum"),
-                modifier = Modifier.padding(horizontal = 6.dp),
             )
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(AtaColors.White)
-                    .clickable(enabled = !sibuk) {
-                        onUbahJumlah(line.lineNo, line.qtyMilli + SATU_BARANG_MILLI, revision)
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(text = "+", color = AtaColors.Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            }
         }
 
-        Text(
-            text = "Rp ${formatAngkaRibuan(line.lineTotal)}",
-            color = AtaColors.Ink,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-            style = TextStyle(fontFeatureSettings = "tnum"),
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            // Stepper jumlah lembut (- 1 +).
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(AtaColors.SurfaceSubtle)
+                    .padding(3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(AtaColors.White)
+                        .clickable(enabled = !sibuk) {
+                            if (line.qtyMilli > SATU_BARANG_MILLI) {
+                                onUbahJumlah(line.lineNo, line.qtyMilli - SATU_BARANG_MILLI, revision)
+                            } else {
+                                onHapusBaris(line.lineNo, revision)
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(text = "−", color = AtaColors.Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                }
+                Text(
+                    text = formatQtyMilli(line.qtyMilli),
+                    color = AtaColors.Ink,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    modifier = Modifier.padding(horizontal = 6.dp),
+                )
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(AtaColors.White)
+                        .clickable(enabled = !sibuk) {
+                            onUbahJumlah(line.lineNo, line.qtyMilli + SATU_BARANG_MILLI, revision)
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(text = "+", color = AtaColors.Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+
+            OutlinedButton(
+                onClick = { onHapusBaris(line.lineNo, revision) },
+                enabled = !sibuk,
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(1.dp, AtaColors.ErrorBorder),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                modifier = Modifier.height(30.dp),
+            ) {
+                Text(text = "Hapus", color = AtaColors.ErrorText, fontSize = 11.sp)
+            }
+        }
     }
 }
 
