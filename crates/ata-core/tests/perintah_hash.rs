@@ -141,6 +141,7 @@ fn rantai_empat_perintah_mvp_lolos_verifikasi() {
             unit_price: 3_333,
             discount: 0,
             tax: 0,
+            locked_subtotal_rp: None,
         }],
         payments: vec![SalePayment {
             payment_id: id_tetap(0x90).to_vec(),

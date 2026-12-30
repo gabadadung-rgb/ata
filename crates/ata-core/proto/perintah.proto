@@ -21,6 +21,9 @@ enum CommandType {
   COMMAND_TYPE_SALE_VOID = 9;
   COMMAND_TYPE_PRICE_OVERRIDE_SET = 10;
   COMMAND_TYPE_PRICE_OVERRIDE_REVOKE = 11;
+
+  // Tahap 4C.1: master barang & satuan bertingkat/curah
+  COMMAND_TYPE_PRODUCT_CREATE = 23;
 }
 
 // Header perintah sesuai docs/Rancangan_Ata_teknis.md bagian 2.1.
@@ -80,7 +83,8 @@ message SaleLine {
   int64 qty_milli = 4;   // jumlah barang perseribu
   int64 unit_price = 5;  // rupiah bulat
   int64 discount = 6;    // rupiah bulat
-  int64 tax = 7;         // rupiah bulat (MVP = 0)
+  int64 tax = 7;                        // rupiah bulat (MVP = 0)
+  optional int64 locked_subtotal_rp = 8; // hanya format v2: subtotal terkunci beli per nominal
 }
 
 // Satu pembayaran dalam penjualan.
@@ -135,4 +139,33 @@ message CheckpointBody {
   bytes key_id = 9;           // 16 byte UUID
   bytes sig_classic = 10;     // Ed25519
   bytes sig_pqc = 11;         // ML-DSA-65 (wajib untuk kind = CLOSE)
+}
+
+// Satu satuan barang dalam perintah PRODUCT_CREATE (tanpa harga beli/setor).
+message ProductUnitDraft {
+  bytes unit_id = 1;                // 16 byte UUID
+  string unit_name = 2;
+  int64 conversion_milli = 3;       // > 0; wajib 1000 bila is_base = true
+  optional string barcode = 4;
+  optional int64 sell_price_rp = 5; // > 0 bila diisi
+  bool is_base = 6;
+  bool active = 7;
+  bool allow_fraction = 8;          // false = bijian/utuh, true = timbangan/curah
+}
+
+// Body: PRODUCT_CREATE (23) — aman kasir, tanpa harga_beli/harga_setor.
+message ProductCreateBody {
+  bytes product_id = 1;                // 16 byte UUID
+  string sku = 2;
+  string name = 3;
+  bool active = 4;
+  string ownership_kind = 5;           // ""/"milik_sendiri" atau "titipan"
+  string primary_location = 6;
+  string backup_location = 7;
+  bool track_expiry = 8;
+  optional int32 expiry_alert_days = 9; // None = bawaan 30, atau 0..=3650
+  optional int32 max_shrink_bps = 10;  // None = ikut toko, atau 0..=10000
+  int64 min_stock_milli = 11;          // >= 0
+  repeated string barcodes = 12;       // barcode lama (product_barcode)
+  repeated ProductUnitDraft units = 13;
 }

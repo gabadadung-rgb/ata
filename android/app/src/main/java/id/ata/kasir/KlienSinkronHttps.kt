@@ -237,7 +237,7 @@ class KlienSinkronHttps internal constructor(
             null
         }
 
-        val sb = StringBuilder("$baseUrlBersih/v1/sync/downlink?tenant_id=$tenantUuid&store_id=$storeUuid&cursor=$cursor&limit=$limit&max_entity_tag=18")
+        val sb = StringBuilder("$baseUrlBersih/v1/sync/downlink?tenant_id=$tenantUuid&store_id=$storeUuid&cursor=$cursor&limit=$limit&max_entity_tag=19")
         if (epochUuid != null) {
             sb.append("&epoch=").append(epochUuid)
         }

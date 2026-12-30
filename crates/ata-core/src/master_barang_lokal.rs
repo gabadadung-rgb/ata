@@ -175,8 +175,8 @@ pub fn terapkan_product_unit_tx(
             }
             let sql = format!(
                 "INSERT INTO {nama_tabel} \
-                 (unit_id, product_id, unit_name, conversion_milli, barcode, sell_price_rp, is_base, active) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
+                 (unit_id, product_id, unit_name, conversion_milli, barcode, sell_price_rp, is_base, active, allow_fraction) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
                  ON CONFLICT(unit_id) DO UPDATE SET \
                    product_id = excluded.product_id, \
                    unit_name = excluded.unit_name, \
@@ -184,7 +184,8 @@ pub fn terapkan_product_unit_tx(
                    barcode = excluded.barcode, \
                    sell_price_rp = excluded.sell_price_rp, \
                    is_base = excluded.is_base, \
-                   active = excluded.active"
+                   active = excluded.active, \
+                   allow_fraction = excluded.allow_fraction"
             );
             tx.execute(
                 &sql,
@@ -197,6 +198,7 @@ pub fn terapkan_product_unit_tx(
                     u.sell_price_rp,
                     i64::from(u.is_base),
                     i64::from(u.active),
+                    i64::from(u.allow_fraction),
                 ],
             )
             .map_err(|e| ErrorUnduh::Database(format!("gagal upsert {nama_tabel}: {e}")))?;
@@ -286,8 +288,8 @@ pub fn terapkan_store_setting_tx(
 pub fn tukar_staging_master_barang_ke_aktif_tx(tx: &Transaction<'_>) -> Result<(), ErrorUnduh> {
     tx.execute(
         "INSERT INTO product_unit \
-         (unit_id, product_id, unit_name, conversion_milli, barcode, sell_price_rp, is_base, active) \
-         SELECT unit_id, product_id, unit_name, conversion_milli, barcode, sell_price_rp, is_base, active \
+         (unit_id, product_id, unit_name, conversion_milli, barcode, sell_price_rp, is_base, active, allow_fraction) \
+         SELECT unit_id, product_id, unit_name, conversion_milli, barcode, sell_price_rp, is_base, active, allow_fraction \
          FROM sync_staging_product_unit \
          WHERE 1=1 \
          ON CONFLICT(unit_id) DO UPDATE SET \
@@ -297,7 +299,8 @@ pub fn tukar_staging_master_barang_ke_aktif_tx(tx: &Transaction<'_>) -> Result<(
            barcode = excluded.barcode, \
            sell_price_rp = excluded.sell_price_rp, \
            is_base = excluded.is_base, \
-           active = excluded.active",
+           active = excluded.active, \
+           allow_fraction = excluded.allow_fraction",
         [],
     )
     .map_err(|e| ErrorUnduh::Database(format!("gagal upsert product_unit dari staging: {e}")))?;

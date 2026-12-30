@@ -14,6 +14,9 @@ include!(concat!(env!("OUT_DIR"), "/ata.perintah.v1.rs"));
 /// Versi format perintah pertama.
 pub const VERSI_FORMAT_V1: u32 = 1;
 
+/// Versi format perintah 2: mendukung `SaleLine.locked_subtotal_rp` (beli per nominal).
+pub const VERSI_FORMAT_V2: u32 = 2;
+
 /// Konteks BLAKE3 `derive_key` untuk hash awal (genesis) tiap perangkat.
 pub const KONTEKS_GENESIS_V1: &str = "pos.genesis.v1";
 
@@ -308,7 +311,7 @@ fn cek_tanggal_bisnis(tanggal: u32) -> Result<(), ErrorPerintah> {
 }
 
 fn validasi_header(header: &CommandHeader) -> Result<CommandType, ErrorPerintah> {
-    if header.format_version != VERSI_FORMAT_V1 {
+    if !matches!(header.format_version, VERSI_FORMAT_V1 | VERSI_FORMAT_V2) {
         return Err(ErrorPerintah::VersiTidakDidukung(header.format_version));
     }
     cek_id("tenant_id", &header.tenant_id)?;
@@ -390,6 +393,12 @@ fn validasi_body_bytes(jenis: CommandType, body_bytes: &[u8]) -> Result<(), Erro
             if kind == CheckpointKind::Close && body.sig_pqc.is_empty() {
                 return Err(ErrorPerintah::TandaTanganPqcWajib);
             }
+        }
+        CommandType::ProductCreate => {
+            let body = ProductCreateBody::decode(body_bytes)
+                .map_err(|e| ErrorPerintah::DecodeProtobuf(e.to_string()))?;
+            crate::buat_barang::validasi_product_create(&body)
+                .map_err(|e| ErrorPerintah::DecodeProtobuf(e.to_string()))?;
         }
         CommandType::Unspecified => {
             return Err(ErrorPerintah::JenisPerintahTidakDikenal(jenis as i32));

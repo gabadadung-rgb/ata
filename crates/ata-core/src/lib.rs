@@ -6,6 +6,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod buat_barang;
 pub mod db;
 pub mod enkripsi_offline;
 mod enkripsi_sesi_dan_rotasi;
