@@ -59,5 +59,37 @@ fn validasi_ffi_meneruskan_aturan_ata_core() {
         boleh_pecahan_dasar: false,
         satuan_tambahan: Vec::new(),
     });
-    assert!(terlalu_besar.is_err());
+    match terlalu_besar {
+        Err(ata_ffi::FfiUiError::Kode {
+            detail: Some(pesan),
+            ..
+        }) => {
+            assert!(pesan.contains("Pengingat kedaluwarsa"), "pesan: {pesan}");
+            assert!(!pesan.contains("expiry_alert_days"), "pesan: {pesan}");
+        }
+        lain => panic!("seharusnya Err dengan detail bahasa Indonesia, dapat {lain:?}"),
+    }
+
+    let kode_kosong = validasi_form_barang_ffi(FfiInputFormBarang {
+        nama: "Kapal Api".to_owned(),
+        kode: String::new(),
+        rak_utama: "Rak A1".to_owned(),
+        rak_cadangan: String::new(),
+        barang_titipan: false,
+        pantau_kedaluwarsa: true,
+        teks_pengingat_hari: String::new(),
+        nama_dasar: "Sachet".to_owned(),
+        teks_harga_dasar: "2000".to_owned(),
+        boleh_pecahan_dasar: false,
+        satuan_tambahan: Vec::new(),
+    });
+    match kode_kosong {
+        Err(ata_ffi::FfiUiError::Kode {
+            detail: Some(pesan),
+            ..
+        }) => {
+            assert_eq!(pesan, "Kode barang tidak boleh kosong");
+        }
+        lain => panic!("seharusnya Err Kode barang tidak boleh kosong, dapat {lain:?}"),
+    }
 }

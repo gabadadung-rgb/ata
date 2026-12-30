@@ -38,7 +38,7 @@ impl fmt::Display for ErrorBuatBarang {
             Self::MengandungDataModalTerlarang => {
                 write!(
                     f,
-                    "payload barang tidak boleh memuat harga_beli atau harga_setor"
+                    "Data barang tidak boleh memuat harga beli atau harga setor."
                 )
             }
         }
@@ -169,8 +169,8 @@ pub fn validasi_product_create(
             body.product_id.len()
         )));
     }
-    cek_teks_aman(&body.sku, "sku", 64, true)?;
-    cek_teks_aman(&body.name, "name", 200, true)?;
+    cek_teks_aman(&body.sku, "Kode barang", 64, true)?;
+    cek_teks_aman(&body.name, "Nama barang", 200, true)?;
 
     let ownership_kind = if body.ownership_kind.is_empty() {
         "milik_sendiri"
@@ -179,13 +179,13 @@ pub fn validasi_product_create(
             "milik_sendiri" | "titipan" => body.ownership_kind.as_str(),
             lain => {
                 return Err(ErrorBuatBarang::PesanTidakValid(format!(
-                    "ownership_kind tidak dikenal: {lain}"
+                    "Jenis kepemilikan barang tidak dikenal: {lain}"
                 )));
             }
         }
     };
-    cek_teks_aman(&body.primary_location, "primary_location", 120, false)?;
-    cek_teks_aman(&body.backup_location, "backup_location", 120, false)?;
+    cek_teks_aman(&body.primary_location, "Rak utama", 120, false)?;
+    cek_teks_aman(&body.backup_location, "Rak cadangan", 120, false)?;
 
     let expiry_alert_days =
         validasi_hari_pengingat(body.expiry_alert_days.unwrap_or(HARI_PENGINGAT_BAWAAN))?;
@@ -193,18 +193,18 @@ pub fn validasi_product_create(
         && !(0..=BATAS_MAKS_BPS).contains(&bps)
     {
         return Err(ErrorBuatBarang::PesanTidakValid(format!(
-            "max_shrink_bps di luar batas 0..={BATAS_MAKS_BPS}: {bps}"
+            "Batas susut harus antara 0 sampai {BATAS_MAKS_BPS} bps: {bps}"
         )));
     }
     if body.min_stock_milli < 0 {
         return Err(ErrorBuatBarang::PesanTidakValid(format!(
-            "min_stock_milli tidak boleh negatif: {}",
+            "Stok minimum tidak boleh negatif: {}",
             body.min_stock_milli
         )));
     }
 
     for bc in &body.barcodes {
-        cek_teks_aman(bc, "barcode", 64, true)?;
+        cek_teks_aman(bc, "Barcode", 64, true)?;
     }
 
     let mut jumlah_dasar_aktif = 0usize;
@@ -215,16 +215,16 @@ pub fn validasi_product_create(
                 unit.unit_id.len()
             )));
         }
-        cek_teks_aman(&unit.unit_name, "unit_name", 64, true)?;
+        cek_teks_aman(&unit.unit_name, "Nama satuan", 64, true)?;
         if unit.conversion_milli <= 0 {
             return Err(ErrorBuatBarang::PesanTidakValid(format!(
-                "conversion_milli wajib > 0, dapat {}",
+                "Isi satuan dasar wajib lebih dari 0, dapat {}",
                 unit.conversion_milli
             )));
         }
         if unit.is_base && unit.conversion_milli != SKALA_MILLI {
             return Err(ErrorBuatBarang::PesanTidakValid(format!(
-                "satuan dasar wajib conversion_milli = 1000, dapat {}",
+                "Satuan dasar wajib berisi 1 (1000 perseribu), dapat {}",
                 unit.conversion_milli
             )));
         }
@@ -232,15 +232,15 @@ pub fn validasi_product_create(
             jumlah_dasar_aktif += 1;
             if jumlah_dasar_aktif > 1 {
                 return Err(ErrorBuatBarang::PesanTidakValid(
-                    "hanya boleh ada satu satuan dasar aktif per barang".to_owned(),
+                    "Hanya boleh ada satu satuan dasar aktif per barang.".to_owned(),
                 ));
             }
         }
         if let Some(ref bc) = unit.barcode {
-            cek_teks_aman(bc, "unit.barcode", 64, true)?;
+            cek_teks_aman(bc, "Barcode satuan", 64, true)?;
         }
         if let Some(harga) = unit.sell_price_rp {
-            validasi_harga_jual_rp(harga, "sell_price_rp")?;
+            validasi_harga_jual_rp(harga, "Harga jual")?;
         }
     }
 

@@ -514,6 +514,17 @@ fun LayarTambahBarang(
 internal const val PESAN_VALIDASI_RUST_TIDAK_TERSEDIA =
     "Validasi dari ata-core belum tersedia. Penyimpanan ditolak."
 
+/**
+ * Mengambil isi pesan yang ramah pengguna dari error UniFFI tanpa menampilkan
+ * teks mentah seperti `code=...` atau `detail=...`.
+ */
+internal fun ambilPesanDetailFfi(err: Throwable, bawaan: String): String =
+    when (err) {
+        is uniffi.ata_ffi.FfiUiException.Kode ->
+            err.detail?.trim()?.takeIf { it.isNotEmpty() } ?: bawaan
+        else -> bawaan
+    }
+
 /** Menjalankan validasi satuan tambahan dari Rust; menolak jika validator tidak tersedia. */
 internal fun prosesValidasiSatuanTambahan(
     validator: ((String, String, String, Boolean) -> Result<SatuanLatihan>)?,
@@ -530,7 +541,7 @@ internal fun prosesValidasiSatuanTambahan(
     }
     validator(nama, teksIsi, teksHarga, bolehPecahan)
         .onSuccess(onBerhasil)
-        .onFailure { err -> onGagal(err.message ?: "Satuan tambahan belum valid.") }
+        .onFailure { err -> onGagal(ambilPesanDetailFfi(err, "Satuan tambahan belum valid.")) }
 }
 
 /** Menjalankan validasi form tambah barang dari Rust; menolak jika validator tidak tersedia. */
@@ -580,7 +591,7 @@ internal fun prosesValidasiFormBarang(
         satuanTambahan,
     )
         .onSuccess(onBerhasil)
-        .onFailure { err -> onGagal(err.message ?: "Data barang belum valid.") }
+        .onFailure { err -> onGagal(ambilPesanDetailFfi(err, "Data barang belum valid.")) }
 }
 
 internal fun formatAngkaId(nilai: Long): String {

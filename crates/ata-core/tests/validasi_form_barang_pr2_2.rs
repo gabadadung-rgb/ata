@@ -136,8 +136,48 @@ fn form_dan_jalur_simpan_memakai_aturan_sama() {
     body_hari.expiry_alert_days = Some(3651);
     assert!(validasi_product_create(&body_hari).is_err());
 
-    // 3. Karakter kontrol ditolak di form.
+    // 3. Karakter kontrol ditolak di form dengan pesan bahasa Indonesia awam.
     let mut form_kontrol = contoh_form_valid();
     form_kontrol.nama = "Kapal\nApi".to_owned();
-    assert!(validasi_form_barang(&form_kontrol).is_err());
+    let msg_nama = validasi_form_barang(&form_kontrol).unwrap_err().to_string();
+    assert!(msg_nama.contains("Nama barang"), "pesan: {msg_nama}");
+    assert!(!msg_nama.contains("name"), "pesan: {msg_nama}");
+
+    // 4. Pastikan seluruh label pesan memakai bahasa Indonesia awam.
+    let mut form_kode_kosong = contoh_form_valid();
+    form_kode_kosong.kode = String::new();
+    let msg_kode = validasi_form_barang(&form_kode_kosong)
+        .unwrap_err()
+        .to_string();
+    assert_eq!(msg_kode, "Kode barang tidak boleh kosong");
+
+    let mut form_satuan_kosong = contoh_form_valid();
+    form_satuan_kosong.nama_dasar = String::new();
+    let msg_satuan = validasi_form_barang(&form_satuan_kosong)
+        .unwrap_err()
+        .to_string();
+    assert_eq!(msg_satuan, "Nama satuan tidak boleh kosong");
+
+    let mut form_rak_kontrol = contoh_form_valid();
+    form_rak_kontrol.rak_utama = "Rak\t1".to_owned();
+    let msg_rak = validasi_form_barang(&form_rak_kontrol)
+        .unwrap_err()
+        .to_string();
+    assert!(msg_rak.contains("Rak utama"), "pesan: {msg_rak}");
+    assert!(!msg_rak.contains("primary_location"), "pesan: {msg_rak}");
+
+    let mut form_rak_cad = contoh_form_valid();
+    form_rak_cad.rak_cadangan = "Rak\t2".to_owned();
+    let msg_rak_cad = validasi_form_barang(&form_rak_cad).unwrap_err().to_string();
+    assert!(msg_rak_cad.contains("Rak cadangan"), "pesan: {msg_rak_cad}");
+    assert!(
+        !msg_rak_cad.contains("backup_location"),
+        "pesan: {msg_rak_cad}"
+    );
+
+    let msg_modal = ErrorBuatBarang::MengandungDataModalTerlarang.to_string();
+    assert_eq!(
+        msg_modal,
+        "Data barang tidak boleh memuat harga beli atau harga setor."
+    );
 }
