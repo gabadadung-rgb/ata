@@ -1,5 +1,6 @@
 package id.ata.kasir
 
+import android.content.pm.ApplicationInfo
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -105,6 +106,27 @@ class MainActivity : ComponentActivity() {
         setContent {
             val temaAktif by viewModel.temaAktif.collectAsState()
             var bukaPilihTema by remember { mutableStateOf(false) }
+            val adalahDebug = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+            var layarPr4b by remember {
+                mutableStateOf(if (adalahDebug) intent?.getStringExtra("pr4b_screen") else null)
+            }
+            var barangPr4b by remember {
+                mutableStateOf(
+                    BarangLatihan(
+                        nama = "Gula Pasir",
+                        kode = "GULA-01",
+                        rakUtama = "Rak A1",
+                        rakCadangan = "Gudang B1",
+                        barangTitipan = false,
+                        pantauKedaluwarsa = true,
+                        pengingatHari = 30,
+                        satuanList = listOf(
+                            SatuanLatihan("Kg", 1L, 18_000L, adalahDasar = true, bolehPecahan = true),
+                            SatuanLatihan("Karung 25kg", 25L, 440_000L, adalahDasar = false, bolehPecahan = false),
+                        ),
+                    ),
+                )
+            }
 
             AtaTheme(tema = temaAktif) {
                 Surface(
@@ -130,7 +152,34 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxSize(),
                         containerColor = AtaColors.Background,
                     ) { innerPadding ->
-                        when (val s = uiState) {
+                        if (layarPr4b == "tambah_barang") {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(innerPadding),
+                                color = AtaColors.Background,
+                            ) {
+                                LayarTambahBarang(
+                                    onKembali = { layarPr4b = null },
+                                    onLanjutJual = { baru ->
+                                        barangPr4b = baru
+                                        layarPr4b = "jual_satuan"
+                                    },
+                                )
+                            }
+                        } else if (layarPr4b == "jual_satuan") {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(innerPadding),
+                                color = AtaColors.Background,
+                            ) {
+                                LayarJualSatuan(
+                                    barang = barangPr4b,
+                                    onKembali = { layarPr4b = "tambah_barang" },
+                                )
+                            }
+                        } else when (val s = uiState) {
                             UiKasirState.Memuat -> LayarMemuat(
                                 versiCore = versi,
                                 modifier = Modifier.padding(innerPadding),
@@ -265,23 +314,43 @@ class MainActivity : ComponentActivity() {
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Medium,
                                         )
-                                        OutlinedButton(
-                                            onClick = { viewModel.kembaliKePilihanAwal() },
-                                            enabled = !s.sibuk,
-                                            shape = RoundedCornerShape(8.dp),
-                                            border = BorderStroke(1.dp, AtaColors.BorderStrong),
-                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                                                horizontal = 10.dp,
-                                                vertical = 0.dp,
-                                            ),
-                                            modifier = Modifier.height(28.dp),
-                                        ) {
-                                            Text(
-                                                text = "Pilihan Awal",
-                                                color = AtaColors.Ink,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Medium,
-                                            )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            OutlinedButton(
+                                                onClick = { layarPr4b = "tambah_barang" },
+                                                enabled = !s.sibuk,
+                                                shape = RoundedCornerShape(8.dp),
+                                                border = BorderStroke(1.dp, AtaColors.Accent),
+                                                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                                                    horizontal = 10.dp,
+                                                    vertical = 0.dp,
+                                                ),
+                                                modifier = Modifier.height(28.dp),
+                                            ) {
+                                                Text(
+                                                    text = "Uji Barang",
+                                                    color = AtaColors.Accent,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                )
+                                            }
+                                            OutlinedButton(
+                                                onClick = { viewModel.kembaliKePilihanAwal() },
+                                                enabled = !s.sibuk,
+                                                shape = RoundedCornerShape(8.dp),
+                                                border = BorderStroke(1.dp, AtaColors.BorderStrong),
+                                                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                                                    horizontal = 10.dp,
+                                                    vertical = 0.dp,
+                                                ),
+                                                modifier = Modifier.height(28.dp),
+                                            ) {
+                                                Text(
+                                                    text = "Pilihan Awal",
+                                                    color = AtaColors.Ink,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                )
+                                            }
                                         }
                                     }
                                 }
