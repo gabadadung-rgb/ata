@@ -983,6 +983,21 @@ pub fn simpan_identitas_perangkat(
     conn: &mut Connection,
     input: &IdentitasPerangkatBaru,
 ) -> Result<(), ErrorUnduh> {
+    simpan_identitas_perangkat_dengan_trust_anchor(conn, input, None, 0)
+}
+
+/// Menyimpan `device_state` dan (opsional) *trust anchor* Ed25519 ke `server_enc_verify_key`
+/// dalam **satu transaksi SQLite atomik** (`BEGIN IMMEDIATE ... COMMIT`).
+///
+/// Jika penyimpanan `server_enc_verify_key` gagal atau aplikasi mati sebelum `COMMIT`,
+/// **keduanya di-rollback** sehingga pendaftaran tidak pernah macet setengah jadi.
+/// `tenant_id` yang disimpan wajib berasal dari data pendaftaran HP sendiri (`input.tenant_id`).
+pub fn simpan_identitas_perangkat_dengan_trust_anchor(
+    conn: &mut Connection,
+    input: &IdentitasPerangkatBaru,
+    verify_key_ed25519: Option<&[u8; 32]>,
+    installed_at_ms: i64,
+) -> Result<(), ErrorUnduh> {
     let store_code =
         validasi_kode_identitas("store_code", &input.store_code, MAKS_PANJANG_STORE_CODE)?;
     let device_code =
@@ -1017,6 +1032,18 @@ pub fn simpan_identitas_perangkat(
         ],
     )
     .map_err(|e| ErrorUnduh::Database(format!("gagal menyimpan identitas perangkat: {e}")))?;
+
+    if let Some(vk) = verify_key_ed25519 {
+        tx.execute(
+            "INSERT INTO server_enc_verify_key \
+               (one, tenant_id, verify_key_ed25519, installed_at_ms) \
+             VALUES (1, ?1, ?2, ?3)",
+            params![&input.tenant_id[..], &vk[..], installed_at_ms],
+        )
+        .map_err(|e| {
+            ErrorUnduh::Database(format!("gagal menyimpan trust anchor saat enroll: {e}"))
+        })?;
+    }
 
     tx.commit()
         .map_err(|e| ErrorUnduh::Database(format!("gagal commit identitas perangkat: {e}")))?;

@@ -1154,6 +1154,16 @@ impl FfiMesinKasir {
         &self,
         input: FfiIdentitasPerangkatBaru,
     ) -> Result<FfiViewState, FfiUiError> {
+        self.simpan_identitas_perangkat_dengan_trust_anchor(input, None)
+    }
+
+    /// Menyimpan identitas perangkat baru dan (opsional) *trust anchor* Ed25519 (32 byte)
+    /// dalam satu transaksi SQLite atomik (`ADR-0044`).
+    pub fn simpan_identitas_perangkat_dengan_trust_anchor(
+        &self,
+        input: FfiIdentitasPerangkatBaru,
+        verify_key_ed25519: Option<Vec<u8>>,
+    ) -> Result<FfiViewState, FfiUiError> {
         let core_input = ata_core::sinkron_turun::IdentitasPerangkatBaru {
             tenant_id: parse_id_16(&input.tenant_id, "tenant_id")?,
             store_id: parse_id_16(&input.store_id, "store_id")?,
@@ -1161,8 +1171,20 @@ impl FfiMesinKasir {
             store_code: input.store_code,
             device_code: input.device_code,
         };
+        let vk_opt = match verify_key_ed25519 {
+            None => None,
+            Some(bytes) => {
+                let arr: [u8; 32] = bytes.as_slice().try_into().map_err(|_| {
+                    FfiUiError::dari(
+                        FfiUiErrorCode::InvalidInput,
+                        Some("verify_key_ed25519 wajib tepat 32 byte".to_owned()),
+                    )
+                })?;
+                Some(arr)
+            }
+        };
         self.mesin
-            .simpan_identitas_perangkat(&core_input)
+            .simpan_identitas_perangkat_dengan_trust_anchor(&core_input, vk_opt.as_ref())
             .map(peta_view_state)
             .map_err(peta_error)
     }
