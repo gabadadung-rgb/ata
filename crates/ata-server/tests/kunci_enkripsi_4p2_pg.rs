@@ -1397,9 +1397,77 @@ async fn pr4a_product_create_allow_fraction_dan_penjualan_v2() -> Result<(), Str
         "penjualan v2 per nominal tidak boleh memicu tanda periksa palsu"
     );
 
-    // seq 5: PRODUCT_CREATE memuat harga_setor -> ditolak validasi ata-core sebelum kirim.
-    let bad = buat_perintah(
+    // seq 5: PRODUCT_CREATE dengan barcode bentrok -> barang tetap dibuat, barcode dilewati,
+    //        dan tanda periksa BARCODE_CONFLICT tercatat untuk pemilik.
+    let prod_bc_bentrok = Uuid::now_v7();
+    admin
+        .execute(
+            "INSERT INTO product_barcode (tenant_id, code, product_id) VALUES ($1, 'BC-ASLI-4A', $2)",
+            &[&tenant_id, &prod_lama],
+        )
+        .await
+        .map_err(|e| format!("insert product_barcode asli: {e}"))?;
+    let p5_bc = buat_perintah(
         &hdr(5, VERSI_FORMAT_V1, CommandType::ProductCreate),
+        &ProductCreateBody {
+            product_id: prod_bc_bentrok.as_bytes().to_vec(),
+            sku: "SKU-BC-BARU".to_owned(),
+            name: "Barang Barcode Bentrok".to_owned(),
+            active: true,
+            ownership_kind: String::new(),
+            primary_location: String::new(),
+            backup_location: String::new(),
+            track_expiry: false,
+            expiry_alert_days: None,
+            max_shrink_bps: None,
+            min_stock_milli: 0,
+            barcodes: vec!["BC-ASLI-4A".to_owned()],
+            units: vec![ProductUnitDraft {
+                unit_id: Uuid::now_v7().as_bytes().to_vec(),
+                unit_name: "Pcs".to_owned(),
+                conversion_milli: 1_000,
+                barcode: None,
+                sell_price_rp: Some(4_000),
+                is_base: true,
+                active: true,
+                allow_fraction: false,
+            }],
+        },
+        p4.hash,
+    )
+    .map_err(|e| format!("p5_bc: {e:?}"))?;
+    assert_eq!(
+        kirim(p5_bc.clone()).await?.status(),
+        reqwest::StatusCode::OK
+    );
+
+    let jml_flag_bc: i64 = admin
+        .query_one(
+            "SELECT count(*) FROM product_review_flag \
+             WHERE tenant_id = $1 AND product_id = $2 AND reason = 'BARCODE_CONFLICT' AND conflict_barcode = 'BC-ASLI-4A'",
+            &[&tenant_id, &prod_bc_bentrok],
+        )
+        .await
+        .map_err(|e| format!("cek product_review_flag BARCODE_CONFLICT: {e}"))?
+        .get(0);
+    assert_eq!(
+        jml_flag_bc, 1,
+        "bentrok barcode wajib membuat tanda periksa BARCODE_CONFLICT"
+    );
+
+    let pemilik_bc: Uuid = admin
+        .query_one(
+            "SELECT product_id FROM product_barcode WHERE tenant_id = $1 AND code = 'BC-ASLI-4A'",
+            &[&tenant_id],
+        )
+        .await
+        .map_err(|e| format!("cek pemilik barcode asli: {e}"))?
+        .get(0);
+    assert_eq!(pemilik_bc, prod_lama, "barcode asli tidak boleh direbut");
+
+    // seq 6: PRODUCT_CREATE memuat harga_setor -> ditolak validasi ata-core sebelum kirim.
+    let bad = buat_perintah(
+        &hdr(6, VERSI_FORMAT_V1, CommandType::ProductCreate),
         &ProductCreateBody {
             product_id: prod_terlarang.as_bytes().to_vec(),
             sku: "BAD-COST".to_owned(),
@@ -1415,7 +1483,7 @@ async fn pr4a_product_create_allow_fraction_dan_penjualan_v2() -> Result<(), Str
             barcodes: Vec::new(),
             units: Vec::new(),
         },
-        p4.hash,
+        p5_bc.hash,
     );
     assert!(
         bad.is_err(),
