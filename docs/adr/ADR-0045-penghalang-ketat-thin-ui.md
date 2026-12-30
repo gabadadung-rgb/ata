@@ -1,7 +1,7 @@
 # ADR-0045: Penghalang Ketat "Rust Core, Thin UI"
 
 - **Tanggal:** 2026-12-30
-- **Status:** Usulan *(menunggu persetujuan pemilik)*
+- **Status:** Disetujui
 - **Pengusul:** Permintaan langsung pemilik setelah uji HP (Tahap 1)
 
 ## Konteks
