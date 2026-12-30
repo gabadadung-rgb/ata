@@ -168,6 +168,12 @@ pub fn validasi_product_create(
         }
     }
 
+    if jumlah_dasar_aktif != 1 {
+        return Err(ErrorBuatBarang::PesanTidakValid(format!(
+            "PRODUCT_CREATE wajib memiliki tepat satu satuan dasar aktif (diterima {jumlah_dasar_aktif})"
+        )));
+    }
+
     Ok(BarangBaruValid {
         ownership_kind,
         primary_location: body.primary_location.as_str(),

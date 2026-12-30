@@ -1306,12 +1306,35 @@ async fn pr4a_product_create_allow_fraction_dan_penjualan_v2() -> Result<(), Str
             max_shrink_bps: None,
             min_stock_milli: 0,
             barcodes: Vec::new(),
-            units: Vec::new(),
+            units: vec![ProductUnitDraft {
+                unit_id: Uuid::now_v7().as_bytes().to_vec(),
+                unit_name: "Pcs".to_owned(),
+                conversion_milli: 1_000,
+                barcode: None,
+                sell_price_rp: Some(3_000),
+                is_base: true,
+                active: true,
+                allow_fraction: false,
+            }],
         },
         p2.hash,
     )
     .map_err(|e| format!("p3: {e:?}"))?;
     assert_eq!(kirim(p3.clone()).await?.status(), reqwest::StatusCode::OK);
+
+    let jml_flag_sku: i64 = admin
+        .query_one(
+            "SELECT count(*) FROM product_review_flag \
+             WHERE tenant_id = $1 AND product_id = $2 AND reason = 'SKU_CONFLICT' AND original_sku = 'SKU-SAMA'",
+            &[&tenant_id, &prod_bentrok],
+        )
+        .await
+        .map_err(|e| format!("cek product_review_flag: {e}"))?
+        .get(0);
+    assert_eq!(
+        jml_flag_sku, 1,
+        "bentrok SKU wajib membuat tanda periksa pemilik"
+    );
 
     // seq 4: SALE_COMPLETE (format v2) menjual gula per nominal (278g @ Rp 18.000/kg, total Rp 5.000)
     //        DAN menjual prod_bentrok sekaligus -> penjualan TIDAK hilang dan TANPA tanda periksa palsu!

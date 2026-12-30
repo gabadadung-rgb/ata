@@ -110,9 +110,65 @@ fn validasi_product_create_menolak_data_modal_dan_aturan_rusak() {
     assert!(validasi_product_create(&dua_dasar).is_err());
 
     // Tolak sell_price_rp <= 0.
-    let mut harga_nol = sah;
+    let mut harga_nol = sah.clone();
     harga_nol.units[0].sell_price_rp = Some(0);
     assert!(validasi_product_create(&harga_nol).is_err());
+
+    // Tolak 0 satuan dasar aktif.
+    let mut tanpa_dasar = sah;
+    tanpa_dasar.units.clear();
+    assert!(validasi_product_create(&tanpa_dasar).is_err());
+}
+
+#[test]
+fn hp_pembuat_menerima_downlink_konflik_sku_tanpa_menghapus_barang() {
+    let mut db = buka_db_memori(&KunciDb::dari_bytes(KUNCI_DB)).unwrap();
+    let head = hash_awal(&TENANT_ID, &DEVICE_ID);
+    db.conn()
+        .execute(
+            "INSERT INTO device_state \
+             (one, tenant_id, store_id, device_id, store_code, device_code, next_seq, head_hash, sent_seq, durable_seq, sync_cursor, server_restore_epoch) \
+             VALUES (1, ?1, ?2, ?3, 'TOKO-1', 'KSR-01', 1, ?4, 0, 0, 0, ?5)",
+            params![&TENANT_ID[..], &STORE_ID[..], &DEVICE_ID[..], &head[..], &EPOCH_1[..]],
+        )
+        .unwrap();
+
+    // HP pembuat awalnya menyimpan produk offline dengan SKU-SAMA dan active = 1.
+    db.conn()
+        .execute(
+            "INSERT INTO product (product_id, sku, name, active) VALUES (?1, 'SKU-SAMA', 'Barang Offline', 1)",
+            params![&PRODUCT_ID[..]],
+        )
+        .unwrap();
+
+    // Server mengirim downlink resolusi bentrok: SKU diganti KONFLIK-... dan active = false.
+    let paket = bungkus(
+        0,
+        1,
+        vec![DownlinkChange {
+            change_seq: 1,
+            operation: ChangeOperation::ChangeOpUpsert as i32,
+            entity: Some(Entity::Product(ProductChange {
+                product_id: PRODUCT_ID.to_vec(),
+                sku: "KONFLIK-55555555".to_owned(),
+                name: "Barang Offline".to_owned(),
+                active: false,
+                ..Default::default()
+            })),
+        }],
+    );
+    terapkan_paket_unduh(db.conn_mut(), &paket, SumberPaket::Online, None).unwrap();
+
+    let (sku, active): (String, i64) = db
+        .conn()
+        .query_row(
+            "SELECT sku, active FROM product WHERE product_id = ?1",
+            params![&PRODUCT_ID[..]],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(sku, "KONFLIK-55555555");
+    assert_eq!(active, 0);
 }
 
 #[test]

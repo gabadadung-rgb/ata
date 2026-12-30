@@ -179,8 +179,16 @@ pub(super) async fn terapkan_product_create(
     .await
     .map_err(|e| klasifikasi_error_pg("log product create", &e))?;
 
-    // Jika SKU bentrok, jangan pasangkan barcode/satuan agar tidak merebut milik barang lama.
+    // Jika SKU bentrok, catat tanda periksa pemilik dan jangan pasangkan barcode/satuan
+    // agar tidak merebut milik barang lama.
     if sku_bentrok {
+        tx.execute(
+            "INSERT INTO product_review_flag (tenant_id, product_id, reason, original_sku) \
+             VALUES ($1, $2, 'SKU_CONFLICT', $3)",
+            &[&tenant_id, &product_id, &body.sku],
+        )
+        .await
+        .map_err(|e| klasifikasi_error_pg("tulis product_review_flag SKU", &e))?;
         return Ok((
             "product_created",
             json!({
@@ -212,6 +220,13 @@ pub(super) async fn terapkan_product_create(
             .is_some();
         if bentrok_bc || bentrok_unit {
             barcode_bentrok += 1;
+            tx.execute(
+                "INSERT INTO product_review_flag (tenant_id, product_id, reason, conflict_barcode) \
+                 VALUES ($1, $2, 'BARCODE_CONFLICT', $3)",
+                &[&tenant_id, &product_id, code],
+            )
+            .await
+            .map_err(|e| klasifikasi_error_pg("tulis product_review_flag barcode", &e))?;
             continue;
         }
         tx.execute(
@@ -261,6 +276,13 @@ pub(super) async fn terapkan_product_create(
                         .is_some();
                 if bentrok {
                     barcode_bentrok += 1;
+                    tx.execute(
+                        "INSERT INTO product_review_flag (tenant_id, product_id, reason, conflict_barcode) \
+                         VALUES ($1, $2, 'BARCODE_CONFLICT', $3)",
+                        &[&tenant_id, &product_id, code],
+                    )
+                    .await
+                    .map_err(|e| klasifikasi_error_pg("tulis product_review_flag unit barcode", &e))?;
                     None
                 } else {
                     Some(code.clone())

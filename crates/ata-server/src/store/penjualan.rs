@@ -59,7 +59,7 @@ pub(super) fn validasi_uang_penjualan(
 
     let mut baris_keranjang = Vec::with_capacity(body.lines.len());
     let mut total_pajak: i64 = 0;
-    let mut ada_locked = false;
+    let mut locked_tidak_cocok = false;
 
     for line in &body.lines {
         if line.tax < 0 {
@@ -83,7 +83,25 @@ pub(super) fn validasi_uang_penjualan(
                     "INVALID_LOCKED_SUBTOTAL: locked_subtotal_rp negatif ({locked})"
                 )));
             }
-            ada_locked = true;
+            // Cocokkan ulang qty_milli terhadap (locked_subtotal_rp, unit_price) sesuai ADR-0043.
+            // Bila tidak cocok, penjualan tetap disimpan tetapi diberi tanda periksa pemilik.
+            let cocok = if locked > 0 && line.unit_price > 0 {
+                i128::from(locked)
+                    .checked_mul(i128::from(ata_core::uang::SKALA_MILLI))
+                    .and_then(|num| {
+                        ata_core::uang::bagi_bulat_setengah_jauh_dari_nol(
+                            num,
+                            i128::from(line.unit_price),
+                        )
+                        .ok()
+                    })
+                    .is_some_and(|qty_harapan| qty_harapan == line.qty_milli)
+            } else {
+                false
+            };
+            if !cocok {
+                locked_tidak_cocok = true;
+            }
             // Untuk baris beli per nominal, subtotal dikunci persis = locked_subtotal_rp.
             baris_keranjang.push(BarisKeranjang {
                 jumlah: JumlahMilli::dari_i64(ata_core::uang::SKALA_MILLI),
@@ -98,7 +116,6 @@ pub(super) fn validasi_uang_penjualan(
             });
         }
     }
-    let _ = ada_locked;
 
     let ringkasan = hitung_total_keranjang(
         &baris_keranjang,
@@ -126,6 +143,9 @@ pub(super) fn validasi_uang_penjualan(
     }
 
     let mut daftar_alasan: Vec<&'static str> = Vec::new();
+    if locked_tidak_cocok {
+        daftar_alasan.push("LOCKED_SUBTOTAL_MISMATCH");
+    }
     if expected_total != body.total {
         daftar_alasan.push("TOTAL_MISMATCH");
     }
@@ -660,6 +680,26 @@ mod tests {
                 expected_change_due: Some(0),
                 alasan_selisih: None,
             })
+        );
+        // locked_subtotal_rp jauh lebih kecil dari seharusnya (1 kg @ 18.000 dikunci 1.000)
+        // -> tetap disimpan tetapi diberi tanda periksa LOCKED_SUBTOTAL_MISMATCH.
+        let mut terlalu_kecil = contoh(1_000, 18_000, 0, 0, 1_000, 1_000, 0, 1_000);
+        terlalu_kecil.lines[0].locked_subtotal_rp = Some(1_000);
+        assert_eq!(
+            validasi_uang_penjualan(&terlalu_kecil, ata_core::perintah::VERSI_FORMAT_V2)
+                .ok()
+                .and_then(|h| h.alasan_selisih),
+            Some("LOCKED_SUBTOTAL_MISMATCH".to_owned())
+        );
+        // locked_subtotal_rp jauh lebih besar dari seharusnya (278g @ 18.000 dikunci 50.000)
+        // -> tetap disimpan tetapi diberi tanda periksa LOCKED_SUBTOTAL_MISMATCH.
+        let mut terlalu_besar = contoh(278, 18_000, 0, 0, 50_000, 50_000, 0, 50_000);
+        terlalu_besar.lines[0].locked_subtotal_rp = Some(50_000);
+        assert_eq!(
+            validasi_uang_penjualan(&terlalu_besar, ata_core::perintah::VERSI_FORMAT_V2)
+                .ok()
+                .and_then(|h| h.alasan_selisih),
+            Some("LOCKED_SUBTOTAL_MISMATCH".to_owned())
         );
         // locked_subtotal_rp pada format v1 ditolak.
         assert!(matches!(

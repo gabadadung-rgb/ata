@@ -318,3 +318,71 @@ proptest! {
         prop_assert_ne!(asli, baru);
     }
 }
+
+#[test]
+fn locked_subtotal_rp_dan_format_version_ikut_hash_perintah() {
+    use ata_core::perintah::VERSI_FORMAT_V2;
+    use prost::Message;
+
+    let genesis = hash_awal(&id_tetap(0x10), &id_tetap(0x30));
+    let mut header_v2 = header_contoh(1, CommandType::SaleComplete, 0x51);
+    header_v2.format_version = VERSI_FORMAT_V2;
+
+    let mut body_v2 = SaleCompleteBody {
+        sale_id: id_tetap(0x70).to_vec(),
+        session_id: id_tetap(0x60).to_vec(),
+        receipt_no: "STRUK-V2".to_owned(),
+        lines: vec![SaleLine {
+            line_no: 1,
+            product_id: id_tetap(0x80).to_vec(),
+            name: "Gula".to_owned(),
+            qty_milli: 278,
+            unit_price: 18_000,
+            discount: 0,
+            tax: 0,
+            locked_subtotal_rp: Some(5_000),
+        }],
+        payments: vec![SalePayment {
+            payment_id: id_tetap(0x90).to_vec(),
+            method: PaymentMethod::Cash as i32,
+            amount: 5_000,
+            provider: String::new(),
+            provider_ref: String::new(),
+        }],
+        total: 5_000,
+        paid: 5_000,
+        change_due: 0,
+        cart_discount: 0,
+    };
+
+    let p_v2 = buat_perintah(&header_v2, &body_v2, genesis).unwrap();
+    let v_ok = verifikasi_perintah(&p_v2).unwrap();
+    assert_eq!(v_ok.format_version, VERSI_FORMAT_V2);
+
+    // Mengubah locked_subtotal_rp (5.000 -> 5.001) wajib gagal verifikasi hash.
+    body_v2.lines[0].locked_subtotal_rp = Some(5_001);
+    let mut palsu_nominal = p_v2.clone();
+    palsu_nominal.body = body_v2.encode_to_vec();
+    assert!(verifikasi_perintah(&palsu_nominal).is_err());
+
+    // Menghapus locked_subtotal_rp (Some -> None) wajib gagal verifikasi hash.
+    body_v2.lines[0].locked_subtotal_rp = None;
+    let mut palsu_hapus = p_v2.clone();
+    palsu_hapus.body = body_v2.encode_to_vec();
+    assert!(verifikasi_perintah(&palsu_hapus).is_err());
+
+    // Mengubah format_version (2 -> 1) wajib gagal verifikasi hash.
+    let mut header_palsu = header_v2;
+    header_palsu.format_version = VERSI_FORMAT_V1;
+    let mut palsu_versi = p_v2;
+    palsu_versi.header = header_palsu.encode_to_vec();
+    assert!(verifikasi_perintah(&palsu_versi).is_err());
+
+    // Perintah format lama (v1 tanpa locked_subtotal_rp) tetap diterima.
+    let header_v1 = header_contoh(1, CommandType::SaleComplete, 0x51);
+    let p_v1 = buat_perintah(&header_v1, &body_v2, genesis).unwrap();
+    assert_eq!(
+        verifikasi_perintah(&p_v1).unwrap().format_version,
+        VERSI_FORMAT_V1
+    );
+}
