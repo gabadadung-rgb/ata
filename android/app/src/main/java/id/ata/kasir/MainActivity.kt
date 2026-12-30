@@ -131,10 +131,15 @@ class MainActivity : ComponentActivity() {
             var barangTersimpanDb by remember {
                 mutableStateOf<uniffi.ata_ffi.FfiBarangDenganSatuanView?>(null)
             }
+            var daftarBarangDb by remember {
+                mutableStateOf<List<uniffi.ata_ffi.FfiBarangDenganSatuanView>>(emptyList())
+            }
+            var sedangMuatDaftar by remember { mutableStateOf(false) }
             var sedangSimpanBarang by remember { mutableStateOf(false) }
             var sedangProsesSatuan by remember { mutableStateOf(false) }
             var pesanGagalPr4b by remember { mutableStateOf<String?>(null) }
             var pesanSuksesPr4b by remember { mutableStateOf<String?>(null) }
+            var sudahUjiSimpan by remember { mutableStateOf(false) }
 
             AtaTheme(tema = temaAktif) {
                 Surface(
@@ -156,11 +161,94 @@ class MainActivity : ComponentActivity() {
                         viewModel.inisialisasiJikaPerlu()
                     }
 
+                    // Mode debug khusus CI emulator: buka Mode Latihan otomatis dan muat/simpan barang nyata.
+                    LaunchedEffect(layarPr4b, uiState) {
+                        if (adalahDebug && (layarPr4b == "daftar_barang" || layarPr4b == "uji_persistensi_simpan")) {
+                            if (uiState is UiKasirState.PilihanAwal) {
+                                viewModel.pilihModeLatihan()
+                            } else if (uiState is UiKasirState.Siap) {
+                                if (layarPr4b == "uji_persistensi_simpan" && !sudahUjiSimpan) {
+                                    sudahUjiSimpan = true
+                                    sedangSimpanBarang = true
+                                    val contohPersistensi = BarangLatihan(
+                                        nama = "Gula Uji Persistensi",
+                                        kode = "GULA-PR4E",
+                                        rakUtama = "Rak A1",
+                                        rakCadangan = "Gudang B1",
+                                        barangTitipan = false,
+                                        pantauKedaluwarsa = true,
+                                        pengingatHari = 30,
+                                        satuanList = listOf(
+                                            SatuanLatihan("Kg", 1L, 18_000L, adalahDasar = true, bolehPecahan = true),
+                                            SatuanLatihan("Karung 25kg", 25L, 440_000L, adalahDasar = false, bolehPecahan = false),
+                                        ),
+                                    )
+                                    viewModel.simpanBarangBaruKeDb(contohPersistensi) { hasil ->
+                                        sedangSimpanBarang = false
+                                        hasil.onSuccess { item ->
+                                            pesanSuksesPr4b = "Tersimpan di SQLCipher: ${item.name} (${item.units.size} satuan)."
+                                        }.onFailure { err ->
+                                            pesanGagalPr4b = err.message
+                                        }
+                                        sedangMuatDaftar = true
+                                        viewModel.muatBarangDenganSatuan { list ->
+                                            daftarBarangDb = list
+                                            sedangMuatDaftar = false
+                                        }
+                                        layarPr4b = "daftar_barang"
+                                    }
+                                } else if (layarPr4b == "daftar_barang") {
+                                    sedangMuatDaftar = true
+                                    viewModel.muatBarangDenganSatuan { list ->
+                                        daftarBarangDb = list
+                                        sedangMuatDaftar = false
+                                    }
+                                }
+                            }
+                        } else if (layarPr4b == "daftar_barang" && uiState is UiKasirState.Siap) {
+                            sedangMuatDaftar = true
+                            viewModel.muatBarangDenganSatuan { list ->
+                                daftarBarangDb = list
+                                sedangMuatDaftar = false
+                            }
+                        }
+                    }
+
                     Scaffold(
                         modifier = Modifier.fillMaxSize(),
                         containerColor = AtaColors.Background,
                     ) { innerPadding ->
-                        if (layarPr4b == "tambah_barang") {
+                        if (layarPr4b == "daftar_barang" || layarPr4b == "uji_persistensi_simpan") {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(innerPadding),
+                                color = AtaColors.Background,
+                            ) {
+                                LayarDaftarBarang(
+                                    daftar = daftarBarangDb,
+                                    sedangMemuat = sedangMuatDaftar || sedangSimpanBarang,
+                                    pesanStatus = pesanSuksesPr4b,
+                                    onTambahBarang = {
+                                        pesanGagalPr4b = null
+                                        pesanSuksesPr4b = null
+                                        layarPr4b = "tambah_barang"
+                                    },
+                                    onJualBarang = { dbItem ->
+                                        barangTersimpanDb = dbItem
+                                        barangPr4b = dbItem.keBarangLatihan()
+                                        pesanGagalPr4b = null
+                                        pesanSuksesPr4b = null
+                                        layarPr4b = "jual_satuan"
+                                    },
+                                    onKembali = {
+                                        pesanGagalPr4b = null
+                                        pesanSuksesPr4b = null
+                                        layarPr4b = null
+                                    },
+                                )
+                            }
+                        } else if (layarPr4b == "tambah_barang") {
                             Surface(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -174,7 +262,7 @@ class MainActivity : ComponentActivity() {
                                     onKembali = {
                                         pesanGagalPr4b = null
                                         pesanSuksesPr4b = null
-                                        layarPr4b = null
+                                        layarPr4b = "daftar_barang"
                                     },
                                     onLanjutJual = { baru ->
                                         sedangSimpanBarang = true
@@ -216,7 +304,7 @@ class MainActivity : ComponentActivity() {
                                     onKembali = {
                                         pesanGagalPr4b = null
                                         pesanSuksesPr4b = null
-                                        layarPr4b = "tambah_barang"
+                                        layarPr4b = "daftar_barang"
                                     },
                                     onTambahKeKeranjang = { satuan, _, qtyMilli, nominalRp ->
                                         val dbItem = barangTersimpanDb
@@ -381,7 +469,7 @@ class MainActivity : ComponentActivity() {
                                         )
                                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             OutlinedButton(
-                                                onClick = { layarPr4b = "tambah_barang" },
+                                                onClick = { layarPr4b = "daftar_barang" },
                                                 enabled = !s.sibuk,
                                                 shape = RoundedCornerShape(8.dp),
                                                 border = BorderStroke(1.dp, AtaColors.Accent),
@@ -392,7 +480,7 @@ class MainActivity : ComponentActivity() {
                                                 modifier = Modifier.height(28.dp),
                                             ) {
                                                 Text(
-                                                    text = "Uji Barang",
+                                                    text = "Daftar Barang",
                                                     color = AtaColors.Accent,
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.Medium,

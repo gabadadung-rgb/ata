@@ -5,6 +5,7 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - "android/app/src/main/java/id/ata/kasir/LayarDaftarBarang.kt"
       - "android/app/src/main/java/id/ata/kasir/LayarTambahBarang.kt"
       - "android/app/src/main/java/id/ata/kasir/LayarJualSatuan.kt"
       - "android/app/src/main/java/id/ata/kasir/MainActivity.kt"
@@ -147,6 +148,17 @@ jobs:
           fi
 
           "${ADB}" install -r android/app/build/outputs/apk/debug/app-debug.apk
+
+          # 1) Simpan barang nyata ke SQLCipher (ata.db Mode Latihan), lalu TUTUP PAKSA.
+          "${ADB}" shell am start -W -S -n id.ata.kasir/.MainActivity --es pr4b_screen uji_persistensi_simpan
+          sleep 10
+          "${ADB}" shell am force-stop id.ata.kasir
+          sleep 2
+
+          # 2) Buka ulang aplikasi langsung ke Daftar Barang -> barang harus tetap ada!
+          "${ADB}" shell am start -W -n id.ata.kasir/.MainActivity --es pr4b_screen daftar_barang
+          sleep 8
+          "${ADB}" exec-out screencap -p > tangkapan-layar/layar_daftar_barang_sesudah_tutup_paksa.png
 
           "${ADB}" shell am start -W -S -n id.ata.kasir/.MainActivity --es pr4b_screen tambah_barang
           sleep 4
