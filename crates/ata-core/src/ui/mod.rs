@@ -598,6 +598,16 @@ impl MesinKasir {
         Ok(())
     }
 
+    /// Membaca `cart_id` keranjang aktif saat ini pada `MesinKasir`.
+    pub fn keranjang_aktif(&self) -> Result<Option<[u8; PANJANG_ID]>, UiError> {
+        let dalam = self
+            .inti
+            .dalam
+            .lock()
+            .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
+        Ok(dalam.active_cart_id)
+    }
+
     /// Mendaftarkan pengamat perubahan `ViewState` dan mengembalikan ID langganan.
     #[must_use]
     pub fn subscribe(&self, observer: Arc<dyn PengamatState>) -> u64 {

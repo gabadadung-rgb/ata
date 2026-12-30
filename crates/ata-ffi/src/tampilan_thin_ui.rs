@@ -1,15 +1,20 @@
-//! Helper UniFFI murni untuk memindahkan seluruh hitungan skala `milli` dan
-//! pratinjau jual satuan (`THIN-UI-01`) dari Kotlin ke Rust (`ata-core`).
+//! Lapisan UniFFI tipis untuk meneruskan pratinjau jual satuan, format jumlah,
+//! dan kejadian tombol `+` / `−` serta tambah satu produk ke `ata-core`.
 //!
+//! Seluruh aturan bisnis, pembacaan harga/isi/`allow_fraction` dari database,
+//! serta perhitungan berada sepenuhnya di `ata-core`.
 //! Tidak memakai `unsafe` dan tidak memakai *zero-copy*.
 
-use ata_core::hitung_satuan::{SatuanBarang, hitung_baris_satuan, hitung_beli_per_nominal};
-use ata_core::uang::{JumlahMilli, Rupiah};
+use crate::{
+    FfiAction, FfiMesinKasir, FfiUiError, FfiUiErrorCode, FfiViewState, peta_error, peta_view_state,
+};
+use ata_core::perintah::PANJANG_ID;
+use ata_core::pratinjau_satuan::{
+    format_qty_milli, pratinjau_jual_satuan_db, ubah_qty_baris_stepper_db,
+};
+use ata_core::uang::SKALA_MILLI;
 
-const SKALA_MILLI: i64 = 1_000;
-
-/// Hasil pratinjau layar Jual Satuan (Utuh / Berat / Nominal) yang seluruh
-/// perhitungannya dilakukan oleh `ata-core` di sisi Rust.
+/// Hasil pratinjau layar Jual Satuan (Utuh / Berat / Nominal) dari `ata-core`.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiPratinjauJualSatuan {
     pub teks_jumlah: String,
@@ -17,226 +22,122 @@ pub struct FfiPratinjauJualSatuan {
     pub catatan: String,
     pub qty_milli: Option<i64>,
     pub nominal_terkunci_rp: Option<i64>,
+    pub pesan_gagal: Option<String>,
 }
 
-/// Format bilangan bulat dengan pemisah ribuan titik (`18000` -> `"18.000"`).
-fn format_ribuan_id(nilai: i64) -> String {
-    let negatif = nilai < 0;
-    let abs = nilai.unsigned_abs().to_string();
-    let mut out = String::with_capacity(abs.len() + abs.len() / 3 + 1);
-    if negatif {
-        out.push('-');
-    }
-    let bytes = abs.as_bytes();
-    for (i, b) in bytes.iter().enumerate() {
-        if i > 0 && (bytes.len() - i).is_multiple_of(3) {
-            out.push('.');
-        }
-        out.push(*b as char);
-    }
-    out
-}
-
-/// Menghitung skala bilangan utuh ke perseribu (`milli`), aman terhadap overflow.
-#[uniffi::export]
-pub fn skala_ke_milli_ffi(nilai_utuh: i64) -> i64 {
-    nilai_utuh.checked_mul(SKALA_MILLI).unwrap_or(0)
-}
-
-/// Mengubah nilai perseribu (`milli`) ke bilangan utuh (pemotongan menuju nol).
-#[uniffi::export]
-pub fn milli_ke_utuh_ffi(milli: i64) -> i64 {
-    milli / SKALA_MILLI
-}
-
-/// Nilai konstanta 1 satuan barang dalam skala perseribu (`1_000`).
-#[uniffi::export]
-pub fn satu_satuan_milli_ffi() -> i64 {
-    SKALA_MILLI
-}
-
-/// Menghitung jumlah baru saat kasir menekan tombol stepper `+` atau `−`.
-/// Mengembalikan `None` bila jumlah sudah `<= 1` dan tombol `−` ditekan (artinya hapus baris).
-#[uniffi::export]
-pub fn ubah_qty_stepper_milli_ffi(qty_milli: i64, tambah: bool) -> Option<i64> {
-    if tambah {
-        qty_milli.checked_add(SKALA_MILLI)
-    } else if qty_milli > SKALA_MILLI {
-        qty_milli.checked_sub(SKALA_MILLI)
-    } else {
-        None
-    }
+fn ke_id_16(bytes: &[u8], nama: &str) -> Result<[u8; PANJANG_ID], FfiUiError> {
+    <[u8; PANJANG_ID]>::try_from(bytes).map_err(|_| FfiUiError::Kode {
+        code: FfiUiErrorCode::InvalidInput,
+        detail: Some(format!("{nama} wajib tepat 16 byte")),
+    })
 }
 
 /// Memformat jumlah perseribu (`1000` -> `"1"`, `1500` -> `"1,5"`, `278` -> `"0,278"`).
 #[uniffi::export]
 pub fn format_qty_milli_ffi(qty_milli: i64) -> String {
-    let utuh = qty_milli / SKALA_MILLI;
-    let sisa = (qty_milli % SKALA_MILLI).abs();
-    if sisa == 0 {
-        return utuh.to_string();
-    }
-    let pecahan_full = format!("{sisa:03}");
-    let pecahan = pecahan_full.trim_end_matches('0');
-    format!("{utuh},{pecahan}")
+    format_qty_milli(qty_milli)
 }
 
-/// Menghitung subtotal pratinjau untuk baris keranjang pada pratinjau debug tanpa `unsafe`.
 #[uniffi::export]
-pub fn hitung_subtotal_baris_ffi(harga_satuan_rp: i64, qty_milli: i64) -> i64 {
-    if harga_satuan_rp <= 0 || qty_milli <= 0 {
-        return 0;
-    }
-    let satuan = SatuanBarang {
-        unit_name: "Dasar".to_owned(),
-        conversion_milli: SKALA_MILLI,
-        sell_price_rp: Some(Rupiah::dari_i64(harga_satuan_rp)),
-        is_base: true,
-        allow_fraction: true,
-    };
-    hitung_baris_satuan(
-        JumlahMilli::dari_i64(qty_milli),
-        &satuan,
-        Rupiah::dari_i64(harga_satuan_rp),
-    )
-    .map(|h| h.subtotal_rp.nilai())
-    .unwrap_or(0)
-}
-
-/// Menghitung pratinjau layar Jual Satuan (mode `"UTUH"`, `"BERAT"`, atau `"NOMINAL"`)
-/// memakai aturan pembulatan resmi `ata-core` (ADR-0043).
-#[uniffi::export]
-pub fn pratinjau_jual_satuan_ffi(
-    mode: String,
-    nama_satuan: String,
-    harga_rp: i64,
-    isi_dasar: i64,
-    boleh_pecahan: bool,
-    teks_input: String,
-) -> FfiPratinjauJualSatuan {
-    let angka = teks_input.trim().parse::<i64>().unwrap_or(0);
-    if harga_rp <= 0 || angka <= 0 {
-        return FfiPratinjauJualSatuan {
-            teks_jumlah: match mode.as_str() {
-                "UTUH" => format!("0 {nama_satuan}"),
-                _ => "0 gram".to_owned(),
-            },
-            total_rp: 0,
-            catatan: "Masukkan angka lebih dari 0.".to_owned(),
-            qty_milli: None,
-            nominal_terkunci_rp: None,
-        };
+impl FfiMesinKasir {
+    /// Menghitung pratinjau jual satuan dengan membaca harga, isi, dan `allow_fraction`
+    /// langsung dari database di `ata-core`. Kotlin hanya mengirim `product_id`, `unit_id`,
+    /// `mode`, dan `teks_input` (beserta timestamp).
+    pub fn pratinjau_jual_satuan(
+        &self,
+        product_id: Vec<u8>,
+        unit_id: Vec<u8>,
+        mode: String,
+        teks_input: String,
+        sekarang_ms: i64,
+    ) -> Result<FfiPratinjauJualSatuan, FfiUiError> {
+        let pid = ke_id_16(&product_id, "product_id")?;
+        let uid = ke_id_16(&unit_id, "unit_id")?;
+        let hasil = self
+            .mesin
+            .dengan_db(|db| {
+                Ok(
+                    pratinjau_jual_satuan_db(db, &pid, &uid, &mode, &teks_input, sekarang_ms)
+                        .map_err(|e| FfiUiError::Kode {
+                            code: FfiUiErrorCode::InvalidInput,
+                            detail: Some(e.to_string()),
+                        }),
+                )
+            })
+            .map_err(peta_error)??;
+        Ok(FfiPratinjauJualSatuan {
+            teks_jumlah: hasil.teks_jumlah,
+            total_rp: hasil.total_rp,
+            catatan: hasil.catatan,
+            qty_milli: hasil.qty_milli,
+            nominal_terkunci_rp: hasil.nominal_terkunci_rp,
+            pesan_gagal: hasil.pesan_gagal,
+        })
     }
 
-    match mode.as_str() {
-        "UTUH" => {
-            let isi_aman = isi_dasar.max(1);
-            let konv_milli = isi_aman.checked_mul(SKALA_MILLI).unwrap_or(SKALA_MILLI);
-            let satuan = SatuanBarang {
-                unit_name: nama_satuan.clone(),
-                conversion_milli: konv_milli,
-                sell_price_rp: Some(Rupiah::dari_i64(harga_rp)),
-                is_base: isi_aman == 1,
-                allow_fraction: false,
-            };
-            let qty_milli = angka.checked_mul(SKALA_MILLI).unwrap_or(0);
-            match hitung_baris_satuan(
-                JumlahMilli::dari_i64(qty_milli),
-                &satuan,
-                Rupiah::dari_i64(harga_rp),
-            ) {
-                Ok(h) => {
-                    let dasar_utuh = h.jumlah_dasar_milli.nilai() / SKALA_MILLI;
-                    FfiPratinjauJualSatuan {
-                        teks_jumlah: format!("{angka} {nama_satuan} (= {dasar_utuh} satuan dasar)"),
-                        total_rp: h.subtotal_rp.nilai(),
-                        catatan: "Dijual utuh tanpa pecahan.".to_owned(),
-                        qty_milli: Some(qty_milli),
-                        nominal_terkunci_rp: None,
-                    }
-                }
-                Err(_) => FfiPratinjauJualSatuan {
-                    teks_jumlah: format!("0 {nama_satuan}"),
-                    total_rp: 0,
-                    catatan: "Angka terlalu besar atau satuan tidak valid.".to_owned(),
-                    qty_milli: None,
-                    nominal_terkunci_rp: None,
-                },
-            }
-        }
-        "BERAT" => {
-            let satuan = SatuanBarang {
-                unit_name: nama_satuan,
-                conversion_milli: SKALA_MILLI,
-                sell_price_rp: Some(Rupiah::dari_i64(harga_rp)),
-                is_base: true,
-                allow_fraction: boleh_pecahan,
-            };
-            match hitung_baris_satuan(
-                JumlahMilli::dari_i64(angka),
-                &satuan,
-                Rupiah::dari_i64(harga_rp),
-            ) {
-                Ok(h) => FfiPratinjauJualSatuan {
-                    teks_jumlah: format!("{} gram", format_ribuan_id(angka)),
-                    total_rp: h.subtotal_rp.nilai(),
-                    catatan:
-                        "Subtotal dihitung dari berat dan dibulatkan setengah menjauh dari nol."
-                            .to_owned(),
-                    qty_milli: Some(angka),
-                    nominal_terkunci_rp: None,
-                },
-                Err(_) => FfiPratinjauJualSatuan {
-                    teks_jumlah: format!("{} gram", format_ribuan_id(angka)),
-                    total_rp: 0,
-                    catatan: "Satuan ini tidak boleh dijual pecahan / berat.".to_owned(),
-                    qty_milli: None,
-                    nominal_terkunci_rp: None,
-                },
-            }
-        }
-        "NOMINAL" => {
-            let satuan = SatuanBarang {
-                unit_name: nama_satuan,
-                conversion_milli: SKALA_MILLI,
-                sell_price_rp: Some(Rupiah::dari_i64(harga_rp)),
-                is_base: true,
-                allow_fraction: boleh_pecahan,
-            };
-            match hitung_beli_per_nominal(
-                Rupiah::dari_i64(angka),
-                Rupiah::dari_i64(harga_rp),
-                &satuan,
-            ) {
-                Ok(h) => FfiPratinjauJualSatuan {
-                    teks_jumlah: format!("{} gram", format_ribuan_id(h.qty_milli.nilai())),
-                    total_rp: h.subtotal_terkunci_rp.nilai(),
-                    catatan: format!(
-                        "Total dikunci Rp {} (tidak dihitung ulang dari berat).",
-                        format_ribuan_id(h.subtotal_terkunci_rp.nilai())
+    /// Menangani kejadian tombol `+` (`tambah = true`) atau `−` (`tambah = false`)
+    /// pada keranjang aktif. Seluruh pembacaan dan perhitungan jumlah ada di `ata-core`.
+    pub fn langkah_jumlah_baris(
+        &self,
+        line_no: i64,
+        revision: i64,
+        tambah: bool,
+    ) -> Result<FfiViewState, FfiUiError> {
+        let cart_id = self
+            .mesin
+            .keranjang_aktif()
+            .map_err(peta_error)?
+            .ok_or_else(|| FfiUiError::Kode {
+                code: FfiUiErrorCode::InvalidInput,
+                detail: Some("Belum ada keranjang aktif.".to_owned()),
+            })?;
+        self.mesin
+            .dengan_db(|db| {
+                Ok(
+                    ubah_qty_baris_stepper_db(db, &cart_id, line_no, revision, tambah).map_err(
+                        |e| FfiUiError::Kode {
+                            code: FfiUiErrorCode::InvalidInput,
+                            detail: Some(e.to_string()),
+                        },
                     ),
-                    qty_milli: None,
-                    nominal_terkunci_rp: Some(h.subtotal_terkunci_rp.nilai()),
-                },
-                Err(_) => FfiPratinjauJualSatuan {
-                    teks_jumlah: "0 gram".to_owned(),
-                    total_rp: angka,
-                    catatan: if !boleh_pecahan {
-                        "Barang ini tidak boleh dijual per nominal.".to_owned()
-                    } else {
-                        "Nominal terlalu kecil (kurang dari 1 gram).".to_owned()
-                    },
-                    qty_milli: None,
-                    nominal_terkunci_rp: None,
-                },
-            }
+                )
+            })
+            .map_err(peta_error)??;
+        self.mesin
+            .state_saat_ini()
+            .map(peta_view_state)
+            .map_err(peta_error)
+    }
+
+    /// Menambahkan tepat 1 satuan produk ke keranjang aktif (Kotlin tidak mengirim `1_000L`).
+    pub fn tambah_satu_produk(&self, product_id: Vec<u8>) -> Result<FfiViewState, FfiUiError> {
+        self.dispatch(FfiAction::AddItem {
+            product_id,
+            qty_milli: SKALA_MILLI,
+        })
+    }
+
+    /// Menyimpan barang baru dengan `isi_utuh` (bilangan bulat dari layar), lalu
+    /// `ata-core` mengonversinya ke skala perseribu (`conversion_milli`).
+    pub fn simpan_barang_baru_isi_utuh(
+        &self,
+        input: crate::barang_satuan::FfiBarangBaruInput,
+        isi_utuh_per_satuan: Vec<i64>,
+    ) -> Result<FfiViewState, FfiUiError> {
+        if input.units.len() != isi_utuh_per_satuan.len() {
+            return Err(FfiUiError::Kode {
+                code: FfiUiErrorCode::InvalidInput,
+                detail: Some("Jumlah satuan tidak cocok dengan daftar isi.".to_owned()),
+            });
         }
-        _ => FfiPratinjauJualSatuan {
-            teks_jumlah: "0".to_owned(),
-            total_rp: 0,
-            catatan: "Mode jual tidak dikenali.".to_owned(),
-            qty_milli: None,
-            nominal_terkunci_rp: None,
-        },
+        let mut konversi_input = input;
+        for (unit, isi_utuh) in konversi_input.units.iter_mut().zip(isi_utuh_per_satuan) {
+            unit.conversion_milli = ata_core::pratinjau_satuan::konversi_isi_utuh_ke_milli(isi_utuh)
+                .map_err(|e| FfiUiError::Kode {
+                    code: FfiUiErrorCode::InvalidInput,
+                    detail: Some(e.to_string()),
+                })?;
+        }
+        self.simpan_barang_baru(konversi_input)
     }
 }

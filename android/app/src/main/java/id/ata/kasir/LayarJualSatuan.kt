@@ -53,6 +53,7 @@ fun LayarJualSatuan(
     pesanGagal: String? = null,
     pesanSukses: String? = null,
     sedangProses: Boolean = false,
+    onHitungPratinjau: ((Int, ModeJualSatuan, String) -> uniffi.ata_ffi.FfiPratinjauJualSatuan?)? = null,
     onTambahKeKeranjang: ((SatuanLatihan, ModeJualSatuan, Long?, Long?) -> Unit)? = null,
 ) {
     var indeksSatuan by remember { mutableIntStateOf(0) }
@@ -71,17 +72,10 @@ fun LayarJualSatuan(
         ModeJualSatuan.BERAT -> beratGram
         ModeJualSatuan.NOMINAL -> nominalRp
     }
-    val pratinjau = uniffi.ata_ffi.pratinjauJualSatuanFfi(
-        mode = mode.name,
-        namaSatuan = satuan.nama,
-        hargaRp = satuan.hargaJualRp,
-        isiDasar = satuan.isiDasar,
-        bolehPecahan = satuan.bolehPecahan,
-        teksInput = teksInputAktif,
-    )
-    val teksJumlah = pratinjau.teksJumlah
-    val totalTerkunciRp = pratinjau.totalRp
-    val catatan = pratinjau.catatan
+    val pratinjau = onHitungPratinjau?.invoke(indeksSatuan, mode, teksInputAktif)
+    val teksJumlah = pratinjau?.teksJumlah ?: "-"
+    val totalTerkunciRp = pratinjau?.totalRp ?: 0L
+    val catatan = pratinjau?.catatan ?: "Menunggu perhitungan dari database HP..."
 
     Column(
         modifier = Modifier
@@ -299,9 +293,11 @@ fun LayarJualSatuan(
 
         if (onTambahKeKeranjang != null) {
             Button(
-                enabled = !sedangProses,
+                enabled = !sedangProses && pratinjau != null && pratinjau.pesanGagal == null,
                 onClick = {
-                    onTambahKeKeranjang(satuan, mode, pratinjau.qtyMilli, pratinjau.nominalTerkunciRp)
+                    if (pratinjau != null && pratinjau.pesanGagal == null) {
+                        onTambahKeKeranjang(satuan, mode, pratinjau.qtyMilli, pratinjau.nominalTerkunciRp)
+                    }
                 },
                 shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = AtaColors.Accent),

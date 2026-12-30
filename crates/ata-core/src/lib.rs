@@ -16,6 +16,7 @@ pub mod master_barang_lokal;
 pub mod pendaftaran;
 pub mod penjualan;
 pub mod perintah;
+pub mod pratinjau_satuan;
 pub mod sesi;
 pub mod sinkron_naik;
 pub mod sinkron_turun;

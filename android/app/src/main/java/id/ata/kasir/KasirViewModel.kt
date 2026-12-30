@@ -746,11 +746,12 @@ class KasirViewModel(
                         )
                     val productId = PengaturBarangSatuan.uuidKe16Byte()
                     val commandId = PengaturBarangSatuan.uuidKe16Byte()
+                    val isiUtuhList = barang.satuanList.map { it.isiDasar }
                     val units = barang.satuanList.map { s ->
                         FfiSatuanInput(
                             unitId = PengaturBarangSatuan.uuidKe16Byte(),
                             unitName = s.nama,
-                            conversionMilli = uniffi.ata_ffi.skalaKeMilliFfi(s.isiDasar),
+                            conversionMilli = 0L,
                             barcode = s.barcode.ifBlank { null },
                             sellPriceRp = s.hargaJualRp,
                             isBase = s.adalahDasar,
@@ -777,7 +778,7 @@ class KasirViewModel(
                         catalogVersion = VERSI_KATALOG_AWAL,
                         units = units,
                     )
-                    instance.simpanBarangBaru(input)
+                    instance.simpanBarangBaruIsiUtuh(input, isiUtuhList)
                     val terbaru = instance.daftarBarangDenganSatuan()
                         .firstOrNull { it.productId.contentEquals(productId) }
                         ?: return@withContext Result.failure<FfiBarangDenganSatuanView>(
@@ -1095,11 +1096,77 @@ class KasirViewModel(
         }
     }
 
-    suspend fun tambahProduk(productId: ByteArray, qtyMilli: Long = uniffi.ata_ffi.satuSatuanMilliFfi()) {
-        kirimAksi(
-            FfiAction.AddItem(productId = productId, qtyMilli = qtyMilli),
-            "Gagal menambahkan barang ke keranjang.",
-        )
+    /** Menghitung pratinjau jual satuan langsung dari database di `ata-core` (tanpa kirim harga/isi). */
+    fun pratinjauJualSatuan(
+        productId: ByteArray,
+        unitId: ByteArray,
+        mode: ModeJualSatuan,
+        teksInput: String,
+    ): uniffi.ata_ffi.FfiPratinjauJualSatuan? {
+        val instance = mesin ?: return null
+        return try {
+            instance.pratinjauJualSatuan(
+                productId = productId,
+                unitId = unitId,
+                mode = mode.name,
+                teksInput = teksInput,
+                sekarangMs = System.currentTimeMillis(),
+            )
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    suspend fun tambahProduk(productId: ByteArray) {
+        kirimBlokMesin("Gagal menambahkan barang ke keranjang.") { instance ->
+            instance.tambahSatuProduk(productId)
+        }
+    }
+
+    suspend fun langkahJumlahBaris(lineNo: Long, revision: Long, tambah: Boolean) {
+        kirimBlokMesin("Gagal mengubah jumlah barang.") { instance ->
+            instance.langkahJumlahBaris(lineNo = lineNo, revision = revision, tambah = tambah)
+        }
+    }
+
+    private suspend fun kirimBlokMesin(
+        pesanGagalDefault: String,
+        blok: (uniffi.ata_ffi.FfiMesinKasir) -> FfiViewState,
+    ) {
+        val saatIni = _state.value as? UiKasirState.Siap ?: return
+        val instance = mesin ?: return
+        if (saatIni.sibuk) return
+
+        _state.value = saatIni.copy(sibuk = true, pesanError = null)
+        val hasil = withContext(dispatcherIo) {
+            try {
+                Result.success(blok(instance))
+            } catch (e: FfiUiException) {
+                Result.failure(e)
+            }
+        }
+        hasil.onSuccess { viewState ->
+            _state.update { sekarang ->
+                PengaturStateLayarKasir.terapkanHasilAksi(
+                    sekarang = sekarang,
+                    viewState = viewState,
+                    pesanError = null,
+                    matikanSibuk = true,
+                    tambahTokenPin = false,
+                )
+            }
+        }.onFailure { err ->
+            val pesan = if (err is FfiUiException) terjemahkanError(err) else pesanGagalDefault
+            _state.update { sekarang ->
+                PengaturStateLayarKasir.terapkanHasilAksi(
+                    sekarang = sekarang,
+                    viewState = null,
+                    pesanError = pesan,
+                    matikanSibuk = true,
+                    tambahTokenPin = false,
+                )
+            }
+        }
     }
 
     suspend fun ubahJumlahBaris(lineNo: Long, qtyMilli: Long, revision: Long) {

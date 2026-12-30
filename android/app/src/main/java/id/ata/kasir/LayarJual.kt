@@ -75,7 +75,7 @@ internal fun LayarJual(
     onPindaiAtauCari: (String, (Boolean) -> Unit) -> Unit,
     onCariProduk: (String, UInt) -> Unit,
     onTambahProduk: (ByteArray) -> Unit,
-    onUbahJumlah: (Long, Long, Long) -> Unit,
+    onLangkahJumlah: (Long, Long, Boolean) -> Unit,
     onHapusBaris: (Long, Long) -> Unit,
     onTahanKeranjang: (ByteArray, Long) -> Unit,
     onLanjutkanKeranjang: (ByteArray, Long) -> Unit,
@@ -245,7 +245,7 @@ internal fun LayarJual(
                         cart = state.cart,
                         sibuk = sibuk,
                         modePendek = modePendek,
-                        onUbahJumlah = onUbahJumlah,
+                        onLangkahJumlah = onLangkahJumlah,
                         onHapusBaris = onHapusBaris,
                         onTahanKeranjang = onTahanKeranjang,
                         onBatalkanKeranjang = onBatalkanKeranjang,
@@ -292,7 +292,7 @@ internal fun LayarJual(
                     cart = state.cart,
                     sibuk = sibuk,
                     modePendek = modePendek,
-                    onUbahJumlah = onUbahJumlah,
+                    onLangkahJumlah = onLangkahJumlah,
                     onHapusBaris = onHapusBaris,
                     onTahanKeranjang = onTahanKeranjang,
                     onBatalkanKeranjang = onBatalkanKeranjang,
@@ -770,7 +770,7 @@ private fun PanelKeranjangDominan(
     cart: FfiCartView?,
     sibuk: Boolean,
     modePendek: Boolean = false,
-    onUbahJumlah: (Long, Long, Long) -> Unit,
+    onLangkahJumlah: (Long, Long, Boolean) -> Unit,
     onHapusBaris: (Long, Long) -> Unit,
     onTahanKeranjang: (ByteArray, Long) -> Unit,
     onBatalkanKeranjang: (ByteArray, Long) -> Unit,
@@ -886,7 +886,7 @@ private fun PanelKeranjangDominan(
                             line = line,
                             revision = cart.revision,
                             sibuk = sibuk,
-                            onUbahJumlah = onUbahJumlah,
+                            onLangkahJumlah = onLangkahJumlah,
                             onHapusBaris = onHapusBaris,
                         )
                     }
@@ -1027,7 +1027,7 @@ internal fun BarisKeranjang(
     line: FfiCartLineView,
     revision: Long,
     sibuk: Boolean,
-    onUbahJumlah: (Long, Long, Long) -> Unit,
+    onLangkahJumlah: (Long, Long, Boolean) -> Unit,
     onHapusBaris: (Long, Long) -> Unit,
 ) {
     Column(
@@ -1084,12 +1084,7 @@ internal fun BarisKeranjang(
                         .clip(RoundedCornerShape(8.dp))
                         .background(AtaColors.White)
                         .clickable(enabled = !sibuk) {
-                            val baru = uniffi.ata_ffi.ubahQtyStepperMilliFfi(line.qtyMilli, false)
-                            if (baru != null) {
-                                onUbahJumlah(line.lineNo, baru, revision)
-                            } else {
-                                onHapusBaris(line.lineNo, revision)
-                            }
+                            onLangkahJumlah(line.lineNo, revision, false)
                         },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -1109,10 +1104,7 @@ internal fun BarisKeranjang(
                         .clip(RoundedCornerShape(8.dp))
                         .background(AtaColors.White)
                         .clickable(enabled = !sibuk) {
-                            val baru = uniffi.ata_ffi.ubahQtyStepperMilliFfi(line.qtyMilli, true)
-                            if (baru != null) {
-                                onUbahJumlah(line.lineNo, baru, revision)
-                            }
+                            onLangkahJumlah(line.lineNo, revision, true)
                         },
                     contentAlignment = Alignment.Center,
                 ) {
