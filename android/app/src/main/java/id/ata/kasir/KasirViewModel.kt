@@ -750,7 +750,7 @@ class KasirViewModel(
                         FfiSatuanInput(
                             unitId = PengaturBarangSatuan.uuidKe16Byte(),
                             unitName = s.nama,
-                            conversionMilli = s.isiDasar * 1_000L,
+                            conversionMilli = uniffi.ata_ffi.skalaKeMilliFfi(s.isiDasar),
                             barcode = s.barcode.ifBlank { null },
                             sellPriceRp = s.hargaJualRp,
                             isBase = s.adalahDasar,
@@ -1095,7 +1095,7 @@ class KasirViewModel(
         }
     }
 
-    suspend fun tambahProduk(productId: ByteArray, qtyMilli: Long = 1_000L) {
+    suspend fun tambahProduk(productId: ByteArray, qtyMilli: Long = uniffi.ata_ffi.satuSatuanMilliFfi()) {
         kirimAksi(
             FfiAction.AddItem(productId = productId, qtyMilli = qtyMilli),
             "Gagal menambahkan barang ke keranjang.",

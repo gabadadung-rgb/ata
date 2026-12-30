@@ -54,7 +54,7 @@ import uniffi.ata_ffi.FfiHeldCartSummary
 import uniffi.ata_ffi.FfiSearchItemView
 import uniffi.ata_ffi.FfiViewState
 
-private const val SATU_BARANG_MILLI: Long = 1_000L
+// Konstanta skala milli kini berada di ata-ffi (satuSatuanMilliFfi / ubahQtyStepperMilliFfi).
 
 /**
  * Layar Jual (tugas 2.3–2.4) dengan:
@@ -1084,8 +1084,9 @@ internal fun BarisKeranjang(
                         .clip(RoundedCornerShape(8.dp))
                         .background(AtaColors.White)
                         .clickable(enabled = !sibuk) {
-                            if (line.qtyMilli > SATU_BARANG_MILLI) {
-                                onUbahJumlah(line.lineNo, line.qtyMilli - SATU_BARANG_MILLI, revision)
+                            val baru = uniffi.ata_ffi.ubahQtyStepperMilliFfi(line.qtyMilli, false)
+                            if (baru != null) {
+                                onUbahJumlah(line.lineNo, baru, revision)
                             } else {
                                 onHapusBaris(line.lineNo, revision)
                             }
@@ -1108,7 +1109,10 @@ internal fun BarisKeranjang(
                         .clip(RoundedCornerShape(8.dp))
                         .background(AtaColors.White)
                         .clickable(enabled = !sibuk) {
-                            onUbahJumlah(line.lineNo, line.qtyMilli + SATU_BARANG_MILLI, revision)
+                            val baru = uniffi.ata_ffi.ubahQtyStepperMilliFfi(line.qtyMilli, true)
+                            if (baru != null) {
+                                onUbahJumlah(line.lineNo, baru, revision)
+                            }
                         },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -1260,12 +1264,6 @@ private fun LabelBagian(teks: String) {
 }
 
 /**
- * Hanya pemformatan teks jumlah barang dari perseribu (`1000` -> `1`, `1500` -> `1,5`).
+ * Pemformatan teks jumlah barang dari perseribu kini dilakukan di `ata-ffi` (`formatQtyMilliFfi`).
  */
-internal fun formatQtyMilli(qtyMilli: Long): String {
-    val utuh = qtyMilli / 1_000L
-    val sisa = (qtyMilli % 1_000L).let { if (it < 0L) -it else it }
-    if (sisa == 0L) return utuh.toString()
-    val pecahan = sisa.toString().padStart(3, '0').trimEnd('0')
-    return "$utuh,$pecahan"
-}
+internal fun formatQtyMilli(qtyMilli: Long): String = uniffi.ata_ffi.formatQtyMilliFfi(qtyMilli)

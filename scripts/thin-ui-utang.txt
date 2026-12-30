@@ -6,25 +6,7 @@
 # - Berkas ini HANYA BOLEH MENYUSUT selama Tahap 2 sampai benar-benar kosong.
 # - Setiap pelanggaran baru di Kotlin akan langsung GAGAL di gate.sh dan CI.
 
-# THIN-UI-01: hitungan/pembulatan/konversi angka bisnis di Kotlin (pindahkan ke ata-core/ata-ffi)
-THIN-UI-01:LayarJualSatuan.kt:internal fun bagiBulatHalfAwayFromZero
-THIN-UI-01:LayarJualSatuan.kt:var hasil = absNum / penyebut
-THIN-UI-01:LayarJualSatuan.kt:val total = qty * satuan.hargaJualRp
-THIN-UI-01:LayarJualSatuan.kt:${qty * satuan.isiDasar}
-THIN-UI-01:LayarJualSatuan.kt:bagiBulatHalfAwayFromZero(gram * satuan.hargaJualRp, 1_000L)
-THIN-UI-01:LayarJualSatuan.kt:bagiBulatHalfAwayFromZero(nom * 1_000L, satuan.hargaJualRp)
-THIN-UI-01:LayarJualSatuan.kt:onTambahKeKeranjang(satuan, mode, jml * 1_000L, null)
-THIN-UI-01:KasirViewModel.kt:conversionMilli = s.isiDasar * 1_000L
-THIN-UI-01:KasirViewModel.kt:qtyMilli: Long = 1_000L
-THIN-UI-01:LayarDaftarBarang.kt:val isiBulat = u.conversionMilli / 1_000L
-THIN-UI-01:LayarDaftarBarang.kt:isiDasar = (u.conversionMilli / 1_000L).coerceAtLeast(1L)
-THIN-UI-01:LayarJual.kt:private const val SATU_BARANG_MILLI: Long = 1_000L
-THIN-UI-01:LayarJual.kt:line.qtyMilli - SATU_BARANG_MILLI
-THIN-UI-01:LayarJual.kt:line.qtyMilli + SATU_BARANG_MILLI
-THIN-UI-01:LayarJual.kt:val utuh = qtyMilli / 1_000L
-THIN-UI-01:LayarJual.kt:val sisa = (qtyMilli % 1_000L)
-THIN-UI-01:MainActivity.kt:qtyMilli = 1_000L
-THIN-UI-01:MainActivity.kt:val total = (it.unitPrice * newQty) / 1_000L
+# THIN-UI-01: tersisa hanya parser segmen IPv6 di KlienSinkronHttps.kt (berkas transport jaringan)
 THIN-UI-01:KlienSinkronHttps.kt:jumlah += 2
 THIN-UI-01:KlienSinkronHttps.kt:jumlah += 1
 THIN-UI-01:KlienSinkronHttps.kt:val total = jumlahKiri + jumlahKanan

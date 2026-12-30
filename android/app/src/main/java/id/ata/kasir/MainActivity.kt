@@ -421,7 +421,7 @@ class MainActivity : ComponentActivity() {
                                             lineNo = 2L,
                                             productId = ByteArray(16),
                                             name = "Gula Pasir (Karung 25kg)",
-                                            qtyMilli = 1_000L,
+                                            qtyMilli = uniffi.ata_ffi.satuSatuanMilliFfi(),
                                             unitPrice = 440_000L,
                                             discount = 0L,
                                             grossAmount = 440_000L,
@@ -473,7 +473,7 @@ class MainActivity : ComponentActivity() {
                                                 onUbahJumlah = { lineNo, newQty, _ ->
                                                     barisContoh = barisContoh.map {
                                                         if (it.lineNo == lineNo) {
-                                                            val total = (it.unitPrice * newQty) / 1_000L
+                                                            val total = uniffi.ata_ffi.hitungSubtotalBarisFfi(it.unitPrice, newQty)
                                                             it.copy(
                                                                 qtyMilli = newQty,
                                                                 grossAmount = total,
@@ -546,7 +546,7 @@ class MainActivity : ComponentActivity() {
                                     ) {
                                         ChipBarangCepat(
                                             namaBarang = "Beras Premium 1kg (Contoh)",
-                                            hargaRp = 16_000L,
+                                            hargaRp = 15_000L,
                                             aktif = true,
                                             onKlik = {},
                                         )

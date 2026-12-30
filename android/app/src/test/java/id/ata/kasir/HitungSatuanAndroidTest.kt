@@ -3,22 +3,15 @@ package id.ata.kasir
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
+/**
+ * Tes pemformatan tampilan angka untuk layar satuan (PR-2.1).
+ *
+ * Seluruh tes pembulatan dan perhitungan bisnis (`1,5 x 3.333 = 5.000`,
+ * gula `Rp 5.000 = 278 gram`, nominal terlalu kecil = `0 gram`) kini berada
+ * di Rust: `crates/ata-ffi/tests/pr2_1_tampilan_thin_ui.rs` dan
+ * `crates/ata-core/tests/hitung_satuan_4c1_pr3.rs`.
+ */
 class HitungSatuanAndroidTest {
-    @Test
-    fun satu_koma_lima_kali_3333_dibulatkan_5000() {
-        assertEquals(5_000L, bagiBulatHalfAwayFromZero(1_500L * 3_333L, 1_000L))
-    }
-
-    @Test
-    fun gula_5000_pada_18000_per_kg_menjadi_278_gram() {
-        assertEquals(278L, bagiBulatHalfAwayFromZero(5_000L * 1_000L, 18_000L))
-    }
-
-    @Test
-    fun nominal_sangat_kecil_menghasilkan_nol_gram() {
-        assertEquals(0L, bagiBulatHalfAwayFromZero(1L * 1_000L, 10_000L))
-    }
-
     @Test
     fun format_angka_id_memakai_titik_ribuan() {
         assertEquals("5.000", formatAngkaId(5_000L))
