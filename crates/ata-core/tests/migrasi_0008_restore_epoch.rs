@@ -256,6 +256,7 @@ fn proto_downlink_packet_restore_epoch_dan_last_change_token_roundtrip() {
                 sku: "SKU-1".to_owned(),
                 name: "Kopi".to_owned(),
                 active: true,
+                ..Default::default()
             })),
         }],
         restore_epoch: epoch.clone(),

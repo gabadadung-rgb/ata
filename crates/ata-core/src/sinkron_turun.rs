@@ -601,6 +601,19 @@ fn terapkan_satu_perubahan(
             tenant_lokal,
             crate::kunci_server_lokal::TabelKunciPublik::Aktif,
         ),
+        Entity::ProductUnit(u) => crate::master_barang_lokal::terapkan_product_unit_tx(
+            tx,
+            op,
+            u,
+            crate::master_barang_lokal::TabelMasterBarang::Aktif,
+        ),
+        Entity::StoreSetting(s) => crate::master_barang_lokal::terapkan_store_setting_tx(
+            tx,
+            op,
+            s,
+            store_lokal,
+            crate::master_barang_lokal::TabelMasterBarang::Aktif,
+        ),
     }
 }
 
@@ -614,15 +627,37 @@ fn terapkan_produk(
         ChangeOperation::ChangeOpUpsert => {
             cek_teks_aman(&p.sku, "sku", 64, true)?;
             cek_teks_aman(&p.name, "name", 200, true)?;
+            let extra = crate::master_barang_lokal::validasi_kolom_produk_baru(p)?;
             let aktif: i64 = i64::from(p.active);
             tx.execute(
-                "INSERT INTO product (product_id, sku, name, active) \
-                 VALUES (?1, ?2, ?3, ?4) \
+                "INSERT INTO product \
+                 (product_id, sku, name, active, ownership_kind, primary_location, \
+                  backup_location, track_expiry, expiry_alert_days, max_shrink_bps, min_stock_milli) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
                  ON CONFLICT(product_id) DO UPDATE SET \
                    sku = excluded.sku, \
                    name = excluded.name, \
-                   active = excluded.active",
-                params![p.product_id, p.sku, p.name, aktif],
+                   active = excluded.active, \
+                   ownership_kind = excluded.ownership_kind, \
+                   primary_location = excluded.primary_location, \
+                   backup_location = excluded.backup_location, \
+                   track_expiry = excluded.track_expiry, \
+                   expiry_alert_days = excluded.expiry_alert_days, \
+                   max_shrink_bps = excluded.max_shrink_bps, \
+                   min_stock_milli = excluded.min_stock_milli",
+                params![
+                    p.product_id,
+                    p.sku,
+                    p.name,
+                    aktif,
+                    extra.ownership_kind,
+                    extra.primary_location,
+                    extra.backup_location,
+                    extra.track_expiry,
+                    extra.expiry_alert_days,
+                    extra.max_shrink_bps,
+                    extra.min_stock_milli,
+                ],
             )
             .map_err(|e| ErrorUnduh::Database(format!("gagal upsert product: {e}")))?;
         }
@@ -1592,7 +1627,7 @@ pub fn terapkan_paket_staging(
             st.tenant_lokal.as_slice().try_into().map_err(|_| {
                 ErrorUnduh::Database("tenant_id device_state bukan 16 byte".to_owned())
             })?;
-        terapkan_satu_perubahan_staging(&tx, perubahan, &tenant_lokal_arr)?;
+        terapkan_satu_perubahan_staging(&tx, perubahan, &tenant_lokal_arr, &st.store_lokal)?;
         diterapkan = diterapkan.saturating_add(1);
     }
 
@@ -1713,8 +1748,10 @@ fn kosongkan_staging_tx(tx: &Transaction<'_>) -> Result<(), ErrorUnduh> {
         "DELETE FROM sync_staging_barcode",
         "DELETE FROM sync_staging_price",
         "DELETE FROM sync_staging_role",
+        "DELETE FROM sync_staging_product_unit",
         "DELETE FROM sync_staging_product",
         "DELETE FROM sync_staging_user",
+        "DELETE FROM sync_staging_store_setting",
         "DELETE FROM sync_staging_server_enc_key",
     ] {
         tx.execute(sql, [])
@@ -1727,6 +1764,7 @@ fn terapkan_satu_perubahan_staging(
     tx: &Transaction<'_>,
     perubahan: &DownlinkChange,
     tenant_lokal: &[u8; 16],
+    store_lokal: &[u8],
 ) -> Result<(), ErrorUnduh> {
     let op = ChangeOperation::try_from(perubahan.operation).map_err(|_| {
         ErrorUnduh::PaketTidakKonsisten(format!(
@@ -1751,13 +1789,35 @@ fn terapkan_satu_perubahan_staging(
                 ChangeOperation::ChangeOpUpsert => {
                     cek_teks_aman(&p.sku, "sku", 64, true)?;
                     cek_teks_aman(&p.name, "name", 200, true)?;
+                    let extra = crate::master_barang_lokal::validasi_kolom_produk_baru(p)?;
                     let aktif: i64 = i64::from(p.active);
                     tx.execute(
-                        "INSERT INTO sync_staging_product (product_id, sku, name, active) \
-                         VALUES (?1, ?2, ?3, ?4) \
+                        "INSERT INTO sync_staging_product \
+                         (product_id, sku, name, active, ownership_kind, primary_location, \
+                          backup_location, track_expiry, expiry_alert_days, max_shrink_bps, min_stock_milli) \
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
                          ON CONFLICT(product_id) DO UPDATE SET \
-                           sku = excluded.sku, name = excluded.name, active = excluded.active",
-                        params![p.product_id, p.sku, p.name, aktif],
+                           sku = excluded.sku, name = excluded.name, active = excluded.active, \
+                           ownership_kind = excluded.ownership_kind, \
+                           primary_location = excluded.primary_location, \
+                           backup_location = excluded.backup_location, \
+                           track_expiry = excluded.track_expiry, \
+                           expiry_alert_days = excluded.expiry_alert_days, \
+                           max_shrink_bps = excluded.max_shrink_bps, \
+                           min_stock_milli = excluded.min_stock_milli",
+                        params![
+                            p.product_id,
+                            p.sku,
+                            p.name,
+                            aktif,
+                            extra.ownership_kind,
+                            extra.primary_location,
+                            extra.backup_location,
+                            extra.track_expiry,
+                            extra.expiry_alert_days,
+                            extra.max_shrink_bps,
+                            extra.min_stock_milli,
+                        ],
                     )
                     .map_err(|e| {
                         ErrorUnduh::Database(format!("gagal upsert staging product: {e}"))
@@ -1932,6 +1992,23 @@ fn terapkan_satu_perubahan_staging(
                 crate::kunci_server_lokal::TabelKunciPublik::Staging,
             )?;
         }
+        Entity::ProductUnit(u) => {
+            crate::master_barang_lokal::terapkan_product_unit_tx(
+                tx,
+                op,
+                u,
+                crate::master_barang_lokal::TabelMasterBarang::Staging,
+            )?;
+        }
+        Entity::StoreSetting(s) => {
+            crate::master_barang_lokal::terapkan_store_setting_tx(
+                tx,
+                op,
+                s,
+                store_lokal,
+                crate::master_barang_lokal::TabelMasterBarang::Staging,
+            )?;
+        }
     }
     Ok(())
 }
@@ -1946,13 +2023,24 @@ fn tukar_staging_ke_aktif_tx(tx: &Transaction<'_>, store_lokal: &[u8]) -> Result
         .map_err(|e| ErrorUnduh::Database(format!("gagal membersihkan role_assignment: {e}")))?;
 
     // 2. Perbarui tabel induk terlebih dahulu.
-    // Produk (4B): hanya upsert dan nonaktifkan produk lama, TIDAK PERNAH DELETE FROM product.
+    // Produk (4B + 4C.1): hanya upsert dan nonaktifkan produk lama, TIDAK PERNAH DELETE FROM product.
     tx.execute(
-        "INSERT INTO product (product_id, sku, name, active) \
-         SELECT product_id, sku, name, active FROM sync_staging_product \
+        "INSERT INTO product \
+         (product_id, sku, name, active, ownership_kind, primary_location, \
+          backup_location, track_expiry, expiry_alert_days, max_shrink_bps, min_stock_milli) \
+         SELECT product_id, sku, name, active, ownership_kind, primary_location, \
+                backup_location, track_expiry, expiry_alert_days, max_shrink_bps, min_stock_milli \
+         FROM sync_staging_product \
          WHERE 1=1 \
          ON CONFLICT(product_id) DO UPDATE SET \
-           sku = excluded.sku, name = excluded.name, active = excluded.active",
+           sku = excluded.sku, name = excluded.name, active = excluded.active, \
+           ownership_kind = excluded.ownership_kind, \
+           primary_location = excluded.primary_location, \
+           backup_location = excluded.backup_location, \
+           track_expiry = excluded.track_expiry, \
+           expiry_alert_days = excluded.expiry_alert_days, \
+           max_shrink_bps = excluded.max_shrink_bps, \
+           min_stock_milli = excluded.min_stock_milli",
         [],
     )
     .map_err(|e| ErrorUnduh::Database(format!("gagal upsert product dari staging: {e}")))?;
@@ -2001,6 +2089,9 @@ fn tukar_staging_ke_aktif_tx(tx: &Transaction<'_>, store_lokal: &[u8]) -> Result
     .map_err(|e| {
         ErrorUnduh::Database(format!("gagal menyalin role_assignment dari staging: {e}"))
     })?;
+
+    // 3b. Salin satuan barang dan pengaturan toko dari staging setelah product lengkap.
+    crate::master_barang_lokal::tukar_staging_master_barang_ke_aktif_tx(tx)?;
 
     // 4. Turunkan ulang app_user.role secara deterministik dari role_assignment terbaru.
     let daftar_user: Vec<Vec<u8>> = {

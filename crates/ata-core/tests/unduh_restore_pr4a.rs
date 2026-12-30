@@ -90,6 +90,7 @@ fn ubah_produk(
             sku: sku.to_owned(),
             name: name.to_owned(),
             active,
+            ..Default::default()
         })),
     }
 }

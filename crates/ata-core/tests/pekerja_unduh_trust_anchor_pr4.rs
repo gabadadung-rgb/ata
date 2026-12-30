@@ -261,6 +261,7 @@ fn ambil_trust_anchor_ok_none_mengunduh_produk_dan_harga_pada_server_tanpa_kunci
                     sku: "SKU-NONE-1".to_owned(),
                     name: "Minyak Goreng".to_owned(),
                     active: true,
+                    ..Default::default()
                 })),
             },
             DownlinkChange {

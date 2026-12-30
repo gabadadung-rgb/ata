@@ -54,16 +54,26 @@ message DownlinkChange {
     UserChange user = 6;
     RoleChange role = 7;
     ServerEncKeyChange server_enc_key = 16;
+    ProductUnitChange product_unit = 17;
+    StoreSettingChange store_setting = 18;
   }
 }
 
 // Data produk aman kasir.
 // Secara struktural TIDAK memiliki attributes, unit_cost, atau avg_cost (BUG-0007).
+// Field 5-11 bersifat kompatibel mundur (default proto3 aman untuk pesan lama).
 message ProductChange {
-  bytes product_id = 1;  // 16 byte UUID
+  bytes product_id = 1;             // 16 byte UUID
   string sku = 2;
   string name = 3;
   bool active = 4;
+  string ownership_kind = 5;        // ""/"milik_sendiri" atau "titipan"
+  string primary_location = 6;      // lokasi rak utama
+  string backup_location = 7;       // lokasi rak cadangan/gudang
+  bool track_expiry = 8;            // wajib catat kedaluwarsa saat masuk
+  int32 expiry_alert_days = 9;      // 0..=3650 hari (bawaan server 30)
+  optional int32 max_shrink_bps = 10; // None = ikut bawaan toko, atau 0..=10000
+  int64 min_stock_milli = 11;       // stok minimum dalam perseribu (>= 0)
 }
 
 // Pemetaan barcode ke produk.
@@ -104,4 +114,24 @@ message ServerEncKeyChange {
   bytes x25519_pub = 3;         // 32 byte kunci publik X25519
   bytes mlkem768_pub = 4;       // kunci publik ML-KEM-768
   bytes signature_ed25519 = 5;  // 64 byte tanda tangan Ed25519 v2 (ata.server_enc_key.v2)
+}
+
+// Satuan barang aman kasir (biji, berat, beberapa ukuran dus per barang).
+// Secara struktural TIDAK memiliki harga beli/setor.
+message ProductUnitChange {
+  bytes unit_id = 1;                 // 16 byte UUID
+  bytes product_id = 2;              // 16 byte UUID
+  string unit_name = 3;
+  int64 conversion_milli = 4;        // > 0; wajib 1000 bila is_base = true
+  optional string barcode = 5;       // tidak kosong bila diisi
+  optional int64 sell_price_rp = 6;  // rupiah bulat >= 0 bila diisi
+  bool is_base = 7;
+  bool active = 8;
+}
+
+// Pengaturan toko aman kasir (batas susut bawaan & mode cetak struk).
+message StoreSettingChange {
+  bytes store_id = 1;                // 16 byte UUID toko
+  int32 default_max_shrink_bps = 2;  // 0..=10000 (bawaan 100 bps = 1%)
+  string receipt_print_mode = 3;     // "otomatis", "tanya", atau "diminta"
 }

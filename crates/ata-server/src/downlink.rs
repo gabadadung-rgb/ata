@@ -14,11 +14,18 @@ use std::fmt;
 use ata_core::sinkron_turun::proto::downlink_change::Entity;
 use ata_core::sinkron_turun::proto::{
     BarcodeChange, ChangeOperation, DownlinkChange, DownlinkEnvelope, DownlinkPacket, PriceChange,
-    ProductChange, RoleChange, ServerEncKeyChange, UserChange, UserRole,
+    ProductChange, ProductUnitChange, RoleChange, ServerEncKeyChange, StoreSettingChange,
+    UserChange, UserRole,
 };
 
 /// Tag Protobuf `oneof entity` untuk `ServerEncKeyChange` (`RFC-0021`, `ADR-0044`).
 pub const TAG_SERVER_ENC_KEY: i32 = 16;
+
+/// Tag Protobuf `oneof entity` untuk `ProductUnitChange` (`4C.1 PR-2`).
+pub const TAG_PRODUCT_UNIT: i32 = 17;
+
+/// Tag Protobuf `oneof entity` untuk `StoreSettingChange` (`4C.1 PR-2`).
+pub const TAG_STORE_SETTING: i32 = 18;
 use ata_core::sinkron_turun::{
     ALG_ED25519, BATAS_DEFAULT_PERUBAHAN_PAKET, BATAS_MAKS_BYTE_PAKET, BATAS_MAKS_PERUBAHAN_PAKET,
     ErrorUnduh, PemverifikasiTandaTangan, VERSI_FORMAT_UNDUH, hitung_hash_paket,
@@ -412,11 +419,67 @@ pub fn bangun_downlink_change(
                 .get("active")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(true);
+            let ownership_kind = payload
+                .get("ownership_kind")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("milik_sendiri")
+                .to_owned();
+            let primary_location = payload
+                .get("primary_location")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            let backup_location = payload
+                .get("backup_location")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            let track_expiry = payload
+                .get("track_expiry")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let expiry_alert_days = match payload.get("expiry_alert_days") {
+                None | Some(serde_json::Value::Null) => 30,
+                Some(v) => {
+                    let n = v.as_i64().ok_or_else(|| {
+                        ErrorDownlink::FormatPaket("expiry_alert_days bukan angka".to_owned())
+                    })?;
+                    i32::try_from(n).map_err(|_| {
+                        ErrorDownlink::FormatPaket(
+                            "expiry_alert_days di luar rentang i32".to_owned(),
+                        )
+                    })?
+                }
+            };
+            let max_shrink_bps = match payload.get("max_shrink_bps") {
+                None | Some(serde_json::Value::Null) => None,
+                Some(v) => {
+                    let n = v.as_i64().ok_or_else(|| {
+                        ErrorDownlink::FormatPaket("max_shrink_bps bukan angka".to_owned())
+                    })?;
+                    Some(i32::try_from(n).map_err(|_| {
+                        ErrorDownlink::FormatPaket("max_shrink_bps di luar rentang i32".to_owned())
+                    })?)
+                }
+            };
+            let min_stock_milli = match payload.get("min_stock_milli") {
+                None | Some(serde_json::Value::Null) => 0,
+                Some(v) => v.as_i64().ok_or_else(|| {
+                    ErrorDownlink::FormatPaket("min_stock_milli bukan angka".to_owned())
+                })?,
+            };
             Entity::Product(ProductChange {
                 product_id: pid.as_bytes().to_vec(),
                 sku,
                 name,
                 active,
+                ownership_kind,
+                primary_location,
+                backup_location,
+                track_expiry,
+                expiry_alert_days,
+                max_shrink_bps,
+                min_stock_milli,
             })
         }
         "barcode" => {
@@ -536,6 +599,92 @@ pub fn bangun_downlink_change(
                 x25519_pub,
                 mlkem768_pub,
                 signature_ed25519,
+            })
+        }
+        "product_unit" => {
+            let unit_id = ambil_uuid(payload, "unit_id")?;
+            let product_id = ambil_uuid(payload, "product_id")?;
+            let unit_name = ambil_string(payload, "unit_name")?;
+            let conversion_milli = ambil_i64(payload, "conversion_milli")?;
+            let is_base = payload
+                .get("is_base")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let active = payload
+                .get("active")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(true);
+            if conversion_milli <= 0 {
+                return Err(ErrorDownlink::FormatPaket(format!(
+                    "conversion_milli wajib > 0: {conversion_milli}"
+                )));
+            }
+            if is_base && conversion_milli != 1000 {
+                return Err(ErrorDownlink::FormatPaket(format!(
+                    "satuan dasar wajib conversion_milli = 1000: {conversion_milli}"
+                )));
+            }
+            let barcode = match payload.get("barcode") {
+                None | Some(serde_json::Value::Null) => None,
+                Some(v) => Some(
+                    v.as_str()
+                        .ok_or_else(|| {
+                            ErrorDownlink::FormatPaket(
+                                "barcode product_unit bukan string".to_owned(),
+                            )
+                        })?
+                        .to_owned(),
+                ),
+            };
+            let sell_price_rp = match payload.get("sell_price_rp") {
+                None | Some(serde_json::Value::Null) => None,
+                Some(v) => {
+                    let h = v.as_i64().ok_or_else(|| {
+                        ErrorDownlink::FormatPaket("sell_price_rp bukan angka".to_owned())
+                    })?;
+                    if h < 0 {
+                        return Err(ErrorDownlink::FormatPaket(format!(
+                            "sell_price_rp tidak boleh negatif: {h}"
+                        )));
+                    }
+                    Some(h)
+                }
+            };
+            Entity::ProductUnit(ProductUnitChange {
+                unit_id: unit_id.as_bytes().to_vec(),
+                product_id: product_id.as_bytes().to_vec(),
+                unit_name,
+                conversion_milli,
+                barcode,
+                sell_price_rp,
+                is_base,
+                active,
+            })
+        }
+        "store_setting" => {
+            let store_id = ambil_uuid(payload, "store_id")?;
+            let shrink_raw = ambil_i64(payload, "default_max_shrink_bps")?;
+            let default_max_shrink_bps = i32::try_from(shrink_raw).map_err(|_| {
+                ErrorDownlink::FormatPaket("default_max_shrink_bps di luar rentang i32".to_owned())
+            })?;
+            if !(0..=10_000).contains(&default_max_shrink_bps) {
+                return Err(ErrorDownlink::FormatPaket(format!(
+                    "default_max_shrink_bps di luar batas 0..=10000: {default_max_shrink_bps}"
+                )));
+            }
+            let receipt_print_mode = ambil_string(payload, "receipt_print_mode")?;
+            if !matches!(
+                receipt_print_mode.as_str(),
+                "otomatis" | "tanya" | "diminta"
+            ) {
+                return Err(ErrorDownlink::FormatPaket(format!(
+                    "receipt_print_mode tidak dikenal: {receipt_print_mode}"
+                )));
+            }
+            Entity::StoreSetting(StoreSettingChange {
+                store_id: store_id.as_bytes().to_vec(),
+                default_max_shrink_bps,
+                receipt_print_mode,
             })
         }
         other => {

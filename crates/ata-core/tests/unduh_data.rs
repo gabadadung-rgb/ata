@@ -84,6 +84,7 @@ fn buat_paket_awal() -> DownlinkPacket {
                     sku: "SKU-001".to_owned(),
                     name: "Beras 5kg".to_owned(),
                     active: true,
+                    ..Default::default()
                 })),
             },
             DownlinkChange {
@@ -507,6 +508,7 @@ fn tombstone_produk_dan_harga_i64_max() {
                     sku: "SKU-001".to_owned(),
                     name: "Beras 5kg".to_owned(),
                     active: false,
+                    ..Default::default()
                 })),
             },
             DownlinkChange {

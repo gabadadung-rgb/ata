@@ -165,6 +165,7 @@ fn enroll_dengan_kunci_menyimpan_trust_anchor_dan_tidak_memanggil_endpoint() -> 
                 sku: "SKU-E1".to_owned(),
                 name: "Teh".to_owned(),
                 active: true,
+                ..Default::default()
             })),
         }],
         restore_epoch: EPOCH_1.to_vec(),
