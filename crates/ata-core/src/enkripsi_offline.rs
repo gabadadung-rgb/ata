@@ -325,9 +325,10 @@ fn turunkan_kunci_simetris(
 
 /// Mengenkripsi nominal Rupiah non-negatif (`harga_beli` / `harga_setor`) ke kunci publik server.
 ///
-/// Untuk penggunaan produksi di HP, panggil [`enkripsi_nominal_rupiah_terverifikasi`] agar tanda
+/// Fungsi internal `ata-core` (bukan `pub`): jalur HP dan semua pemanggil di luar
+/// `ata-core` wajib memakai [`enkripsi_nominal_rupiah_terverifikasi`] agar tanda
 /// tangan Ed25519 kunci publik server selalu diperiksa terlebih dahulu.
-pub fn enkripsi_nominal_rupiah(
+pub(crate) fn enkripsi_nominal_rupiah(
     kunci_publik: &KunciPublikServer,
     alg_suite: u32,
     aad: &KonteksAad,

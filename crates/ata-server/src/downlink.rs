@@ -23,7 +23,8 @@ use ata_core::sinkron_turun::{
     ALG_ED25519, BATAS_DEFAULT_PERUBAHAN_PAKET, BATAS_MAKS_BYTE_PAKET, BATAS_MAKS_PERUBAHAN_PAKET,
     ErrorUnduh, PemverifikasiTandaTangan, VERSI_FORMAT_UNDUH, hitung_hash_paket,
 };
-use aws_lc_rs::signature::{ED25519, Ed25519KeyPair, UnparsedPublicKey};
+use aws_lc_rs::signature::Ed25519KeyPair;
+use ed25519_dalek::{Signature, VerifyingKey};
 use prost::Message;
 use serde::Deserialize;
 use serde_json::json;
@@ -610,9 +611,11 @@ impl PemverifikasiTandaTangan for VerifierEd25519Map {
         let Some(pk) = self.kunci.get(key_id) else {
             return false;
         };
-        UnparsedPublicKey::new(&ED25519, pk.as_slice())
-            .verify(pesan_hash.as_slice(), signature.as_slice())
-            .is_ok()
+        let Ok(kunci) = VerifyingKey::from_bytes(pk) else {
+            return false;
+        };
+        let sig = Signature::from_bytes(signature);
+        kunci.verify_strict(pesan_hash.as_slice(), &sig).is_ok()
     }
 }
 
