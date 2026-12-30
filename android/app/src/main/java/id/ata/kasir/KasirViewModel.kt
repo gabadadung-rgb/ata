@@ -1096,15 +1096,18 @@ class KasirViewModel(
         }
     }
 
-    /** Menghitung pratinjau jual satuan langsung dari database di `ata-core` (tanpa kirim harga/isi). */
-    fun pratinjauJualSatuan(
+    /**
+     * Menghitung pratinjau jual satuan langsung dari database di `ata-core` (tanpa kirim harga/isi).
+     * Dijalankan di `dispatcherIo` agar tidak pernah membaca database di main thread.
+     */
+    suspend fun pratinjauJualSatuan(
         productId: ByteArray,
         unitId: ByteArray,
         mode: ModeJualSatuan,
         teksInput: String,
-    ): uniffi.ata_ffi.FfiPratinjauJualSatuan? {
-        val instance = mesin ?: return null
-        return try {
+    ): uniffi.ata_ffi.FfiPratinjauJualSatuan? = withContext(dispatcherIo) {
+        val instance = mesin ?: return@withContext null
+        try {
             instance.pratinjauJualSatuan(
                 productId = productId,
                 unitId = unitId,

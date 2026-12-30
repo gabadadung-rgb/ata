@@ -21,6 +21,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -53,7 +54,7 @@ fun LayarJualSatuan(
     pesanGagal: String? = null,
     pesanSukses: String? = null,
     sedangProses: Boolean = false,
-    onHitungPratinjau: ((Int, ModeJualSatuan, String) -> uniffi.ata_ffi.FfiPratinjauJualSatuan?)? = null,
+    onHitungPratinjau: (suspend (Int, ModeJualSatuan, String) -> uniffi.ata_ffi.FfiPratinjauJualSatuan?)? = null,
     onTambahKeKeranjang: ((SatuanLatihan, ModeJualSatuan, Long?, Long?) -> Unit)? = null,
 ) {
     var indeksSatuan by remember { mutableIntStateOf(0) }
@@ -72,10 +73,34 @@ fun LayarJualSatuan(
         ModeJualSatuan.BERAT -> beratGram
         ModeJualSatuan.NOMINAL -> nominalRp
     }
-    val pratinjau = onHitungPratinjau?.invoke(indeksSatuan, mode, teksInputAktif)
-    val teksJumlah = pratinjau?.teksJumlah ?: "-"
+    val penjagaPratinjau = remember { PenjagaVersiPratinjau() }
+    var pratinjau by remember { mutableStateOf<uniffi.ata_ffi.FfiPratinjauJualSatuan?>(null) }
+    var sedangHitungPratinjau by remember { mutableStateOf(false) }
+
+    LaunchedEffect(barang.nama, indeksSatuan, mode, teksInputAktif, onHitungPratinjau) {
+        val hitung = onHitungPratinjau
+        val kunciIsian = "${barang.nama}|$indeksSatuan|${mode.name}|$teksInputAktif"
+        val versi = penjagaPratinjau.mulai(kunciIsian)
+        pratinjau = null
+        if (hitung == null) {
+            sedangHitungPratinjau = false
+            return@LaunchedEffect
+        }
+        sedangHitungPratinjau = true
+        val hasil = hitung(indeksSatuan, mode, teksInputAktif)
+        if (penjagaPratinjau.apakahHasilMasihBerlaku(versi, kunciIsian)) {
+            pratinjau = hasil
+            sedangHitungPratinjau = false
+        }
+    }
+
+    val teksJumlah = if (sedangHitungPratinjau) "Menghitung..." else (pratinjau?.teksJumlah ?: "-")
     val totalTerkunciRp = pratinjau?.totalRp ?: 0L
-    val catatan = pratinjau?.catatan ?: "Menunggu perhitungan dari database HP..."
+    val catatan = if (sedangHitungPratinjau) {
+        "Sedang menghitung dari database HP..."
+    } else {
+        pratinjau?.catatan ?: "Menunggu perhitungan dari database HP..."
+    }
 
     Column(
         modifier = Modifier
@@ -292,18 +317,25 @@ fun LayarJualSatuan(
         }
 
         if (onTambahKeKeranjang != null) {
+            val hasilAktif = pratinjau
             Button(
-                enabled = !sedangProses && pratinjau != null && pratinjau.pesanGagal == null,
+                enabled = !sedangProses && !sedangHitungPratinjau && hasilAktif != null && hasilAktif.pesanGagal == null,
                 onClick = {
-                    if (pratinjau != null && pratinjau.pesanGagal == null) {
-                        onTambahKeKeranjang(satuan, mode, pratinjau.qtyMilli, pratinjau.nominalTerkunciRp)
+                    if (!sedangHitungPratinjau && hasilAktif != null && hasilAktif.pesanGagal == null) {
+                        onTambahKeKeranjang(satuan, mode, hasilAktif.qtyMilli, hasilAktif.nominalTerkunciRp)
                     }
                 },
                 shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = AtaColors.Accent),
                 modifier = Modifier.fillMaxWidth().height(48.dp),
             ) {
-                Text(if (sedangProses) "Menambahkan..." else "Masukkan ke Keranjang")
+                Text(
+                    when {
+                        sedangProses -> "Menambahkan..."
+                        sedangHitungPratinjau -> "Menghitung..."
+                        else -> "Masukkan ke Keranjang"
+                    },
+                )
             }
         }
     }

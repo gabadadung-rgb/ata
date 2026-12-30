@@ -51,6 +51,8 @@ pub struct FfiSatuanView {
     pub unit_id: Vec<u8>,
     pub unit_name: String,
     pub conversion_milli: i64,
+    pub isi_teks: String,
+    pub isi_dasar_bulat: i64,
     pub barcode: Option<String>,
     pub sell_price_rp: Option<i64>,
     pub is_base: bool,
@@ -265,10 +267,15 @@ impl FfiMesinKasir {
                         Err(e) => return Ok(Err(err_db(e))),
                     };
                     let unit_rows = match ustmt.query_map([pid.as_slice()], |r| {
+                        let conversion_milli: i64 = r.get(2)?;
                         Ok(FfiSatuanView {
                             unit_id: r.get(0)?,
                             unit_name: r.get(1)?,
-                            conversion_milli: r.get(2)?,
+                            conversion_milli,
+                            isi_teks: ata_core::pratinjau_satuan::format_qty_milli(
+                                conversion_milli,
+                            ),
+                            isi_dasar_bulat: conversion_milli / ata_core::uang::SKALA_MILLI,
                             barcode: r.get(3)?,
                             sell_price_rp: r.get(4)?,
                             is_base: r.get::<_, i64>(5)? != 0,
