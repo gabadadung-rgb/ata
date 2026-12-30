@@ -785,7 +785,13 @@ class KasirViewModel(
                         )
                     Result.success(terbaru)
                 } catch (e: FfiUiException) {
-                    Result.failure(IllegalStateException(PengaturBarangSatuan.terjemahkanErrorSatuan(e.detail ?: e.message)))
+                    Result.failure(
+                        IllegalStateException(
+                            PengaturBarangSatuan.terjemahkanErrorSatuan(
+                                (e as? FfiUiException.Kode)?.detail ?: e.message,
+                            ),
+                        ),
+                    )
                 } catch (e: Throwable) {
                     Result.failure(IllegalStateException(PengaturBarangSatuan.terjemahkanErrorSatuan(e.message)))
                 } finally {
@@ -834,7 +840,13 @@ class KasirViewModel(
                     )
                     Result.success(res)
                 } catch (e: FfiUiException) {
-                    Result.failure(IllegalStateException(PengaturBarangSatuan.terjemahkanErrorSatuan(e.detail ?: e.message)))
+                    Result.failure(
+                        IllegalStateException(
+                            PengaturBarangSatuan.terjemahkanErrorSatuan(
+                                (e as? FfiUiException.Kode)?.detail ?: e.message,
+                            ),
+                        ),
+                    )
                 } catch (e: Throwable) {
                     Result.failure(IllegalStateException(PengaturBarangSatuan.terjemahkanErrorSatuan(e.message)))
                 }
