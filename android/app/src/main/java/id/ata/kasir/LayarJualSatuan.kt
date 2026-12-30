@@ -256,6 +256,7 @@ fun LayarJualSatuan(
 
         // Ringkasan hasil hitung
         Card(
+            modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = AtaColors.SurfaceSubtle),
             border = BorderStroke(1.dp, AtaColors.BorderStrong),
             shape = RoundedCornerShape(12.dp),
