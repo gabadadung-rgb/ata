@@ -6,7 +6,7 @@
 //! Uji **ARM64 di HP asli** tetap wajib sebelum rilis (`ROADMAP.md` 5.5).
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ata_core::db::{KunciDb, buka_db};
 use ata_core::enkripsi_offline::{
@@ -34,7 +34,7 @@ fn buat_jalur_db_uji(nama: &str) -> PathBuf {
     path
 }
 
-fn bersihkan_db_uji(path: &PathBuf) {
+fn bersihkan_db_uji(path: &Path) {
     for ekstensi in ["", "-wal", "-shm"] {
         let p = PathBuf::from(format!("{}{ekstensi}", path.display()));
         let _ = fs::remove_file(p);
