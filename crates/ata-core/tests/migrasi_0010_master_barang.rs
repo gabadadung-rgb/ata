@@ -2,8 +2,9 @@
 //! - Upgrade database versi 9 yang sudah berisi data lama ke versi 10 tanpa kehilangan data.
 //! - Default aman kolom baru pada barang lama dan `store_setting` (`100 bps`, `'tanya'`).
 //! - Satu barang boleh punya banyak ukuran dus (`6`, `12`, `24`, `48`).
-//! - Hanya satu satuan dasar aktif per barang, dan satuan dasar wajib `conversion_milli = 1000`.
-//! - Di HP, indeks `barcode` pada `product_unit` adalah indeks biasa (tidak unik).
+//! - Di HP, indeks satuan dasar aktif dan indeks `barcode` pada `product_unit` adalah
+//!   indeks biasa (tidak unik) agar downlink bebas macet karena urutan sementara;
+//!   satuan dasar tetap wajib `conversion_milli = 1000`.
 //! - Kolom baru `sync_staging_product` serta tabel `sync_staging_product_unit` dan
 //!   `sync_staging_store_setting` tersedia untuk unduh ulang penuh.
 
@@ -161,32 +162,22 @@ fn upgrade_0009_ke_0010_menjaga_data_lama_aturan_satuan_dan_staging() -> Result<
             .map_err(|e| e.to_string())?;
     }
 
-    // Uji negatif: satuan dasar kedua aktif ditolak.
+    // Di HP, indeks satuan dasar aktif adalah indeks biasa (tidak unik) agar
+    // penerapan downlink saat pergantian satuan dasar tidak macet karena urutan sementara.
+    // Aturan satu satuan dasar aktif per barang tetap ditegakkan di server.
     let mut base2_id = [0xB1u8; 16];
     base2_id[15] = 1;
-    assert!(
-        db.conn()
-            .execute(
-                "INSERT INTO product_unit (unit_id, product_id, unit_name, conversion_milli, is_base, active) \
-                 VALUES (?1, ?2, 'Pcs Dasar', 1000, 1, 1)",
-                params![&base2_id[..], &PRODUCT_ID[..]],
-            )
-            .is_err(),
-        "satuan dasar aktif kedua wajib ditolak"
-    );
-
-    // Setelah satuan dasar pertama dinonaktifkan, satuan dasar kedua aktif diterima.
-    db.conn()
-        .execute(
-            "UPDATE product_unit SET active = 0 WHERE unit_id = ?1",
-            params![&base1_id[..]],
-        )
-        .map_err(|e| e.to_string())?;
     db.conn()
         .execute(
             "INSERT INTO product_unit (unit_id, product_id, unit_name, conversion_milli, is_base, active) \
              VALUES (?1, ?2, 'Pcs Dasar', 1000, 1, 1)",
             params![&base2_id[..], &PRODUCT_ID[..]],
+        )
+        .map_err(|e| e.to_string())?;
+    db.conn()
+        .execute(
+            "UPDATE product_unit SET active = 0 WHERE unit_id = ?1",
+            params![&base1_id[..]],
         )
         .map_err(|e| e.to_string())?;
 

@@ -32,8 +32,10 @@ CREATE TABLE product_unit (
 ) STRICT;
 
 CREATE INDEX product_unit_by_product ON product_unit (product_id) WHERE active = 1;
--- Hanya boleh ada satu satuan dasar aktif per barang.
-CREATE UNIQUE INDEX product_unit_one_active_base
+-- Di HP, indeks satuan dasar biasa (tidak unik) agar penerapan downlink
+-- saat pergantian satuan dasar tidak macet karena urutan sementara.
+-- Aturan satu satuan dasar aktif per barang tetap ditegakkan di server.
+CREATE INDEX product_unit_active_base
   ON product_unit (product_id)
   WHERE is_base = 1 AND active = 1;
 -- Di HP, indeks barcode biasa (tidak unik) agar penerapan downlink/urutan bebas bentrok sementara.

@@ -81,7 +81,71 @@ CREATE POLICY tenant_only ON product_unit
 
 GRANT SELECT, INSERT, UPDATE ON TABLE product_unit TO ata_app;
 
--- 4) Tabel `store_setting`: pengaturan per toko yang disinkronkan ke HP.
+-- 4) Trigger lintas tabel: cegah barcode yang sama dalam satu tenant merujuk
+--    dua barang berbeda antara `product_barcode` dan `product_unit` aktif.
+--    Memakai pg_advisory_xact_lock per (tenant_id, barcode) agar aman dari race condition.
+CREATE OR REPLACE FUNCTION cek_barcode_lintas_tabel_product_unit()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF NEW.active IS TRUE AND NEW.barcode IS NOT NULL THEN
+    PERFORM pg_advisory_xact_lock(
+      hashtextextended(NEW.tenant_id::text || ':' || NEW.barcode, 0)
+    );
+    IF EXISTS (
+      SELECT 1
+      FROM product_barcode pb
+      WHERE pb.tenant_id = NEW.tenant_id
+        AND pb.code = NEW.barcode
+        AND pb.product_id <> NEW.product_id
+    ) THEN
+      RAISE EXCEPTION
+        'Barcode % sudah dipakai barang lain di product_barcode',
+        NEW.barcode
+        USING ERRCODE = '23505';
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER trg_product_unit_cek_barcode_lintas_tabel
+  BEFORE INSERT OR UPDATE OF tenant_id, product_id, barcode, active ON product_unit
+  FOR EACH ROW
+  EXECUTE FUNCTION cek_barcode_lintas_tabel_product_unit();
+
+CREATE OR REPLACE FUNCTION cek_barcode_lintas_tabel_product_barcode()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  PERFORM pg_advisory_xact_lock(
+    hashtextextended(NEW.tenant_id::text || ':' || NEW.code, 0)
+  );
+  IF EXISTS (
+    SELECT 1
+    FROM product_unit pu
+    WHERE pu.tenant_id = NEW.tenant_id
+      AND pu.barcode = NEW.code
+      AND pu.active IS TRUE
+      AND pu.product_id <> NEW.product_id
+  ) THEN
+    RAISE EXCEPTION
+      'Barcode % sudah dipakai barang lain di product_unit',
+      NEW.code
+      USING ERRCODE = '23505';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER trg_product_barcode_cek_barcode_lintas_tabel
+  BEFORE INSERT OR UPDATE OF tenant_id, code, product_id ON product_barcode
+  FOR EACH ROW
+  EXECUTE FUNCTION cek_barcode_lintas_tabel_product_barcode();
+
+-- 5) Tabel `store_setting`: pengaturan per toko yang disinkronkan ke HP.
 --    Keputusan pemilik: batas susut bawaan toko = 100 bps (1%), mode struk bawaan = 'tanya'.
 CREATE TABLE store_setting (
   tenant_id              uuid NOT NULL,
@@ -104,8 +168,45 @@ CREATE POLICY tenant_only ON store_setting
 
 GRANT SELECT, INSERT, UPDATE ON TABLE store_setting TO ata_app;
 
+-- Pastikan migrasi 0015 dijalankan oleh peran superuser atau BYPASSRLS
+-- agar backfill store_setting mencakup seluruh tenant (karena FORCE RLS aktif).
+DO $$
+DECLARE
+  v_bisa_bypass boolean;
+BEGIN
+  SELECT (rolsuper OR rolbypassrls)
+    INTO v_bisa_bypass
+    FROM pg_roles
+   WHERE rolname = current_user;
+
+  IF NOT COALESCE(v_bisa_bypass, false) THEN
+    RAISE EXCEPTION
+      'Migrasi 0015 wajib dijalankan oleh peran superuser atau BYPASSRLS agar backfill store_setting mencakup seluruh tenant (peran saat ini: %)',
+      current_user
+      USING ERRCODE = '42501';
+  END IF;
+END $$;
+
 -- Isi otomatis baris store_setting untuk toko yang sudah ada sebelumnya.
 INSERT INTO store_setting (tenant_id, store_id)
 SELECT tenant_id, store_id
 FROM store
 ON CONFLICT (tenant_id, store_id) DO NOTHING;
+
+-- Pastikan setiap toko baru otomatis mendapat baris store_setting bawaan.
+CREATE OR REPLACE FUNCTION buat_store_setting_otomatis()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  INSERT INTO store_setting (tenant_id, store_id)
+  VALUES (NEW.tenant_id, NEW.store_id)
+  ON CONFLICT (tenant_id, store_id) DO NOTHING;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER trg_store_buat_setting_otomatis
+  AFTER INSERT ON store
+  FOR EACH ROW
+  EXECUTE FUNCTION buat_store_setting_otomatis();
