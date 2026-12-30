@@ -1,13 +1,6 @@
 name: Uji Runtime Android (Emulator x86_64)
 
 on:
-  # SEMENTARA: untuk membuktikan tes instrumentasi libata_ffi.so (Pilihan B) di PR ini.
-  # WAJIB dihapus sebelum PR diubah dari draf menjadi siap merge.
-  pull_request:
-    paths:
-      - ".github/workflows/uji-runtime-android.yml"
-      - "crates/ata-ffi/**"
-      - "android/**"
   schedule:
     # 20:00 UTC = 03:00 WIB setiap Minggu malam.
     - cron: "0 20 * * 0"
