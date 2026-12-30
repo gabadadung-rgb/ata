@@ -370,6 +370,9 @@ async fn alur_lengkap_duplikat_gap_hash_salah_dan_isolasi_tenant() {
                 discount: 0,
                 tax: 0,
                 locked_subtotal_rp: None,
+                unit_id: None,
+                unit_name: None,
+                conversion_milli: None,
             }],
             payments: vec![SalePayment {
                 payment_id: Uuid::now_v7().as_bytes().to_vec(),

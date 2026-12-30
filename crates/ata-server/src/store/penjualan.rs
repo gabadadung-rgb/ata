@@ -313,6 +313,7 @@ pub(super) async fn proses_sale_complete(
 
     // Kumpulkan delta stok agar pembaruan stock_balance diurutkan (store_id, product_id).
     let mut delta_stok: BTreeMap<(Uuid, Uuid), i64> = BTreeMap::new();
+    let mut alasan_satuan_tidak_cocok: Option<String> = None;
 
     for line in &body.lines {
         let (product_id, _) =
@@ -321,10 +322,69 @@ pub(super) async fn proses_sale_complete(
             .map_err(|_| ErrorDomain::Permanen("line_no melebihi i32".to_owned()))?;
         let qty_str = format_qty_milli(line.qty_milli);
 
+        let unit_id_uuid: Option<Uuid> = match (
+            &line.unit_id,
+            &line.unit_name,
+            line.conversion_milli,
+        ) {
+            (None, None, None) => None,
+            (Some(uid_bytes), Some(uname), Some(konv)) => {
+                if uname.trim().is_empty() || uname.chars().any(char::is_control) {
+                    return Err(ErrorDomain::Permanen(
+                        "INVALID_UNIT_NAME: unit_name kosong atau mengandung karakter kontrol"
+                            .to_owned(),
+                    ));
+                }
+                if konv <= 0 {
+                    return Err(ErrorDomain::Permanen(format!(
+                        "INVALID_CONVERSION_MILLI: conversion_milli wajib > 0 (dapat {konv})"
+                    )));
+                }
+                let (uid, _) = cek_id_16(uid_bytes, "unit_id").map_err(ErrorDomain::Permanen)?;
+                // Periksa kepemilikan unit_id dan kecocokan conversion_milli dengan katalog.
+                // Bila tidak cocok, penjualan TETAP disimpan dan diberi tanda periksa pemilik.
+                let katalog_unit = tx
+                    .query_opt(
+                        "SELECT product_id, conversion_milli FROM product_unit \
+                         WHERE tenant_id = $1 AND unit_id = $2",
+                        &[&tenant_id, &uid],
+                    )
+                    .await
+                    .map_err(|e| klasifikasi_error_pg("gagal baca product_unit", &e))?;
+                match katalog_unit {
+                    None => {
+                        if alasan_satuan_tidak_cocok.is_none() {
+                            alasan_satuan_tidak_cocok = Some("UNIT_NOT_FOUND".to_owned());
+                        }
+                    }
+                    Some(row) => {
+                        let owner_pid: Uuid = row.get(0);
+                        let katalog_konv: i64 = row.get(1);
+                        if owner_pid != product_id {
+                            if alasan_satuan_tidak_cocok.is_none() {
+                                alasan_satuan_tidak_cocok =
+                                    Some("UNIT_PRODUCT_MISMATCH".to_owned());
+                            }
+                        } else if katalog_konv != konv && alasan_satuan_tidak_cocok.is_none() {
+                            alasan_satuan_tidak_cocok = Some("UNIT_CONVERSION_MISMATCH".to_owned());
+                        }
+                    }
+                }
+                Some(uid)
+            }
+            _ => {
+                return Err(ErrorDomain::Permanen(
+                    "INVALID_UNIT_SNAPSHOT: unit_id, unit_name, dan conversion_milli wajib diisi semua atau kosong semua".to_owned(),
+                ));
+            }
+        };
+
         tx.execute(
             "INSERT INTO sale_line \
-             (tenant_id, business_date, sale_id, line_no, product_id, qty, unit_price, discount, tax) \
-             VALUES ($1, $2::text::date, $3, $4, $5, $6::text::numeric(18,3), $7, $8, $9)",
+             (tenant_id, business_date, sale_id, line_no, product_id, qty, unit_price, discount, tax, \
+              locked_subtotal_rp, unit_id, unit_name, conversion_milli) \
+             VALUES ($1, $2::text::date, $3, $4, $5, $6::text::numeric(18,3), $7, $8, $9, \
+                     $10, $11, $12, $13)",
             &[
                 &tenant_id,
                 &tgl_bisnis,
@@ -335,13 +395,19 @@ pub(super) async fn proses_sale_complete(
                 &line.unit_price,
                 &line.discount,
                 &line.tax,
+                &line.locked_subtotal_rp,
+                &unit_id_uuid,
+                &line.unit_name,
+                &line.conversion_milli,
             ],
         )
         .await
         .map_err(|e| klasifikasi_error_pg("gagal menulis sale_line", &e))?;
 
-        let qty_keluar = line
-            .qty_milli
+        let stok_dasar =
+            ata_core::hitung_satuan::hitung_stok_dasar_milli(line.qty_milli, line.conversion_milli)
+                .map_err(|e| ErrorDomain::Permanen(format!("INVALID_STOCK_QTY: {e}")))?;
+        let qty_keluar = stok_dasar
             .checked_neg()
             .ok_or_else(|| ErrorDomain::Permanen("qty_milli overflow".to_owned()))?;
         let qty_delta_str = format_qty_milli(qty_keluar);
@@ -477,8 +543,17 @@ pub(super) async fn proses_sale_complete(
         .await?;
     }
 
-    let perlu_periksa_uang = hasil_uang.alasan_selisih.is_some();
-    if let Some(ref alasan_uang) = hasil_uang.alasan_selisih {
+    let alasan_periksa_gabung: Option<String> = match (
+        hasil_uang.alasan_selisih.as_deref(),
+        alasan_satuan_tidak_cocok.as_deref(),
+    ) {
+        (Some(a), Some(b)) => Some(format!("{a}|{b}")),
+        (Some(a), None) => Some(a.to_owned()),
+        (None, Some(b)) => Some(b.to_owned()),
+        (None, None) => None,
+    };
+    let perlu_periksa_uang = alasan_periksa_gabung.is_some();
+    if let Some(ref alasan_uang) = alasan_periksa_gabung {
         tulis_tanda_periksa_uang(
             tx,
             &KonteksTandaPeriksaUang {
@@ -555,6 +630,9 @@ mod tests {
                         discount: disc_baris,
                         tax: 0,
                         locked_subtotal_rp: None,
+                        unit_id: None,
+                        unit_name: None,
+                        conversion_milli: None,
                     }],
                     payments: vec![SalePayment {
                         payment_id: vec![4; 16],

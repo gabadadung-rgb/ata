@@ -475,7 +475,8 @@ pub(super) fn baca_struk_view(
 
     let mut stmt = conn
         .prepare(
-            "SELECT line_no, product_id, name, qty_milli, unit_price, discount, tax
+            "SELECT line_no, product_id, name, qty_milli, unit_price, discount, tax,
+                    locked_subtotal_rp, unit_name
              FROM sale_line
              WHERE sale_id = ?1
              ORDER BY line_no ASC",
@@ -492,19 +493,38 @@ pub(super) fn baca_struk_view(
                 r.get::<_, i64>(4)?,
                 r.get::<_, i64>(5)?,
                 r.get::<_, i64>(6)?,
+                r.get::<_, Option<i64>>(7)?,
+                r.get::<_, Option<String>>(8)?,
             ))
         })
         .map_err(peta_error_sqlite)?;
 
     let mut lines = Vec::new();
     for row in rows {
-        let (line_no, pid_vec, name, qty_milli, unit_price, discount, tax) =
-            row.map_err(peta_error_sqlite)?;
-        let rincian = hitung_rincian_baris(BarisKeranjang {
-            jumlah: JumlahMilli::dari_i64(qty_milli),
-            harga_satuan: Rupiah::dari_i64(unit_price),
-            diskon: Diskon::Nominal(Rupiah::dari_i64(discount)),
-        })
+        let (
+            line_no,
+            pid_vec,
+            name,
+            qty_milli,
+            unit_price,
+            discount,
+            tax,
+            locked_subtotal_rp,
+            unit_name,
+        ) = row.map_err(peta_error_sqlite)?;
+        let rincian = if let Some(locked) = locked_subtotal_rp {
+            hitung_rincian_baris(BarisKeranjang {
+                jumlah: JumlahMilli::dari_i64(crate::uang::SKALA_MILLI),
+                harga_satuan: Rupiah::dari_i64(locked),
+                diskon: Diskon::Nominal(Rupiah::dari_i64(discount)),
+            })
+        } else {
+            hitung_rincian_baris(BarisKeranjang {
+                jumlah: JumlahMilli::dari_i64(qty_milli),
+                harga_satuan: Rupiah::dari_i64(unit_price),
+                diskon: Diskon::Nominal(Rupiah::dari_i64(discount)),
+            })
+        }
         .map_err(peta_error_uang)?;
         let line_total = rincian
             .total_baris
@@ -520,6 +540,7 @@ pub(super) fn baca_struk_view(
             discount,
             tax,
             line_total,
+            unit_name,
         });
     }
 
@@ -540,4 +561,55 @@ pub(super) fn ada_cetak_gagal(conn: &rusqlite::Connection) -> Result<bool, UiErr
 
 pub(super) fn vec_ke_16(slice: &[u8]) -> Result<[u8; PANJANG_ID], UiError> {
     <[u8; PANJANG_ID]>::try_from(slice).map_err(|_| UiError::kode(UiErrorCode::DbError))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::{KunciDb, buka_db_memori};
+
+    #[test]
+    fn baca_struk_view_menampilkan_total_terkunci_dan_nama_satuan() {
+        let db = buka_db_memori(&KunciDb::dari_bytes([0x55; 32])).unwrap();
+        let uid = [1u8; 16];
+        let sid = [2u8; 16];
+        let sale_id = [3u8; 16];
+        let pid = [4u8; 16];
+        let unit_id = [5u8; 16];
+        db.conn()
+            .execute(
+                "INSERT INTO app_user (user_id, name, role, pin_hash) VALUES (?1, 'Kasir', 'cashier', 'h')",
+                [&uid[..]],
+            )
+            .unwrap();
+        db.conn()
+            .execute(
+                "INSERT INTO cash_session (session_id, business_date, cashier_id, opened_at, opening_cash)
+                 VALUES (?1, 20261230, ?2, 1000, 0)",
+                (&sid[..], &uid[..]),
+            )
+            .unwrap();
+        db.conn()
+            .execute(
+                "INSERT INTO sale (sale_id, session_id, device_seq, receipt_no, total, paid, change_due, created_at)
+                 VALUES (?1, ?2, 1, 'T-1', 5000, 10000, 5000, 2000)",
+                (&sale_id[..], &sid[..]),
+            )
+            .unwrap();
+        db.conn()
+            .execute(
+                "INSERT INTO sale_line
+                 (sale_id, line_no, product_id, name, qty_milli, unit_price, discount, tax,
+                  locked_subtotal_rp, unit_id, unit_name, conversion_milli)
+                 VALUES (?1, 1, ?2, 'Gula Pasir', 278, 18000, 0, 0, 5000, ?3, 'Kg', 1000)",
+                (&sale_id[..], &pid[..], &unit_id[..]),
+            )
+            .unwrap();
+
+        let (_, lines) = baca_struk_view(db.conn(), &sale_id).unwrap();
+        assert_eq!(lines.len(), 1);
+        // 278 * 18.000 / 1.000 = 5.004, tetapi struk wajib menampilkan total terkunci = 5.000.
+        assert_eq!(lines[0].line_total, 5_000);
+        assert_eq!(lines[0].unit_name.as_deref(), Some("Kg"));
+    }
 }

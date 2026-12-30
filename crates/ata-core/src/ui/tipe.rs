@@ -222,6 +222,7 @@ pub struct ReceiptLineView {
     pub discount: i64,
     pub tax: i64,
     pub line_total: i64,
+    pub unit_name: Option<String>,
 }
 
 /// Hasil pembayaran tunai terakhir beserta rincian struk dari tabel `sale` dan `sale_line`.

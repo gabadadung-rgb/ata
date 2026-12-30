@@ -8,17 +8,18 @@ use core::fmt;
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior};
 
 use crate::db::Database;
+use crate::hitung_satuan::hitung_stok_dasar_milli;
 use crate::perintah::{
     CommandHeader, CommandType, ErrorPerintah, PANJANG_HASH, PANJANG_ID, PaymentMethod,
-    SaleCompleteBody, SaleLine, SalePayment, VERSI_FORMAT_V1, buat_perintah,
+    SaleCompleteBody, SaleLine, SalePayment, VERSI_FORMAT_V1, VERSI_FORMAT_V2, buat_perintah,
 };
 use crate::sesi::{
     ErrorSesi, baca_device_state, baca_sesi_terbuka, pastikan_pengguna_aktif,
     simpan_perintah_dan_majukan_state,
 };
 use crate::uang::{
-    BarisKeranjang, Diskon, ErrorUang, JumlahMilli, RingkasanKeranjang, Rupiah, hitung_kembalian,
-    hitung_nilai_baris, hitung_rincian_baris, hitung_total_keranjang,
+    BarisKeranjang, Diskon, ErrorUang, JumlahMilli, RingkasanKeranjang, Rupiah, SKALA_MILLI,
+    hitung_kembalian, hitung_nilai_baris, hitung_rincian_baris, hitung_total_keranjang,
 };
 
 /// Status siklus hidup keranjang di database lokal.
@@ -64,6 +65,10 @@ pub struct InfoBarisKeranjang {
     pub discount: i64,
     pub nilai_kotor: i64,
     pub total_baris: i64,
+    pub locked_subtotal_rp: Option<i64>,
+    pub unit_id: Option<[u8; PANJANG_ID]>,
+    pub unit_name: Option<String>,
+    pub conversion_milli: Option<i64>,
 }
 
 /// Rincian lengkap keranjang beserta total yang sudah dihitung `ata-core`.
@@ -187,6 +192,14 @@ pub enum ErrorPenjualan {
     },
     ProdukTidakDitemukan,
     ProdukNonaktif,
+    SatuanNonaktif {
+        unit_name: String,
+    },
+    IsiSatuanBerubah {
+        unit_name: String,
+        lama_milli: i64,
+        baru_milli: i64,
+    },
     HargaTidakDitemukan,
     KodeTokoKosong,
     DataRusak(String),
@@ -218,6 +231,17 @@ impl fmt::Display for ErrorPenjualan {
             }
             Self::ProdukTidakDitemukan => write!(f, "produk tidak ditemukan"),
             Self::ProdukNonaktif => write!(f, "produk tidak aktif"),
+            Self::SatuanNonaktif { unit_name } => {
+                write!(f, "satuan '{unit_name}' sudah tidak aktif")
+            }
+            Self::IsiSatuanBerubah {
+                unit_name,
+                lama_milli,
+                baru_milli,
+            } => write!(
+                f,
+                "isi satuan '{unit_name}' berubah dari {lama_milli} menjadi {baru_milli} milli"
+            ),
             Self::HargaTidakDitemukan => write!(f, "harga aktif produk tidak ditemukan"),
             Self::KodeTokoKosong => write!(f, "store_code belum diisi di device_state"),
             Self::DataRusak(p) => write!(f, "data penjualan rusak: {p}"),
@@ -363,6 +387,7 @@ pub fn tambah_barang(
             "SELECT line_no, qty_milli FROM cart_line
              WHERE cart_id = ?1 AND product_id = ?2 AND unit_price = ?3
                AND discount = 0 AND discount_kind = 'nominal'
+               AND unit_id IS NULL AND locked_subtotal_rp IS NULL
              ORDER BY line_no ASC
              LIMIT 1",
             (&input.cart_id[..], &input.product_id[..], unit_price),
@@ -407,6 +432,105 @@ pub fn tambah_barang(
             ),
         )?;
     }
+
+    selaraskan_diskon_keranjang(&tx, &input.cart_id, header.discount, header.jenis_diskon)?;
+    naikkan_revisi(&tx, &input.cart_id, header.revision)?;
+    let info = baca_keranjang_tx(&tx, &input.cart_id)?;
+    tx.commit()?;
+    Ok(info)
+}
+
+/// Masukan untuk menambah baris penjualan dengan snapshot satuan (dan opsional nominal terkunci).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputTambahBarangSatuan {
+    pub cart_id: [u8; PANJANG_ID],
+    pub expected_revision: i64,
+    pub product_id: [u8; PANJANG_ID],
+    pub unit_id: [u8; PANJANG_ID],
+    pub unit_name: String,
+    pub conversion_milli: i64,
+    pub qty_milli: i64,
+    pub unit_price: i64,
+    pub locked_subtotal_rp: Option<i64>,
+}
+
+/// Menambahkan baris penjualan bersatuan (mis. dus/karung) atau beli per nominal (`format v2`).
+///
+/// Snapshot `unit_id`, `unit_name`, dan `conversion_milli` selalu disimpan bersama di `cart_line`
+/// lalu disalin ke `sale_line` saat bayar agar riwayat tidak berubah bila ukuran dus diganti.
+pub fn tambah_barang_satuan(
+    db: &mut Database,
+    input: &InputTambahBarangSatuan,
+) -> Result<InfoKeranjang, ErrorPenjualan> {
+    if input.unit_name.trim().is_empty() || input.unit_name.chars().any(char::is_control) {
+        return Err(ErrorPenjualan::DataRusak(
+            "unit_name wajib terisi dan tanpa karakter kontrol".to_owned(),
+        ));
+    }
+    if input.unit_price <= 0 {
+        return Err(ErrorPenjualan::DataRusak(format!(
+            "unit_price wajib > 0 (diterima {})",
+            input.unit_price
+        )));
+    }
+    let _ = hitung_stok_dasar_milli(input.qty_milli, Some(input.conversion_milli))
+        .map_err(|e| ErrorPenjualan::DataRusak(format!("satuan/jumlah tidak valid: {e}")))?;
+
+    if let Some(locked) = input.locked_subtotal_rp {
+        if locked <= 0 {
+            return Err(ErrorPenjualan::DataRusak(format!(
+                "locked_subtotal_rp wajib > 0 (diterima {locked})"
+            )));
+        }
+    } else {
+        let _ = hitung_nilai_baris(
+            JumlahMilli::dari_i64(input.qty_milli),
+            Rupiah::dari_i64(input.unit_price),
+        )?;
+    }
+
+    let tx = db
+        .conn_mut()
+        .transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let header = baca_header_keranjang_tx(&tx, &input.cart_id)?;
+    pastikan_open_dan_revisi(&header, input.expected_revision)?;
+
+    let active: Option<i64> = tx
+        .query_row(
+            "SELECT active FROM product WHERE product_id = ?1",
+            [&input.product_id[..]],
+            |r| r.get(0),
+        )
+        .optional()?;
+    match active {
+        None => return Err(ErrorPenjualan::ProdukTidakDitemukan),
+        Some(0) => return Err(ErrorPenjualan::ProdukNonaktif),
+        Some(_) => {}
+    }
+
+    let next_line_no: i64 = tx.query_row(
+        "SELECT COALESCE(MAX(line_no), 0) + 1 FROM cart_line WHERE cart_id = ?1",
+        [&input.cart_id[..]],
+        |r| r.get(0),
+    )?;
+
+    tx.execute(
+        "INSERT INTO cart_line
+         (cart_id, line_no, product_id, qty_milli, unit_price, discount,
+          locked_subtotal_rp, unit_id, unit_name, conversion_milli)
+         VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7, ?8, ?9)",
+        (
+            &input.cart_id[..],
+            next_line_no,
+            &input.product_id[..],
+            input.qty_milli,
+            input.unit_price,
+            input.locked_subtotal_rp,
+            &input.unit_id[..],
+            &input.unit_name,
+            input.conversion_milli,
+        ),
+    )?;
 
     selaraskan_diskon_keranjang(&tx, &input.cart_id, header.discount, header.jenis_diskon)?;
     naikkan_revisi(&tx, &input.cart_id, header.revision)?;
@@ -686,6 +810,10 @@ pub fn lanjutkan_keranjang_segar(
         discount: i64,
         kind_str: String,
         bps_i64: i64,
+        locked_subtotal_rp: Option<i64>,
+        unit_id: Option<[u8; PANJANG_ID]>,
+        unit_name: Option<String>,
+        conversion_milli: Option<i64>,
     }
 
     let mut daftar_baris = Vec::new();
@@ -693,7 +821,8 @@ pub fn lanjutkan_keranjang_segar(
         let mut stmt = tx.prepare(
             "SELECT cl.line_no, cl.product_id, p.name, p.active,
                     cl.qty_milli, cl.unit_price, cl.discount,
-                    cl.discount_kind, cl.discount_bps
+                    cl.discount_kind, cl.discount_bps,
+                    cl.locked_subtotal_rp, cl.unit_id, cl.unit_name, cl.conversion_milli
              FROM cart_line cl
              JOIN product p ON p.product_id = cl.product_id
              WHERE cl.cart_id = ?1
@@ -709,6 +838,10 @@ pub fn lanjutkan_keranjang_segar(
             let discount: i64 = r.get(6)?;
             let kind_str: String = r.get(7)?;
             let bps_i64: i64 = r.get(8)?;
+            let locked_subtotal_rp: Option<i64> = r.get(9)?;
+            let unit_id_vec: Option<Vec<u8>> = r.get(10)?;
+            let unit_name: Option<String> = r.get(11)?;
+            let conversion_milli: Option<i64> = r.get(12)?;
             Ok((
                 line_no,
                 product_vec,
@@ -719,6 +852,10 @@ pub fn lanjutkan_keranjang_segar(
                 discount,
                 kind_str,
                 bps_i64,
+                locked_subtotal_rp,
+                unit_id_vec,
+                unit_name,
+                conversion_milli,
             ))
         })?;
         for item in iter {
@@ -732,7 +869,15 @@ pub fn lanjutkan_keranjang_segar(
                 discount,
                 kind_str,
                 bps_i64,
+                locked_subtotal_rp,
+                unit_id_vec,
+                unit_name,
+                conversion_milli,
             ) = item?;
+            let unit_id = match unit_id_vec {
+                Some(v) => Some(slice_ke_16(&v, "unit_id")?),
+                None => None,
+            };
             daftar_baris.push(BarisCekHarga {
                 line_no,
                 product_id: slice_ke_16(&product_vec, "product_id")?,
@@ -743,6 +888,10 @@ pub fn lanjutkan_keranjang_segar(
                 discount,
                 kind_str,
                 bps_i64,
+                locked_subtotal_rp,
+                unit_id,
+                unit_name,
+                conversion_milli,
             });
         }
     }
@@ -754,23 +903,113 @@ pub fn lanjutkan_keranjang_segar(
         if baris.active == 0 {
             return Err(ErrorPenjualan::ProdukNonaktif);
         }
-        let harga_aktif: Option<i64> = tx
-            .query_row(
-                "SELECT amount FROM price
-                 WHERE product_id = ?1
-                   AND valid_from <= ?2
-                   AND (valid_to IS NULL OR ?2 < valid_to)
-                 ORDER BY valid_from DESC
-                 LIMIT 1",
-                (&baris.product_id[..], sekarang_ms),
-                |r| r.get(0),
-            )
-            .optional()?;
-        let Some(harga_baru) = harga_aktif else {
-            return Err(ErrorPenjualan::HargaTidakDitemukan);
+
+        let harga_baru: i64 = if let Some(uid) = baris.unit_id {
+            let nama_satuan = baris.unit_name.clone().unwrap_or_default();
+            let snapshot_konv = baris.conversion_milli.unwrap_or(SKALA_MILLI);
+            let unit_row: Option<(i64, i64, Option<i64>)> = tx
+                .query_row(
+                    "SELECT active, conversion_milli, sell_price_rp
+                     FROM product_unit
+                     WHERE unit_id = ?1 AND product_id = ?2",
+                    (&uid[..], &baris.product_id[..]),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?;
+            let Some((unit_aktif, katalog_konv, sell_price_rp)) = unit_row else {
+                return Err(ErrorPenjualan::SatuanNonaktif {
+                    unit_name: nama_satuan,
+                });
+            };
+            if unit_aktif == 0 {
+                return Err(ErrorPenjualan::SatuanNonaktif {
+                    unit_name: nama_satuan,
+                });
+            }
+            if katalog_konv != snapshot_konv {
+                return Err(ErrorPenjualan::IsiSatuanBerubah {
+                    unit_name: nama_satuan,
+                    lama_milli: snapshot_konv,
+                    baru_milli: katalog_konv,
+                });
+            }
+            if let Some(harga_satuan) = sell_price_rp {
+                harga_satuan
+            } else {
+                let harga_dasar: Option<i64> = tx
+                    .query_row(
+                        "SELECT amount FROM price
+                         WHERE product_id = ?1
+                           AND valid_from <= ?2
+                           AND (valid_to IS NULL OR ?2 < valid_to)
+                         ORDER BY valid_from DESC
+                         LIMIT 1",
+                        (&baris.product_id[..], sekarang_ms),
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                let Some(dasar) = harga_dasar else {
+                    return Err(ErrorPenjualan::HargaTidakDitemukan);
+                };
+                let pembilang = i128::from(dasar)
+                    .checked_mul(i128::from(katalog_konv))
+                    .ok_or(ErrorPenjualan::LuapanAritmetika)?;
+                crate::uang::bagi_bulat_setengah_jauh_dari_nol(pembilang, i128::from(SKALA_MILLI))?
+            }
+        } else {
+            let harga_aktif: Option<i64> = tx
+                .query_row(
+                    "SELECT amount FROM price
+                     WHERE product_id = ?1
+                       AND valid_from <= ?2
+                       AND (valid_to IS NULL OR ?2 < valid_to)
+                     ORDER BY valid_from DESC
+                     LIMIT 1",
+                    (&baris.product_id[..], sekarang_ms),
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let Some(h) = harga_aktif else {
+                return Err(ErrorPenjualan::HargaTidakDitemukan);
+            };
+            h
         };
 
-        if harga_baru != baris.unit_price {
+        if let Some(locked) = baris.locked_subtotal_rp {
+            if harga_baru <= 0 {
+                return Err(ErrorPenjualan::HargaTidakDitemukan);
+            }
+            // Baris nominal: total rupiah tetap terkunci, gram dihitung ulang dari harga terbaru.
+            let pembilang = i128::from(locked)
+                .checked_mul(i128::from(SKALA_MILLI))
+                .ok_or(ErrorPenjualan::LuapanAritmetika)?;
+            let qty_milli_baru =
+                crate::uang::bagi_bulat_setengah_jauh_dari_nol(pembilang, i128::from(harga_baru))?;
+            if qty_milli_baru <= 0 {
+                return Err(ErrorPenjualan::Uang(ErrorUang::JumlahHarusPositif {
+                    nilai: qty_milli_baru,
+                }));
+            }
+            if harga_baru != baris.unit_price || qty_milli_baru != baris.qty_milli {
+                ada_harga_berubah = true;
+                tx.execute(
+                    "UPDATE cart_line SET unit_price = ?1, qty_milli = ?2
+                     WHERE cart_id = ?3 AND line_no = ?4",
+                    (
+                        harga_baru,
+                        qty_milli_baru,
+                        &input.cart_id[..],
+                        baris.line_no,
+                    ),
+                )?;
+                perubahan_harga.push(PerubahanHargaBarang {
+                    product_id: baris.product_id,
+                    name: baris.name.clone(),
+                    old_price: baris.unit_price,
+                    new_price: harga_baru,
+                });
+            }
+        } else if harga_baru != baris.unit_price {
             ada_harga_berubah = true;
             let nilai_kotor_baru = hitung_nilai_baris(
                 JumlahMilli::dari_i64(baris.qty_milli),
@@ -971,11 +1210,21 @@ pub fn bayar_tunai(
     )?;
 
     let mut proto_lines = Vec::with_capacity(lines.len());
+    let mut ada_fitur_v2 = false;
     for baris in &lines {
+        let unit_id_slice = baris.unit_id.as_ref().map(|u| &u[..]);
+        if baris.locked_subtotal_rp.is_some()
+            || baris.unit_id.is_some()
+            || baris.unit_name.is_some()
+            || baris.conversion_milli.is_some()
+        {
+            ada_fitur_v2 = true;
+        }
         tx.execute(
             "INSERT INTO sale_line
-             (sale_id, line_no, product_id, name, qty_milli, unit_price, discount, tax)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0)",
+             (sale_id, line_no, product_id, name, qty_milli, unit_price, discount, tax,
+              locked_subtotal_rp, unit_id, unit_name, conversion_milli)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9, ?10, ?11)",
             (
                 &header.sale_id[..],
                 baris.line_no,
@@ -984,12 +1233,17 @@ pub fn bayar_tunai(
                 baris.qty_milli,
                 baris.unit_price,
                 baris.discount,
+                baris.locked_subtotal_rp,
+                unit_id_slice,
+                baris.unit_name.as_deref(),
+                baris.conversion_milli,
             ),
         )?;
 
-        // C1 & D1: stok boleh minus; jika baris belum ada, langsung buat baris minus.
-        let neg_qty = baris
-            .qty_milli
+        // C1 & D1: stok boleh minus; potong stok memakai fungsi bersama (i128, ADR-0043).
+        let stok_keluar = hitung_stok_dasar_milli(baris.qty_milli, baris.conversion_milli)
+            .map_err(|e| ErrorPenjualan::DataRusak(format!("gagal hitung stok dasar: {e}")))?;
+        let neg_qty = stok_keluar
             .checked_neg()
             .ok_or(ErrorPenjualan::LuapanAritmetika)?;
         tx.execute(
@@ -997,7 +1251,7 @@ pub fn bayar_tunai(
              VALUES (?1, ?2)
              ON CONFLICT(product_id) DO UPDATE
              SET qty_milli = stock_local.qty_milli - ?3",
-            (&baris.product_id[..], neg_qty, baris.qty_milli),
+            (&baris.product_id[..], neg_qty, stok_keluar),
         )?;
 
         let line_no_u32 = u32::try_from(baris.line_no)
@@ -1010,12 +1264,20 @@ pub fn bayar_tunai(
             unit_price: baris.unit_price,
             discount: baris.discount,
             tax: 0,
-            locked_subtotal_rp: None,
+            locked_subtotal_rp: baris.locked_subtotal_rp,
+            unit_id: baris.unit_id.map(|u| u.to_vec()),
+            unit_name: baris.unit_name.clone(),
+            conversion_milli: baris.conversion_milli,
         });
     }
 
+    let format_version = if ada_fitur_v2 {
+        VERSI_FORMAT_V2
+    } else {
+        VERSI_FORMAT_V1
+    };
     let cmd_header = CommandHeader {
-        format_version: VERSI_FORMAT_V1,
+        format_version,
         tenant_id: state.tenant_id.to_vec(),
         store_id: state.store_id.to_vec(),
         device_id: state.device_id.to_vec(),
@@ -1125,6 +1387,10 @@ struct BarisMentah {
     qty_milli: i64,
     unit_price: i64,
     discount: i64,
+    locked_subtotal_rp: Option<i64>,
+    unit_id: Option<[u8; PANJANG_ID]>,
+    unit_name: Option<String>,
+    conversion_milli: Option<i64>,
 }
 
 fn pastikan_open_dan_revisi(
@@ -1202,7 +1468,8 @@ fn baca_baris_keranjang_conn(
     cart_id: &[u8; PANJANG_ID],
 ) -> Result<Vec<BarisMentah>, ErrorPenjualan> {
     let mut stmt = conn.prepare(
-        "SELECT cl.line_no, cl.product_id, p.name, cl.qty_milli, cl.unit_price, cl.discount
+        "SELECT cl.line_no, cl.product_id, p.name, cl.qty_milli, cl.unit_price, cl.discount,
+                cl.locked_subtotal_rp, cl.unit_id, cl.unit_name, cl.conversion_milli
          FROM cart_line cl
          JOIN product p ON p.product_id = cl.product_id
          WHERE cl.cart_id = ?1
@@ -1215,12 +1482,42 @@ fn baca_baris_keranjang_conn(
         let qty_milli: i64 = r.get(3)?;
         let unit_price: i64 = r.get(4)?;
         let discount: i64 = r.get(5)?;
-        Ok((line_no, product_vec, name, qty_milli, unit_price, discount))
+        let locked_subtotal_rp: Option<i64> = r.get(6)?;
+        let unit_id_vec: Option<Vec<u8>> = r.get(7)?;
+        let unit_name: Option<String> = r.get(8)?;
+        let conversion_milli: Option<i64> = r.get(9)?;
+        Ok((
+            line_no,
+            product_vec,
+            name,
+            qty_milli,
+            unit_price,
+            discount,
+            locked_subtotal_rp,
+            unit_id_vec,
+            unit_name,
+            conversion_milli,
+        ))
     })?;
 
     let mut hasil = Vec::new();
     for item in iter {
-        let (line_no, product_vec, name, qty_milli, unit_price, discount) = item?;
+        let (
+            line_no,
+            product_vec,
+            name,
+            qty_milli,
+            unit_price,
+            discount,
+            locked_subtotal_rp,
+            unit_id_vec,
+            unit_name,
+            conversion_milli,
+        ) = item?;
+        let unit_id = match unit_id_vec {
+            Some(v) => Some(slice_ke_16(&v, "unit_id")?),
+            None => None,
+        };
         hasil.push(BarisMentah {
             line_no,
             product_id: slice_ke_16(&product_vec, "product_id")?,
@@ -1228,6 +1525,10 @@ fn baca_baris_keranjang_conn(
             qty_milli,
             unit_price,
             discount,
+            locked_subtotal_rp,
+            unit_id,
+            unit_name,
+            conversion_milli,
         });
     }
     Ok(hasil)
@@ -1242,17 +1543,29 @@ fn baca_keranjang_tx(
     hitung_info_keranjang(header, lines)
 }
 
+fn baris_ke_uang(b: &BarisMentah) -> BarisKeranjang {
+    if let Some(locked) = b.locked_subtotal_rp {
+        BarisKeranjang {
+            jumlah: JumlahMilli::dari_i64(SKALA_MILLI),
+            harga_satuan: Rupiah::dari_i64(locked),
+            diskon: Diskon::Nominal(Rupiah::dari_i64(b.discount)),
+        }
+    } else {
+        BarisKeranjang {
+            jumlah: JumlahMilli::dari_i64(b.qty_milli),
+            harga_satuan: Rupiah::dari_i64(b.unit_price),
+            diskon: Diskon::Nominal(Rupiah::dari_i64(b.discount)),
+        }
+    }
+}
+
 fn hitung_info_keranjang(
     header: HeaderKeranjang,
     lines: Vec<BarisMentah>,
 ) -> Result<InfoKeranjang, ErrorPenjualan> {
     let mut info_lines = Vec::with_capacity(lines.len());
     for b in &lines {
-        let rincian = hitung_rincian_baris(BarisKeranjang {
-            jumlah: JumlahMilli::dari_i64(b.qty_milli),
-            harga_satuan: Rupiah::dari_i64(b.unit_price),
-            diskon: Diskon::Nominal(Rupiah::dari_i64(b.discount)),
-        })?;
+        let rincian = hitung_rincian_baris(baris_ke_uang(b))?;
         info_lines.push(InfoBarisKeranjang {
             line_no: b.line_no,
             product_id: b.product_id,
@@ -1262,6 +1575,10 @@ fn hitung_info_keranjang(
             discount: b.discount,
             nilai_kotor: rincian.nilai_kotor.nilai(),
             total_baris: rincian.total_baris.nilai(),
+            locked_subtotal_rp: b.locked_subtotal_rp,
+            unit_id: b.unit_id,
+            unit_name: b.unit_name.clone(),
+            conversion_milli: b.conversion_milli,
         });
     }
     let ringkasan = hitung_total_dari_baris(&lines, header.discount)?;
@@ -1282,11 +1599,7 @@ fn hitung_total_dari_baris(
 ) -> Result<RingkasanKeranjang, ErrorPenjualan> {
     let mut baris_uang = Vec::with_capacity(lines.len());
     for b in lines {
-        baris_uang.push(BarisKeranjang {
-            jumlah: JumlahMilli::dari_i64(b.qty_milli),
-            harga_satuan: Rupiah::dari_i64(b.unit_price),
-            diskon: Diskon::Nominal(Rupiah::dari_i64(b.discount)),
-        });
+        baris_uang.push(baris_ke_uang(b));
     }
     Ok(hitung_total_keranjang(
         &baris_uang,

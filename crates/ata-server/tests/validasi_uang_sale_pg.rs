@@ -485,6 +485,9 @@ async fn bug0015_selisih_angka_paid_kurang_rollback_dan_isolasi_tenant() {
                 discount: 0,
                 tax: 0,
                 locked_subtotal_rp: None,
+                unit_id: None,
+                unit_name: None,
+                conversion_milli: None,
             }],
             payments: vec![SalePayment {
                 payment_id: Uuid::now_v7().as_bytes().to_vec(),
@@ -525,6 +528,9 @@ async fn bug0015_selisih_angka_paid_kurang_rollback_dan_isolasi_tenant() {
                 discount: 0,
                 tax: 0,
                 locked_subtotal_rp: None,
+                unit_id: None,
+                unit_name: None,
+                conversion_milli: None,
             }],
             payments: vec![SalePayment {
                 payment_id: Uuid::now_v7().as_bytes().to_vec(),
@@ -561,6 +567,9 @@ async fn bug0015_selisih_angka_paid_kurang_rollback_dan_isolasi_tenant() {
                 discount: 0,
                 tax: 0,
                 locked_subtotal_rp: None,
+                unit_id: None,
+                unit_name: None,
+                conversion_milli: None,
             }],
             payments: vec![SalePayment {
                 payment_id: Uuid::now_v7().as_bytes().to_vec(),
@@ -690,6 +699,9 @@ async fn bug0015_data_mustahil_dikarantina() {
                 discount: 0,
                 tax: 0,
                 locked_subtotal_rp: None,
+                unit_id: None,
+                unit_name: None,
+                conversion_milli: None,
             }],
             payments: vec![SalePayment {
                 payment_id: Uuid::now_v7().as_bytes().to_vec(),
