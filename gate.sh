@@ -118,6 +118,7 @@ jalankan_penuh() {
   echo "==> [8b/10] Memeriksa penghalang ketat Rust Core, Thin UI beserta tes jebakannya..."
   "${ROOT}/scripts/cek-thin-ui.sh"
   "${ROOT}/scripts/uji-cek-thin-ui.sh"
+  "${ROOT}/scripts/cek-perubahan-penjaga.sh"
 
   echo "==> [9/10] Memeriksa agar file migrasi database lama tidak diedit atau dihapus..."
   "${ROOT}/scripts/cek-migrasi-lama.sh"

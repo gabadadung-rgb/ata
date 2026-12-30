@@ -78,6 +78,7 @@ jobs:
       - name: Jalankan gate penuh
         env:
           ATA_MIGRATION_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
+          ATA_PENJAGA_DISETUJUI: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'disetujui-pemilik-penjaga') && 'true' || 'false' }}
         run: ./gate.sh penuh
 
   skema-pg19:

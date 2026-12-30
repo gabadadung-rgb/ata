@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Tes jebakan otomatis untuk scripts/cek-thin-ui.sh.
 # Membuktikan setiap aturan (THIN-UI-01 s.d. THIN-UI-07) benar-benar MENOLAK pelanggaran,
-# sementara Kotlin tipis murni dan file jaringan yang diizinkan tetap LOLOS.
+# termasuk hitungan biasa (+ - * / += sum sumOf), nama variabel tersamar ("harga * jumlah"),
+# dan validasi nilai isian di Kotlin, sementara UI tipis murni tetap LOLOS.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -13,43 +14,54 @@ UTANG_KOSONG="${TMP_DIR}/utang_kosong.txt"
 : > "$UTANG_KOSONG"
 
 wajib_gagal() {
-  local kode="$1"
-  local nama_file="$2"
-  local isi="$3"
-  local sub="$TMP_DIR/kasus_${kode}"
+  local label="$1"
+  local kode="$2"
+  local nama_file="$3"
+  local isi="$4"
+  local sub="$TMP_DIR/kasus_${label}"
   mkdir -p "$sub"
   printf '%s\n' "$isi" > "${sub}/${nama_file}"
 
   local out
   if out="$("$PENJAGA" "$sub" "$UTANG_KOSONG" 2>&1)"; then
-    echo "GAGAL TES JEBAKAN [${kode}]: penjaga seharusnya menolak, tetapi malah lolos!" >&2
+    echo "GAGAL TES JEBAKAN [${label}]: penjaga seharusnya menolak, tetapi malah lolos!" >&2
     exit 1
   fi
   if [[ "$out" != *"[${kode}]"* ]]; then
-    echo "GAGAL TES JEBAKAN [${kode}]: keluar gagal tetapi tidak menyebut kode [${kode}]:" >&2
+    echo "GAGAL TES JEBAKAN [${label}]: keluar gagal tetapi tidak menyebut kode [${kode}]:" >&2
     echo "$out" >&2
     exit 1
   fi
-  echo "  [OK] jebakan ${kode} tertangkap"
+  echo "  [OK] jebakan ${label} (${kode}) tertangkap"
 }
 
-# 1) Uji negatif: tiap aturan wajib tertangkap.
-wajib_gagal "THIN-UI-01" "LayarUji.kt" 'val harga: Double = 10.5'
-wajib_gagal "THIN-UI-02" "LayarUji.kt" 'val salah = teks.contains("harga_beli")'
-wajib_gagal "THIN-UI-03" "LayarUji.kt" 'import android.database.sqlite.SQLiteDatabase'
-wajib_gagal "THIN-UI-04" "LayarUji.kt" 'import java.net.HttpURLConnection'
-wajib_gagal "THIN-UI-05" "LayarUji.kt" 'val obj = JSONObject(raw)'
-wajib_gagal "THIN-UI-06" "LayarUji.kt" 'Text(text = item.name.take(14))'
-wajib_gagal "THIN-UI-07" "LayarUji.kt" 'if (user.role == "owner") tampilkan()'
+# 1) Uji negatif: tiap aturan + hitungan biasa + variabel tersamar + validasi isian.
+wajib_gagal "01_float" "THIN-UI-01" "LayarUji.kt" 'val harga: Double = 10.5'
+wajib_gagal "01_tersamar_kali" "THIN-UI-01" "LayarUji.kt" 'val hasil = x * y'
+wajib_gagal "01_tersamar_bagi" "THIN-UI-01" "LayarUji.kt" 'val hasil = a / b'
+wajib_gagal "01_tambah_harga" "THIN-UI-01" "LayarUji.kt" 'val baru = totalBayar + 500'
+wajib_gagal "01_kurang_stok" "THIN-UI-01" "LayarUji.kt" 'val sisa = stokAwal - 1'
+wajib_gagal "01_plus_eq" "THIN-UI-01" "LayarUji.kt" 'totalHarga += nominal'
+wajib_gagal "01_sum" "THIN-UI-01" "LayarUji.kt" 'val s = daftar.sum()'
+wajib_gagal "01_sumof" "THIN-UI-01" "LayarUji.kt" 'val s = baris.sumOf { it.nilai }'
+wajib_gagal "02_modal" "THIN-UI-02" "LayarUji.kt" 'val salah = teks.contains("harga_beli")'
+wajib_gagal "02_validasi_harga" "THIN-UI-02" "LayarUji.kt" 'if (hargaInput <= 0) error("salah")'
+wajib_gagal "02_validasi_isi" "THIN-UI-02" "LayarUji.kt" 'if (isiDus < 1) error("salah")'
+wajib_gagal "03_sqlite" "THIN-UI-03" "LayarUji.kt" 'import android.database.sqlite.SQLiteDatabase'
+wajib_gagal "04_jaringan" "THIN-UI-04" "LayarUji.kt" 'import java.net.HttpURLConnection'
+wajib_gagal "05_json" "THIN-UI-05" "LayarUji.kt" 'val obj = JSONObject(raw)'
+wajib_gagal "06_take" "THIN-UI-06" "LayarUji.kt" 'Text(text = item.name.take(14))'
+wajib_gagal "07_role" "THIN-UI-07" "LayarUji.kt" 'if (user.role == "owner") tampilkan()'
 
-# 2) Uji positif: Kotlin tipis murni + file jaringan yang diizinkan wajib lolos.
+# 2) Uji positif: Kotlin tipis murni + file jaringan yang diizinkan + lambda -> wajib lolos.
 SUB_OK="${TMP_DIR}/kasus_ok"
 mkdir -p "$SUB_OK"
 cat > "${SUB_OK}/LayarBersih.kt" << 'EOF'
 // Hanya merender state dari Rust dan mengirim kejadian mentah.
-fun LayarBersih(nama: String, onKlik: () -> Unit) {
+fun LayarBersih(nama: String, onKirim: (Long?) -> Unit) {
+    val cb = { nominalRp: Long? -> onKirim(nominalRp) }
     println(nama)
-    onKlik()
+    cb(null)
 }
 EOF
 cat > "${SUB_OK}/KlienSinkronHttps.kt" << 'EOF'
@@ -58,7 +70,7 @@ import org.json.JSONObject
 class KlienSinkronHttps
 EOF
 "$PENJAGA" "$SUB_OK" "$UTANG_KOSONG" > /dev/null
-echo "  [OK] uji positif (UI tipis + KlienSinkronHttps yang diizinkan) lolos"
+echo "  [OK] uji positif (UI tipis + lambda -> + KlienSinkronHttps yang diizinkan) lolos"
 
 # 3) Uji terhadap kode Kotlin repo asli memakai daftar utang saat ini.
 "$PENJAGA" "${ROOT}/android/app/src/main/java/id/ata/kasir" "${ROOT}/scripts/thin-ui-utang.txt" > /dev/null

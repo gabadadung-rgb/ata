@@ -83,15 +83,16 @@ periksa_pola() {
   done
 }
 
-# THIN-UI-01: Hitungan, pembulatan, float uang, atau skala milli di Kotlin.
+# THIN-UI-01: Hitungan uang/jumlah/stok/satuan (+ - * / += sum sumOf),
+# float, skala milli, maupun perkalian/pembagian dengan nama variabel tersamar.
 periksa_pola "THIN-UI-01" \
-  "hitungan/pembulatan/float/skala milli wajib di ata-core" \
-  'BigDecimal|\.toDouble\(|\.toFloat\(|\bFloat\b|\bDouble\b|bagiBulat|[*/%][[:space:]]*1_?000L|\b1_?000L\b'
+  "hitungan/pembulatan/float/skala milli/sum wajib di ata-core" \
+  'BigDecimal|\.toDouble\(|\.toFloat\(|\bFloat\b|\bDouble\b|bagiBulat|[*/%][[:space:]]*1_?000L|\b1_?000L\b|\.sum\(\)|\.sumOf[[:space:]]*\{|\+=[[:space:]]*[A-Za-z0-9_]*(harga|price|jumlah|qty|stok|stock|total|subtotal|diskon|discount|bayar|paid|kembalian|change|satuan|unit|nominal|rp|milli|isi|conversion)|\b(harga|price|jumlah|qty|stok|stock|total|subtotal|diskon|discount|bayar|paid|kembalian|change|satuan|unit|nominal|rp|milli|isi|conversion)[A-Za-z0-9_]*[[:space:]]*([+*/]|\+=|-=|-[^>])|=[[:space:]]*[A-Za-z_][A-Za-z0-9_]*[[:space:]]*[*/][[:space:]]*[A-Za-z0-9_]+'
 
-# THIN-UI-02: Aturan/validasi data modal atau harga sensitif di Kotlin.
+# THIN-UI-02: Validasi nilai isian bisnis dan aturan modal/harga sensitif di Kotlin.
 periksa_pola "THIN-UI-02" \
-  "validasi aturan harga_beli/harga_setor wajib di ata-core" \
-  'harga_beli|harga_setor'
+  "validasi nilai isian atau aturan harga_beli/harga_setor wajib di ata-core" \
+  'harga_beli|harga_setor|\b(harga|price|isi|stok|stock|qty|jumlah|nominal|hari|pengingat|diskon|bayar|total|subtotal)[A-Za-z0-9_]*[[:space:]]*(<=|<|>=|>)[[:space:]]*[0-9]+'
 
 # THIN-UI-03: Akses database langsung di Kotlin (seluruh DB wajib lewat ata-core/SQLCipher).
 periksa_pola "THIN-UI-03" \
