@@ -10,8 +10,8 @@
 //! - Payload `sync_change_log` berisi `harga_setor` atau `private_key` (level atas) ditolak.
 //! - Fungsi `simpan_kunci_publik_aktif`, `pensiunkan_kunci_aktif`, dan `hapus_kunci_pensiun_aman`
 //!   berjalan di PostgreSQL 19 asli.
-//! - Bukti celah: key terlarang yang bersarang di dalam objek/array JSONB saat ini **lolos CHECK**
-//!   `sync_change_log_payload_check` (tidak diubah di PR ini sesuai arahan pemilik).
+//! - Key terlarang yang bersarang di dalam objek/array JSONB **ditolak CHECK**
+//!   `sync_change_log_payload_check` (memakai `jsonb_path_exists` `$.**`).
 
 use std::env;
 
@@ -916,5 +916,160 @@ async fn guard_max_entity_tag_16_17_18_dan_uplink_tetap_jalan() -> Result<(), St
     assert_eq!(resp_up.status(), reqwest::StatusCode::OK);
 
     srv.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn guard_pilihan_a_kolom_product_5_sampai_11_isolasi_tenant() -> Result<(), String> {
+    use std::sync::Arc;
+
+    use ata_core::sinkron_turun::{SumberPaket, verifikasi_dan_urai_amplop};
+    use ata_server::downlink::{
+        DownlinkRequestValid, ErrorDownlink, TAG_PRODUCT_UNIT, TAG_SERVER_ENC_KEY,
+        TAG_STORE_SETTING,
+    };
+    use ata_server::store::StorePg;
+
+    let admin = konek_direct("ATA_TEST_ADMIN_URL").await?;
+    let url =
+        env::var("ATA_TEST_APP_URL").map_err(|e| format!("env ATA_TEST_APP_URL wajib: {e}"))?;
+    let mut cfg = Config::new();
+    cfg.url = Some(url);
+    let pool = cfg
+        .create_pool(Some(Runtime::Tokio1), NoTls)
+        .map_err(|e| format!("gagal membuat pool ata_app: {e}"))?;
+    let store = Arc::new(StorePg::baru(pool));
+
+    let tenant_baru = Uuid::now_v7();
+    let store_baru = Uuid::now_v7();
+    let prod_baru = Uuid::now_v7();
+
+    let tenant_lama = Uuid::now_v7();
+    let store_lama = Uuid::now_v7();
+    let prod_lama = Uuid::now_v7();
+
+    for (tid, sid, nama, kode) in [
+        (tenant_baru, store_baru, "Tenant Kolom Baru", "TB"),
+        (tenant_lama, store_lama, "Tenant Kolom Lama", "TL"),
+    ] {
+        admin
+            .execute(
+                "INSERT INTO tenant (tenant_id, shard_id, name) VALUES ($1, 1, $2)",
+                &[&tid, &nama],
+            )
+            .await
+            .map_err(|e| format!("gagal insert tenant: {e}"))?;
+        admin
+            .execute(
+                "INSERT INTO store (tenant_id, store_id, store_code, timezone) VALUES ($1, $2, $3, 'Asia/Jakarta')",
+                &[&tid, &sid, &kode],
+            )
+            .await
+            .map_err(|e| format!("gagal insert store: {e}"))?;
+        admin
+            .execute(
+                "INSERT INTO sync_tenant_cursor (tenant_id, last_seq) VALUES ($1, 1) \
+                 ON CONFLICT (tenant_id) DO UPDATE SET last_seq = EXCLUDED.last_seq",
+                &[&tid],
+            )
+            .await
+            .map_err(|e| format!("gagal insert cursor: {e}"))?;
+    }
+
+    // Tenant baru punya payload product yang memuat kolom baru (ownership_kind).
+    admin
+        .execute(
+            "INSERT INTO sync_change_log (tenant_id, change_seq, entity_type, operation, entity_key, payload) \
+             VALUES ($1, 1, 'product', 'upsert', $2, $3)",
+            &[
+                &tenant_baru,
+                &prod_baru.to_string(),
+                &serde_json::json!({
+                    "product_id": prod_baru.to_string(),
+                    "sku": "SKU-BARU",
+                    "name": "Barang Titipan",
+                    "active": true,
+                    "ownership_kind": "titipan"
+                }),
+            ],
+        )
+        .await
+        .map_err(|e| format!("gagal insert log tenant baru: {e}"))?;
+
+    // Tenant lama hanya punya payload product lama (tag 1-4 saja).
+    admin
+        .execute(
+            "INSERT INTO sync_change_log (tenant_id, change_seq, entity_type, operation, entity_key, payload) \
+             VALUES ($1, 1, 'product', 'upsert', $2, $3)",
+            &[
+                &tenant_lama,
+                &prod_lama.to_string(),
+                &serde_json::json!({
+                    "product_id": prod_lama.to_string(),
+                    "sku": "SKU-LAMA",
+                    "name": "Barang Lama",
+                    "active": true
+                }),
+            ],
+        )
+        .await
+        .map_err(|e| format!("gagal insert log tenant lama: {e}"))?;
+
+    // 1) Tenant baru: max_entity_tag None, 16, dan 17 wajib ditolak 409 UPDATE_REQUIRED.
+    for tag_lama in [None, Some(TAG_SERVER_ENC_KEY), Some(TAG_PRODUCT_UNIT)] {
+        let err = store
+            .ambil_paket_unduh_req(&DownlinkRequestValid {
+                tenant_id: tenant_baru,
+                store_id: store_baru,
+                cursor: 0,
+                limit: 10,
+                epoch: None,
+                cursor_token: None,
+                max_entity_tag: tag_lama,
+            })
+            .await
+            .err()
+            .ok_or_else(|| {
+                format!("tenant baru harus menolak tag {tag_lama:?} dengan UPDATE_REQUIRED")
+            })?;
+        assert!(matches!(err, ErrorDownlink::UpdateWajib(_)));
+    }
+
+    // 2) Tenant baru: max_entity_tag 18 diterima.
+    let env_18 = store
+        .ambil_paket_unduh_req(&DownlinkRequestValid {
+            tenant_id: tenant_baru,
+            store_id: store_baru,
+            cursor: 0,
+            limit: 10,
+            epoch: None,
+            cursor_token: None,
+            max_entity_tag: Some(TAG_STORE_SETTING),
+        })
+        .await
+        .map_err(|e| format!("tag 18 wajib diterima: {e}"))?;
+    let pkt_18 = verifikasi_dan_urai_amplop(&env_18, SumberPaket::Online, None)
+        .map_err(|e| e.to_string())?;
+    assert_eq!(pkt_18.changes.len(), 1);
+
+    // 3) Tenant lama (tanpa kolom 5-11): tetap melayani HP lama walau tenant baru memakainya.
+    for tag_lama in [None, Some(TAG_SERVER_ENC_KEY), Some(TAG_PRODUCT_UNIT)] {
+        let env_lama = store
+            .ambil_paket_unduh_req(&DownlinkRequestValid {
+                tenant_id: tenant_lama,
+                store_id: store_lama,
+                cursor: 0,
+                limit: 10,
+                epoch: None,
+                cursor_token: None,
+                max_entity_tag: tag_lama,
+            })
+            .await
+            .map_err(|e| format!("tenant lama harus tetap melayani tag {tag_lama:?}: {e}"))?;
+        let pkt_lama = verifikasi_dan_urai_amplop(&env_lama, SumberPaket::Online, None)
+            .map_err(|e| e.to_string())?;
+        assert_eq!(pkt_lama.changes.len(), 1);
+    }
+
     Ok(())
 }
