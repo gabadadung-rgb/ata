@@ -615,6 +615,23 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Keputusan pemilik:** Dicatat lewat PR #82; **jangan dikerjakan sekarang**.
 - **Status:** Terbuka (ditunda untuk perancangan prosedur terpisah).
 
+## BUG-0067: Crash `SIGABRT` (`double free or corruption (!prev)`) saat proses tes `unduh_otomatis_42b2` keluar di CI
+- **Gejala:** Pada CI run `52654361368` (job `162947072201`, PR #90 `pull_request`), seluruh tes `unduh_otomatis_42b2` mencetak `test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.58s`, lalu tepat saat proses keluar terjadi abort `double free or corruption (!prev)` (`signal: 6, SIGABRT`). Run `push` sebelumnya (`52654354704`) pada commit yang sama lulus hijau.
+- **Lokasi:** `crates/ata-core/tests/unduh_otomatis_42b2.rs`; tersangka utama di `crates/ata-core/src/ui/mod.rs:123-134` (`impl Drop for MesinKasir`) dan baris `232-250` (`ata-sync-worker` & `ata-downlink-worker` di-*detach* tanpa menyimpan `JoinHandle` / `join()`).
+- **Dampak:** **Tinggi** (korupsi memori / *use-after-free* / *double free* saat proses berhenti atau saat *thread* latar belakang masih menyentuh `SQLCipher`/`OpenSSL` ketika destruktor global C/`atexit` berjalan).
+- **Investigasi yang sudah dilakukan:**
+  - Diulang 30 kali di `main` (`34a5012`): `0/30` gagal (tidak bereproduksi secara lokal — menunjukkan sifat *race* atau waktu keluar proses yang sensitif).
+  - Diuji dengan **Valgrind 3.22.0** (`--skip database_lama_versi_6 --test-threads=4`, melewati `database_lama_versi_6` karena Argon2id terlalu lambat di Valgrind): **`ERROR SUMMARY: 0 errors from 0 contexts`**, `definitely lost: 0 bytes`, `indirectly lost: 0 bytes`. *(Tes `lebih_dari_50_halaman_has_more_berlanjut_otomatis` melewati batas waktu 10 detik karena perlambatan Valgrind.)*
+  - Pemeriksaan kode menemukan dua *thread* pekerja (`ata-sync-worker` dan `ata-downlink-worker`) membuang `JoinHandle` langsung sehingga `MesinKasir::drop` tidak menunggu keduanya selesai sebelum `main()` keluar dan menjalankan destruktor global.
+  - Selain itu `buat_db_versi_6_lama` di `unduh_otomatis_42b2.rs:170` membuka `Connection::open` langsung tanpa `pastikan_sqlcipher_siap()`.
+  - **Penyebab pasti `double free` belum terbukti** karena crash belum berhasil direproduksi di lingkungan lokal maupun Valgrind.
+- **Pilihan perbaikan:**
+  - **(A) (Disarankan):** Simpan `Option<JoinHandle<()>>` pada `MesinKasir` dan panggil `join()` pada `Drop` (selama bukan dari *thread* pekerja sendiri), lalu pastikan `ata-sync-worker` / `ata-downlink-worker` berhenti cepat saat `berhenti = true` (bahkan jika sedang menunggu jaringan atau *backoff*). Uji ulang dengan 100+ pengulangan & Valgrind.
+  - **(B):** Tambahkan juga `pastikan_sqlcipher_siap()` di `buat_db_versi_6_lama` agar seluruh pembukaan SQLCipher selalu lewat penjaga inisialisasi (`BUG-0058`).
+  - **(C):** Biarkan hanya sebagai catatan sambil memantau apakah muncul lagi di CI.
+- **Keputusan pemilik:** Dicatat dan diselidiki di PR draf terpisah; **menunggu keputusan pemilik** untuk perubahan kode.
+- **Status:** Terbuka (penyebab pasti **belum terbukti**; *thread* *detach* di `MesinKasir` adalah tersangka kuat).
+
 ---
 
 ## Catatan keputusan lain (dibiarkan)
