@@ -511,6 +511,18 @@ lolos_cek "sync_restore_epoch (global satu baris) dan sync_change_log.change_tok
 echo "==> Menguji migrasi 0015 (product_unit, store_setting, RLS, dan entity_type baru)..."
 
 # 1) Backfill store_setting untuk toko yang sudah ada (STORE_A & STORE_B).
+#    (Di uji_skema_pg.sh migrasi berjalan saat DB kosong sebelum fixture STORE_A/STORE_B dibuat,
+#     jadi kita jalankan kembali query backfill persis seperti di migrasi 0015 dan uji idempoten.)
+psql_admin -c "
+  INSERT INTO store_setting (tenant_id, store_id)
+  SELECT tenant_id, store_id
+  FROM store
+  ON CONFLICT (tenant_id, store_id) DO NOTHING;
+  INSERT INTO store_setting (tenant_id, store_id)
+  SELECT tenant_id, store_id
+  FROM store
+  ON CONFLICT (tenant_id, store_id) DO NOTHING;
+" > /dev/null
 cek_backfill_store="$(psql_admin_raw -c "
   SELECT count(*)
   FROM store_setting
