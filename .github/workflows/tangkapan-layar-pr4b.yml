@@ -98,6 +98,15 @@ jobs:
           set -euo pipefail
           SDK_ROOT="${ANDROID_HOME}"
           AVDMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/avdmanager"
+          if [[ ! -x "$AVDMANAGER" ]]; then
+            AVDMANAGER="$(find "${SDK_ROOT}/cmdline-tools" -name avdmanager -type f | head -n 1)"
+          fi
+
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
+          sudo udevadm control --reload-rules || true
+          sudo udevadm trigger --name-match=kvm || true
+          ls -la /dev/kvm
+
           export ANDROID_AVD_HOME="${HOME}/.android/avd"
           mkdir -p "${ANDROID_AVD_HOME}" tangkapan-layar
 
@@ -105,12 +114,15 @@ jobs:
             --force \
             --name ata_pr4b \
             --package "system-images;android-34;google_apis;x86_64" \
+            --abi x86_64 \
             --device "pixel_6"
 
           "${SDK_ROOT}/emulator/emulator" -avd ata_pr4b \
-            -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect \
-            -wipe-data > /tmp/emu_pr4b.log 2>&1 &
+            -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
+            -gpu swiftshader_indirect -memory 2048 \
+            > /tmp/emu_pr4b.log 2>&1 &
           EMU_PID=$!
+          trap 'kill "${EMU_PID}" 2>/dev/null || true' EXIT
 
           ADB="${SDK_ROOT}/platform-tools/adb"
           SIAP=0
