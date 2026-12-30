@@ -1093,6 +1093,14 @@ class KasirViewModel(
                 // Abaikan error saat pelepasan ViewModel.
             }
         }
+        if (instance != null) {
+            try {
+                // Non-blocking: hanya memberi sinyal berhenti; jangan panggil close()/destroy() di main thread.
+                instance.mintaBerhenti()
+            } catch (_: Throwable) {
+                // Abaikan error saat pelepasan ViewModel.
+            }
+        }
         executorSinkron.shutdownNow()
         executorDaftar.shutdown()
         executorIo.shutdown()

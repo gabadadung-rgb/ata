@@ -1290,6 +1290,13 @@ impl FfiMesinKasir {
         self.mesin
             .tunggu_sinkron_selesai(std::time::Duration::from_millis(batas_ms))
     }
+
+    /// Memberi sinyal berhenti ke pekerja latar secara non-blocking (tanpa `join()`).
+    ///
+    /// Aman dipanggil dari main/UI thread Android (misalnya pada `ViewModel.onCleared()`).
+    pub fn minta_berhenti(&self) {
+        self.mesin.minta_berhenti();
+    }
 }
 
 /// Callback Kotlin/Android untuk menerima perubahan [`FfiViewState`] dari pekerja latar.

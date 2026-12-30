@@ -118,10 +118,36 @@ struct IntiMesin {
 /// Mesin keadaan kasir yang menyediakan pintu tunggal `dispatch`, `subscribe`, dan `state_saat_ini`.
 pub struct MesinKasir {
     inti: Arc<IntiMesin>,
+    pekerja_sinkron: Option<thread::JoinHandle<()>>,
+    pekerja_unduh: Option<thread::JoinHandle<()>>,
 }
 
 impl Drop for MesinKasir {
     fn drop(&mut self) {
+        // Beri sinyal berhenti terlebih dahulu agar kedua thread segera bangun dan keluar.
+        self.minta_berhenti();
+
+        // Tunggu thread pekerja selesai (hindari self-deadlock jika drop dipanggil dari callback).
+        // Catatan: pada Android, `join()` tidak boleh dipanggil di main/UI thread.
+        let id_sekarang = thread::current().id();
+        if let Some(handle) = self.pekerja_sinkron.take()
+            && handle.thread().id() != id_sekarang
+        {
+            let _ = handle.join();
+        }
+        if let Some(handle) = self.pekerja_unduh.take()
+            && handle.thread().id() != id_sekarang
+        {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl MesinKasir {
+    /// Memberi sinyal berhenti ke kedua pekerja latar secara **non-blocking** (tanpa `join()`).
+    ///
+    /// Aman dipanggil dari main/UI thread Android (misalnya di `onCleared()`).
+    pub fn minta_berhenti(&self) {
         if let Ok(mut k) = self.inti.koord.lock() {
             k.berhenti = true;
             self.inti.cv.notify_all();
@@ -131,9 +157,7 @@ impl Drop for MesinKasir {
             self.inti.cv_unduh.notify_all();
         }
     }
-}
 
-impl MesinKasir {
     /// Membuka database SQLCipher dari file dan memulihkan konteks sesi/keranjang terbuka.
     ///
     /// # Errors
@@ -229,7 +253,7 @@ impl MesinKasir {
             id_gen,
         });
         let inti_pekerja = Arc::clone(&inti);
-        thread::Builder::new()
+        let handle_sinkron = thread::Builder::new()
             .name("ata-sync-worker".to_owned())
             .spawn(move || jalankan_pekerja_sinkron(inti_pekerja))
             .map_err(|e| {
@@ -239,16 +263,28 @@ impl MesinKasir {
                 )
             })?;
         let inti_unduh = Arc::clone(&inti);
-        thread::Builder::new()
+        let handle_unduh = match thread::Builder::new()
             .name("ata-downlink-worker".to_owned())
             .spawn(move || jalankan_pekerja_unduh(inti_unduh))
-            .map_err(|e| {
-                UiError::dengan_detail(
+        {
+            Ok(h) => h,
+            Err(e) => {
+                if let Ok(mut k) = inti.koord.lock() {
+                    k.berhenti = true;
+                    inti.cv.notify_all();
+                }
+                let _ = handle_sinkron.join();
+                return Err(UiError::dengan_detail(
                     UiErrorCode::DeviceNotReady,
                     format!("gagal membuat thread pekerja unduhan: {e}"),
-                )
-            })?;
-        Ok(Self { inti })
+                ));
+            }
+        };
+        Ok(Self {
+            inti,
+            pekerja_sinkron: Some(handle_sinkron),
+            pekerja_unduh: Some(handle_unduh),
+        })
     }
 
     /// Memasang implementasi transport sinkronisasi (mis. klien HTTPS platform atau tiruan tes).
