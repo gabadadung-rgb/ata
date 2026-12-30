@@ -17,6 +17,8 @@ required-features = ["cli"]
 default = []
 cli = ["uniffi/cli"]
 dev-seed = ["ata-core/dev-seed"]
+# Khusus tes instrumentasi Android; tidak boleh aktif pada build rilis.
+uji-runtime = []
 
 [dependencies]
 ata-core = { version = "=0.1.0", path = "../ata-core" }

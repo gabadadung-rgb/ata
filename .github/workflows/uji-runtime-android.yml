@@ -1,6 +1,13 @@
 name: Uji Runtime Android (Emulator x86_64)
 
 on:
+  # SEMENTARA: untuk membuktikan tes instrumentasi libata_ffi.so (Pilihan B) di PR ini.
+  # WAJIB dihapus sebelum PR diubah dari draf menjadi siap merge.
+  pull_request:
+    paths:
+      - ".github/workflows/uji-runtime-android.yml"
+      - "crates/ata-ffi/**"
+      - "android/**"
   schedule:
     # 20:00 UTC = 03:00 WIB setiap Minggu malam.
     - cron: "0 20 * * 0"
@@ -20,7 +27,7 @@ jobs:
   uji-runtime-x86_64:
     name: Uji SQLCipher + aws-lc-rs + Ed25519 di emulator Android x86_64
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 25
     steps:
       - name: Ambil kode sumber
         uses: actions/checkout@v7
@@ -36,6 +43,17 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq protobuf-compiler
           protoc --version
+
+      - name: Pasang JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Siapkan Gradle 9.6.1 dengan cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.6.1"
 
       - name: Gunakan cache build Rust
         uses: Swatinem/rust-cache@v2
@@ -71,32 +89,37 @@ jobs:
             "emulator" \
             "system-images;android-34;google_apis;x86_64"
 
-      - name: Bangun biner tes ata-core untuk x86_64-linux-android
+      - name: Pasang cargo-ndk 4.1.2
         run: |
           set -euo pipefail
-          PREBUILT="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          export CC_x86_64_linux_android="${PREBUILT}/x86_64-linux-android26-clang"
-          export CXX_x86_64_linux_android="${PREBUILT}/x86_64-linux-android26-clang++"
-          export AR_x86_64_linux_android="${PREBUILT}/llvm-ar"
-          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="${PREBUILT}/x86_64-linux-android26-clang"
-          export RANLIB_x86_64_linux_android="${PREBUILT}/llvm-ranlib"
+          cargo install --locked cargo-ndk --version 4.1.2
+          cargo ndk --version
 
-          cargo test \
-            --locked \
-            -p ata-core \
-            --target x86_64-linux-android \
-            --test uji_runtime_android_4p2 \
-            --no-run
-
-          BIN="$(find target/x86_64-linux-android/debug -type f -name 'uji_runtime_android_4p2-*' ! -name '*.d' -executable | head -n 1)"
-          if [[ -z "$BIN" || ! -f "$BIN" ]]; then
-            echo "ERROR: biner tes tidak ditemukan" >&2
+      - name: Buktikan fungsi uji_runtime TIDAK ADA di build libata_ffi.so standar/rilis
+        run: |
+          set -euo pipefail
+          TMP_OUT="$(mktemp -d)"
+          cargo ndk -t x86_64 -o "${TMP_OUT}" build --locked --release -p ata-ffi --lib
+          if nm -D "${TMP_OUT}/x86_64/libata_ffi.so" | grep -q "uji_runtime_kripto_dan_sqlcipher"; then
+            echo "ERROR: simbol uji_runtime_kripto_dan_sqlcipher bocor ke build rilis!" >&2
             exit 1
           fi
-          echo "TEST_BIN=${BIN}" >> "$GITHUB_ENV"
-          file "$BIN"
+          echo "TERBUKTI: simbol uji_runtime_kripto_dan_sqlcipher tidak ada di build rilis x86_64"
+          rm -rf "${TMP_OUT}"
 
-      - name: Aktifkan KVM (bila tersedia) dan jalankan tes di emulator x86_64
+      - name: Bangun libata_ffi.so (x86_64, dev-seed + uji-runtime) dan binding Kotlin
+        run: |
+          set -euo pipefail
+          cargo ndk -t x86_64 -o "${PWD}/android/app/src/main/jniLibs" \
+            build --locked -p ata-ffi --lib --features "dev-seed,uji-runtime"
+
+          cargo run --locked -p ata-ffi --features cli --bin uniffi-bindgen -- \
+            generate \
+            --library "${PWD}/android/app/src/main/jniLibs/x86_64/libata_ffi.so" \
+            --language kotlin \
+            --out-dir "${PWD}/android/app/src/main/java"
+
+      - name: Aktifkan KVM dan jalankan connectedDebugAndroidTest di emulator x86_64
         run: |
           set -euo pipefail
           SDK_ROOT="${ANDROID_HOME}"
@@ -113,7 +136,7 @@ jobs:
           if [[ -e /dev/kvm ]]; then
             ls -la /dev/kvm
           else
-            echo "PERINGATAN: /dev/kvm tidak tersedia; emulator tidak dapat dijalankan dengan akselerasi." >&2
+            echo "PERINGATAN: /dev/kvm tidak tersedia; emulator tidak dapat dijalankan." >&2
             exit 1
           fi
 
@@ -126,7 +149,6 @@ jobs:
             --abi x86_64 \
             --device pixel_6 < /dev/null
           "$EMULATOR" -list-avds
-          ls -la "${ANDROID_AVD_HOME}"
 
           "$EMULATOR" \
             -avd ata_uji_x86_64 \
@@ -174,7 +196,4 @@ jobs:
           done
           echo "Emulator siap dalam ${ELAPSED}s"
 
-          "$ADB" push "${TEST_BIN}" /data/local/tmp/uji_runtime_android_4p2
-          "$ADB" shell chmod +x /data/local/tmp/uji_runtime_android_4p2
-          "$ADB" shell "ATA_UJI_TMPDIR=/data/local/tmp/ata_uji_4p2 /data/local/tmp/uji_runtime_android_4p2 --nocapture"
-          "$ADB" shell rm -rf /data/local/tmp/ata_uji_4p2 /data/local/tmp/uji_runtime_android_4p2
+          gradle -p android :app:connectedDebugAndroidTest --no-daemon --stacktrace
