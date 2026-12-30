@@ -223,7 +223,68 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxSize(),
                         containerColor = AtaColors.Background,
                     ) { innerPadding ->
-                        if (layarPr4b == "daftar_barang" || (adalahDebug && layarPr4b == "uji_persistensi_simpan")) {
+                        var tanyaKeluarAplikasi by remember { mutableStateOf(false) }
+
+                        if (tanyaKeluarAplikasi) {
+                            androidx.compose.material3.AlertDialog(
+                                onDismissRequest = { tanyaKeluarAplikasi = false },
+                                containerColor = AtaColors.White,
+                                title = {
+                                    Text(
+                                        text = "Keluar dari Ata Kasir?",
+                                        color = AtaColors.Ink,
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                },
+                                text = {
+                                    Text(
+                                        text = "Apakah Anda yakin ingin menutup aplikasi?",
+                                        color = AtaColors.Muted,
+                                        fontSize = 14.sp,
+                                    )
+                                },
+                                confirmButton = {
+                                    Button(
+                                        onClick = {
+                                            tanyaKeluarAplikasi = false
+                                            finish()
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = AtaColors.Charcoal),
+                                    ) {
+                                        Text("Keluar")
+                                    }
+                                },
+                                dismissButton = {
+                                    androidx.compose.material3.TextButton(
+                                        onClick = { tanyaKeluarAplikasi = false },
+                                    ) {
+                                        Text("Batal", color = AtaColors.Ink)
+                                    }
+                                },
+                            )
+                        }
+
+                        if (adalahDebug && layarPr4b == "layar_awal") {
+                            LayarPilihanAwal(
+                                versiCore = versi,
+                                onPilihModeToko = {
+                                    layarPr4b = null
+                                    viewModel.pilihModeToko()
+                                },
+                                onPilihModeContoh = {
+                                    layarPr4b = null
+                                    viewModel.pilihModeContoh()
+                                },
+                                modifier = Modifier.padding(innerPadding),
+                            )
+                        } else if (layarPr4b == "daftar_barang" || (adalahDebug && layarPr4b == "uji_persistensi_simpan")) {
+                            BackHandler {
+                                pesanGagalPr4b = null
+                                pesanSuksesPr4b = null
+                                layarPr4b = null
+                            }
                             Surface(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -288,6 +349,11 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         } else if (layarPr4b == "jual_satuan" || (adalahDebug && layarPr4b == "pesan_gagal")) {
+                            BackHandler {
+                                pesanGagalPr4b = null
+                                pesanSuksesPr4b = null
+                                layarPr4b = "daftar_barang"
+                            }
                             val pesanErrorTampil = if (layarPr4b == "pesan_gagal" && adalahDebug) {
                                 PengaturBarangSatuan.terjemahkanErrorSatuan(
                                     "isi satuan 'Karung 25kg' berubah dari 25000 menjadi 20000 milli",
@@ -433,18 +499,89 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             }
+                        } else if (adalahDebug && layarPr4b == "uji_tombol_cepat") {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(innerPadding),
+                                color = AtaColors.Background,
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Text(
+                                        text = "Tombol Cepat Barang (Pratinjau Debug)",
+                                        color = AtaColors.Ink,
+                                        fontSize = 20.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    Text(
+                                        text = "Nama dan ukuran barang (seperti Air Mineral 600ml) tampil utuh dan bisa digeser ke samping di layar sempit. Pratinjau ini hanya aktif di build debug.",
+                                        color = AtaColors.Muted,
+                                        fontSize = 13.sp,
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(AtaColors.SurfaceSubtle, RoundedCornerShape(12.dp))
+                                            .padding(10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        ChipBarangCepat(
+                                            namaBarang = "Air Mineral 600ml (Contoh)",
+                                            hargaRp = 4_000L,
+                                            aktif = true,
+                                            onKlik = {},
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(AtaColors.SurfaceSubtle, RoundedCornerShape(12.dp))
+                                            .padding(10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        ChipBarangCepat(
+                                            namaBarang = "Beras Premium 1kg (Contoh)",
+                                            hargaRp = 16_000L,
+                                            aktif = true,
+                                            onKlik = {},
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(AtaColors.SurfaceSubtle, RoundedCornerShape(12.dp))
+                                            .padding(10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        ChipBarangCepat(
+                                            namaBarang = "Gula Pasir 1kg (Contoh)",
+                                            hargaRp = 18_000L,
+                                            aktif = true,
+                                            onKlik = {},
+                                        )
+                                    }
+                                }
+                            }
                         } else when (val s = uiState) {
                             UiKasirState.Memuat -> LayarMemuat(
                                 versiCore = versi,
                                 modifier = Modifier.padding(innerPadding),
                             )
 
-                            UiKasirState.PilihanAwal -> LayarPilihanAwal(
-                                versiCore = versi,
-                                onPilihModeToko = { viewModel.pilihModeToko() },
-                                onPilihModeContoh = { viewModel.pilihModeContoh() },
-                                modifier = Modifier.padding(innerPadding),
-                            )
+                            UiKasirState.PilihanAwal -> {
+                                BackHandler { tanyaKeluarAplikasi = true }
+                                LayarPilihanAwal(
+                                    versiCore = versi,
+                                    onPilihModeToko = { viewModel.pilihModeToko() },
+                                    onPilihModeContoh = { viewModel.pilihModeContoh() },
+                                    modifier = Modifier.padding(innerPadding),
+                                )
+                            }
 
                             is UiKasirState.DaftarPerangkat -> {
                                 BackHandler(enabled = !s.sedangMendaftar) {

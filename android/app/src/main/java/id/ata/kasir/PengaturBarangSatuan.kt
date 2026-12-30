@@ -36,6 +36,8 @@ object PengaturBarangSatuan {
             "pesan_gagal",
             "uji_persistensi_simpan",
             "uji_keranjang_hapus",
+            "layar_awal",
+            "uji_tombol_cepat",
             -> namaLayarIntent
             else -> null
         }

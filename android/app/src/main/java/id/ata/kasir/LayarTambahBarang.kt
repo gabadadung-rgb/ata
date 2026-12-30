@@ -1,5 +1,6 @@
 package id.ata.kasir
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -14,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -22,6 +24,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -58,10 +61,11 @@ data class BarangLatihan(
 )
 
 /**
- * Layar Tambah Barang & Satuan (PR-4b, bahasa awam).
+ * Layar Tambah Barang & Satuan (PR-4f, bahasa awam).
  *
- * Hanya tersedia di Mode Latihan APK debug agar bisa dicoba di HP tanpa server.
- * Tidak memiliki kolom harga beli/harga setor.
+ * Seluruh isian selalu dimulai KOSONG agar barang baru tidak pernah
+ * tercampur atau tersimpan ke barang contoh seperti Gula Pasir.
+ * Tombol Back dan Tutup meminta konfirmasi jika masih ada isian yang belum disimpan.
  */
 @Composable
 fun LayarTambahBarang(
@@ -71,36 +75,87 @@ fun LayarTambahBarang(
     pesanGagal: String? = null,
     pesanSukses: String? = null,
 ) {
-    var nama by remember { mutableStateOf("Gula Pasir") }
-    var kode by remember { mutableStateOf("GULA-01") }
-    var rakUtama by remember { mutableStateOf("Rak A1") }
-    var rakCadangan by remember { mutableStateOf("Gudang B1") }
+    var nama by remember { mutableStateOf("") }
+    var kode by remember { mutableStateOf("") }
+    var rakUtama by remember { mutableStateOf("") }
+    var rakCadangan by remember { mutableStateOf("") }
     var titipan by remember { mutableStateOf(false) }
     var pantauExp by remember { mutableStateOf(true) }
     var pengingatHari by remember { mutableStateOf("30") }
 
+    // Satuan dasar selalu diisi pengguna dari awal (tidak ada Gula/Kg bawaan).
+    var namaDasar by remember { mutableStateOf("") }
+    var hargaDasar by remember { mutableStateOf("") }
+    var pecahanDasar by remember { mutableStateOf(false) }
+
     var namaSatuanBaru by remember { mutableStateOf("") }
-    var isiSatuanBaru by remember { mutableStateOf("6") }
+    var isiSatuanBaru by remember { mutableStateOf("") }
     var hargaSatuanBaru by remember { mutableStateOf("") }
     var pecahanBaru by remember { mutableStateOf(false) }
     var pesanError by remember { mutableStateOf<String?>(null) }
+    var tanyaBuangIsian by remember { mutableStateOf(false) }
 
-    val daftarSatuan = remember {
-        mutableStateListOf(
-            SatuanLatihan(
-                nama = "Kg",
-                isiDasar = 1L,
-                hargaJualRp = 18_000L,
-                adalahDasar = true,
-                bolehPecahan = true,
-            ),
-            SatuanLatihan(
-                nama = "Karung 25kg",
-                isiDasar = 25L,
-                hargaJualRp = 440_000L,
-                adalahDasar = false,
-                bolehPecahan = false,
-            ),
+    val satuanTambahan = remember { mutableStateListOf<SatuanLatihan>() }
+
+    val adaIsianBelumDisimpan = nama.isNotBlank() ||
+        kode.isNotBlank() ||
+        rakUtama.isNotBlank() ||
+        rakCadangan.isNotBlank() ||
+        namaDasar.isNotBlank() ||
+        hargaDasar.isNotBlank() ||
+        namaSatuanBaru.isNotBlank() ||
+        isiSatuanBaru.isNotBlank() ||
+        hargaSatuanBaru.isNotBlank() ||
+        satuanTambahan.isNotEmpty()
+
+    val mintaKembali = {
+        if (adaIsianBelumDisimpan && !sedangSimpan) {
+            tanyaBuangIsian = true
+        } else {
+            onKembali()
+        }
+    }
+
+    BackHandler(enabled = !sedangSimpan) {
+        mintaKembali()
+    }
+
+    if (tanyaBuangIsian) {
+        AlertDialog(
+            onDismissRequest = { tanyaBuangIsian = false },
+            containerColor = AtaColors.White,
+            title = {
+                Text(
+                    text = "Isian Belum Disimpan",
+                    color = AtaColors.Ink,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            },
+            text = {
+                Text(
+                    text = "Jika keluar sekarang, data barang yang sudah Anda ketik akan hilang. Tetap keluar?",
+                    color = AtaColors.Muted,
+                    fontSize = 14.sp,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        tanyaBuangIsian = false
+                        onKembali()
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = AtaColors.ErrorText),
+                ) {
+                    Text("Keluar Tanpa Simpan")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { tanyaBuangIsian = false }) {
+                    Text("Tetap di Sini", color = AtaColors.Ink)
+                }
+            },
         )
     }
 
@@ -124,7 +179,8 @@ fun LayarTambahBarang(
                 fontWeight = FontWeight.Bold,
             )
             OutlinedButton(
-                onClick = onKembali,
+                onClick = mintaKembali,
+                enabled = !sedangSimpan,
                 shape = RoundedCornerShape(10.dp),
                 border = BorderStroke(1.dp, AtaColors.BorderStrong),
             ) {
@@ -133,7 +189,7 @@ fun LayarTambahBarang(
         }
 
         Text(
-            text = "Mode latihan lokal — data belum dikirim ke server.",
+            text = "Mode latihan lokal — form dimulai kosong agar barang baru tidak tercampur.",
             color = AtaColors.Muted,
             fontSize = 12.sp,
         )
@@ -152,6 +208,7 @@ fun LayarTambahBarang(
                     value = nama,
                     onValueChange = { nama = it },
                     label = { Text("Nama barang") },
+                    placeholder = { Text("Mis. Kapal Api Special Mix") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -159,6 +216,7 @@ fun LayarTambahBarang(
                     value = kode,
                     onValueChange = { kode = it },
                     label = { Text("Kode barang (SKU)") },
+                    placeholder = { Text("Mis. KAPAL-01") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -217,10 +275,84 @@ fun LayarTambahBarang(
         ) {
             Column(
                 modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("Satuan Dasar (Wajib)", fontWeight = FontWeight.SemiBold, color = AtaColors.Ink)
+                Text(
+                    text = "Satuan terkecil untuk menghitung stok, misalnya: Sachet, Pcs, Butir, Botol, atau Kg.",
+                    color = AtaColors.Muted,
+                    fontSize = 12.sp,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = namaDasar,
+                        onValueChange = { namaDasar = it },
+                        label = { Text("Nama satuan dasar") },
+                        placeholder = { Text("Mis. Sachet") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = hargaDasar,
+                        onValueChange = { hargaDasar = it.filter(Char::isDigit) },
+                        label = { Text("Harga jual (Rp)") },
+                        placeholder = { Text("Mis. 2000") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(AtaColors.SurfaceSubtle, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp),
+                    ) {
+                        Text(
+                            text = "Boleh pecahan / berat / nominal?",
+                            color = AtaColors.Ink,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            text = if (pecahanDasar) {
+                                "Aktif: bisa ditimbang atau beli per rupiah (mis. 0,25 kg / Rp 5.000)."
+                            } else {
+                                "Nonaktif: hanya dijual utuh (mis. 1 sachet, 2 botol)."
+                            },
+                            color = AtaColors.Muted,
+                            fontSize = 11.sp,
+                        )
+                    }
+                    Switch(
+                        checked = pecahanDasar,
+                        onCheckedChange = { pecahanDasar = it },
+                    )
+                }
+            }
+        }
+
+        Card(
+            colors = CardDefaults.cardColors(containerColor = AtaColors.White),
+            border = BorderStroke(1.dp, AtaColors.Border),
+            shape = RoundedCornerShape(12.dp),
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("Satuan Jual", fontWeight = FontWeight.SemiBold, color = AtaColors.Ink)
-                daftarSatuan.forEachIndexed { idx, s ->
+                Text("Satuan Lain (Opsional)", fontWeight = FontWeight.SemiBold, color = AtaColors.Ink)
+                for ((idx, s) in satuanTambahan.withIndex()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -231,7 +363,7 @@ fun LayarTambahBarang(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (s.adalahDasar) "${s.nama} (Satuan Dasar)" else "${s.nama} (isi ${s.isiDasar})",
+                                text = "${s.nama} (isi ${s.isiDasar})",
                                 fontWeight = FontWeight.Medium,
                                 color = AtaColors.Ink,
                             )
@@ -241,30 +373,21 @@ fun LayarTambahBarang(
                                 fontSize = 12.sp,
                             )
                         }
-                        if (!s.adalahDasar) {
-                            OutlinedButton(
-                                onClick = { daftarSatuan.removeAt(idx) },
-                                shape = RoundedCornerShape(8.dp),
-                            ) {
-                                Text("Hapus", color = AtaColors.ErrorText, fontSize = 12.sp)
-                            }
-                        } else {
-                            Switch(
-                                checked = s.bolehPecahan,
-                                onCheckedChange = { baru ->
-                                    daftarSatuan[idx] = s.copy(bolehPecahan = baru)
-                                },
-                            )
+                        OutlinedButton(
+                            onClick = { satuanTambahan.removeAt(idx) },
+                            shape = RoundedCornerShape(8.dp),
+                        ) {
+                            Text("Hapus", color = AtaColors.ErrorText, fontSize = 12.sp)
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(4.dp))
-                Text("Tambah ukuran dus / satuan lain", fontSize = 13.sp, color = AtaColors.Muted)
+                Spacer(modifier = Modifier.height(2.dp))
+                Text("Tambah kemasan lain (renceng, pak, dus, karung, dll.)", fontSize = 12.sp, color = AtaColors.Muted)
                 OutlinedTextField(
                     value = namaSatuanBaru,
                     onValueChange = { namaSatuanBaru = it },
-                    label = { Text("Nama satuan (mis. Dus 12)") },
+                    label = { Text("Nama satuan (mis. Renceng / Dus 12)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -275,7 +398,8 @@ fun LayarTambahBarang(
                     OutlinedTextField(
                         value = isiSatuanBaru,
                         onValueChange = { isiSatuanBaru = it.filter(Char::isDigit) },
-                        label = { Text("Isi per satuan") },
+                        label = { Text("Isi satuan dasar") },
+                        placeholder = { Text("Mis. 10") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.weight(1f),
@@ -284,6 +408,7 @@ fun LayarTambahBarang(
                         value = hargaSatuanBaru,
                         onValueChange = { hargaSatuanBaru = it.filter(Char::isDigit) },
                         label = { Text("Harga jual (Rp)") },
+                        placeholder = { Text("Mis. 18000") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.weight(1f),
@@ -304,10 +429,10 @@ fun LayarTambahBarang(
                         val harga = hargaSatuanBaru.toLongOrNull() ?: 0L
                         when {
                             n.isEmpty() -> pesanError = "Nama satuan belum diisi."
-                            isi <= 0L -> pesanError = "Isi per satuan harus lebih dari 0."
+                            isi <= 0L -> pesanError = "Isi satuan dasar harus lebih dari 0."
                             harga <= 0L -> pesanError = "Harga jual harus lebih dari Rp 0."
                             else -> {
-                                daftarSatuan.add(
+                                satuanTambahan.add(
                                     SatuanLatihan(
                                         nama = n,
                                         isiDasar = isi,
@@ -317,6 +442,7 @@ fun LayarTambahBarang(
                                     ),
                                 )
                                 namaSatuanBaru = ""
+                                isiSatuanBaru = ""
                                 hargaSatuanBaru = ""
                                 pecahanBaru = false
                                 pesanError = null
@@ -343,23 +469,37 @@ fun LayarTambahBarang(
             onClick = {
                 val n = nama.trim()
                 val k = kode.trim()
+                val nDasar = namaDasar.trim()
+                val hDasar = hargaDasar.toLongOrNull() ?: 0L
                 val hari = pengingatHari.toIntOrNull() ?: 30
-                val gabungan = "$n $k $rakUtama $rakCadangan".lowercase()
+                val gabungan = "$n $k $rakUtama $rakCadangan $nDasar".lowercase()
                 when {
                     n.isEmpty() || k.isEmpty() -> {
                         pesanError = "Nama barang dan kode barang wajib diisi."
                     }
+                    nDasar.isEmpty() || hDasar <= 0L -> {
+                        pesanError = "Nama dan harga satuan dasar wajib diisi (lebih dari Rp 0)."
+                    }
                     gabungan.contains("harga_beli") || gabungan.contains("harga_setor") -> {
                         pesanError = "Tidak boleh memasukkan harga beli atau harga setor di sini."
-                    }
-                    daftarSatuan.count { it.adalahDasar } != 1 -> {
-                        pesanError = "Harus ada tepat satu satuan dasar."
                     }
                     hari < 0 || hari > 3650 -> {
                         pesanError = "Pengingat kedaluwarsa harus antara 0 sampai 3650 hari."
                     }
                     else -> {
                         pesanError = null
+                        val semuaSatuan = buildList {
+                            add(
+                                SatuanLatihan(
+                                    nama = nDasar,
+                                    isiDasar = 1L,
+                                    hargaJualRp = hDasar,
+                                    adalahDasar = true,
+                                    bolehPecahan = pecahanDasar,
+                                ),
+                            )
+                            addAll(satuanTambahan)
+                        }
                         onLanjutJual(
                             BarangLatihan(
                                 nama = n,
@@ -369,7 +509,7 @@ fun LayarTambahBarang(
                                 barangTitipan = titipan,
                                 pantauKedaluwarsa = pantauExp,
                                 pengingatHari = hari,
-                                satuanList = daftarSatuan.toList(),
+                                satuanList = semuaSatuan,
                             ),
                         )
                     }
@@ -377,7 +517,9 @@ fun LayarTambahBarang(
             },
             shape = RoundedCornerShape(10.dp),
             colors = ButtonDefaults.buttonColors(containerColor = AtaColors.Accent),
-            modifier = Modifier.fillMaxWidth().height(48.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
         ) {
             Text(if (sedangSimpan) "Menyimpan..." else "Simpan & Coba Jual")
         }

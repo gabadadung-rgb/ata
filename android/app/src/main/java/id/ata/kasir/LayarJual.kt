@@ -670,36 +670,52 @@ private fun BilahPencarianTerpadu(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 state.search.items.take(8).forEach { item ->
-                    val hargaTeks = item.price?.let { "Rp ${formatAngkaRibuan(it)}" } ?: "-"
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(AtaColors.White)
-                            .border(BorderStroke(1.dp, AtaColors.Border), RoundedCornerShape(999.dp))
-                            .clickable(enabled = !sibuk && item.price != null) {
-                                onTambahProduk(item.productId)
-                            }
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = item.name.substringBefore(" (").take(14),
-                            color = AtaColors.Ink,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Text(
-                            text = hargaTeks,
-                            color = AtaColors.AccentText,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            style = TextStyle(fontFeatureSettings = "tnum"),
-                        )
-                    }
+                    ChipBarangCepat(
+                        namaBarang = item.name,
+                        hargaRp = item.price,
+                        aktif = !sibuk && item.price != null,
+                        onKlik = { onTambahProduk(item.productId) },
+                    )
                 }
             }
         }
+    }
+}
+
+/** Tombol cepat barang pada layar kasir tanpa memotong ukuran barang (mis. Air Mineral 600ml). */
+@Composable
+internal fun ChipBarangCepat(
+    namaBarang: String,
+    hargaRp: Long?,
+    aktif: Boolean,
+    onKlik: () -> Unit,
+) {
+    val hargaTeks = hargaRp?.let { "Rp ${formatAngkaRibuan(it)}" } ?: "-"
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(AtaColors.White)
+            .border(BorderStroke(1.dp, AtaColors.Border), RoundedCornerShape(999.dp))
+            .clickable(enabled = aktif, onClick = onKlik)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = namaBarang.substringBefore(" ("),
+            color = AtaColors.Ink,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            softWrap = false,
+        )
+        Text(
+            text = hargaTeks,
+            color = AtaColors.AccentText,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+            softWrap = false,
+        )
     }
 }
 
@@ -1203,7 +1219,7 @@ private fun BarisHasilCari(
                 color = AtaColors.Ink,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
-                maxLines = 1,
+                maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
             val teksHarga = item.price?.let { "Rp ${formatAngkaRibuan(it)}" } ?: "Belum ada harga"

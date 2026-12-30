@@ -727,3 +727,150 @@ fn tahan_lanjut_segar_karung_dan_nominal_serta_tolak_satuan_berubah() {
     assert_eq!(bayar.total, 465_000);
     assert_eq!(bayar.change_due, 5_000);
 }
+
+#[test]
+fn simpan_barang_kedua_kapal_api_tidak_mengubah_gula_pertama() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("uji_dua_barang.db");
+    let mut db = siapkan_db(&db_path).expect("siapkan db");
+
+    // Simpan barang pertama: Gula Pasir (Kg + Karung 25kg).
+    simpan_barang_baru(
+        &mut db,
+        &InputSimpanBarangBaru {
+            command_id: id(120),
+            actor_user_id: id(10),
+            occurred_at_ms: 1_700_000_010_000,
+            business_date: 20261230,
+            catalog_version: 1,
+            body: ProductCreateBody {
+                product_id: id(121).to_vec(),
+                sku: "GULA-01".to_owned(),
+                name: "Gula Pasir".to_owned(),
+                active: true,
+                barcodes: vec![],
+                ownership_kind: "milik_sendiri".to_owned(),
+                primary_location: "Rak A1".to_owned(),
+                backup_location: String::new(),
+                track_expiry: false,
+                expiry_alert_days: Some(30),
+                max_shrink_bps: None,
+                min_stock_milli: 0,
+                units: vec![
+                    ProductUnitDraft {
+                        unit_id: id(122).to_vec(),
+                        unit_name: "Kg".to_owned(),
+                        conversion_milli: 1_000,
+                        barcode: None,
+                        sell_price_rp: Some(18_000),
+                        is_base: true,
+                        active: true,
+                        allow_fraction: true,
+                    },
+                    ProductUnitDraft {
+                        unit_id: id(123).to_vec(),
+                        unit_name: "Karung 25kg".to_owned(),
+                        conversion_milli: 25_000,
+                        barcode: None,
+                        sell_price_rp: Some(440_000),
+                        is_base: false,
+                        active: true,
+                        allow_fraction: false,
+                    },
+                ],
+            },
+        },
+    )
+    .expect("simpan gula pasir");
+
+    // Simpan barang kedua: Kapal Api (Sachet dasar + Renceng isi 10).
+    simpan_barang_baru(
+        &mut db,
+        &InputSimpanBarangBaru {
+            command_id: id(124),
+            actor_user_id: id(10),
+            occurred_at_ms: 1_700_000_011_000,
+            business_date: 20261230,
+            catalog_version: 1,
+            body: ProductCreateBody {
+                product_id: id(125).to_vec(),
+                sku: "KAPAL-01".to_owned(),
+                name: "Kapal Api".to_owned(),
+                active: true,
+                barcodes: vec![],
+                ownership_kind: "milik_sendiri".to_owned(),
+                primary_location: "Rak B2".to_owned(),
+                backup_location: String::new(),
+                track_expiry: false,
+                expiry_alert_days: Some(30),
+                max_shrink_bps: None,
+                min_stock_milli: 0,
+                units: vec![
+                    ProductUnitDraft {
+                        unit_id: id(126).to_vec(),
+                        unit_name: "Sachet".to_owned(),
+                        conversion_milli: 1_000,
+                        barcode: None,
+                        sell_price_rp: Some(2_000),
+                        is_base: true,
+                        active: true,
+                        allow_fraction: false,
+                    },
+                    ProductUnitDraft {
+                        unit_id: id(127).to_vec(),
+                        unit_name: "Renceng".to_owned(),
+                        conversion_milli: 10_000,
+                        barcode: None,
+                        sell_price_rp: Some(18_000),
+                        is_base: false,
+                        active: true,
+                        allow_fraction: false,
+                    },
+                ],
+            },
+        },
+    )
+    .expect("simpan kapal api");
+
+    // Pastikan Gula Pasir tidak berubah sama sekali (tetap 2 satuan: Kg & Karung 25kg).
+    let nama_gula: String = db
+        .conn()
+        .query_row("SELECT name FROM product WHERE sku = 'GULA-01'", [], |r| {
+            r.get(0)
+        })
+        .expect("gula tetap ada");
+    assert_eq!(nama_gula, "Gula Pasir");
+    let mut stmt_gula = db
+        .conn()
+        .prepare(
+            "SELECT unit_name FROM product_unit WHERE product_id = ?1 ORDER BY conversion_milli ASC",
+        )
+        .expect("prepare gula units");
+    let satuan_gula: Vec<String> = stmt_gula
+        .query_map([&id(121)[..]], |r| r.get(0))
+        .expect("query gula units")
+        .map(|r| r.expect("row gula"))
+        .collect();
+    assert_eq!(satuan_gula, vec!["Kg", "Karung 25kg"]);
+
+    // Pastikan Kapal Api tersimpan terpisah dengan 2 satuannya sendiri (Sachet & Renceng).
+    let nama_kapal: String = db
+        .conn()
+        .query_row("SELECT name FROM product WHERE sku = 'KAPAL-01'", [], |r| {
+            r.get(0)
+        })
+        .expect("kapal api tersimpan terpisah");
+    assert_eq!(nama_kapal, "Kapal Api");
+    let mut stmt_kapal = db
+        .conn()
+        .prepare(
+            "SELECT unit_name FROM product_unit WHERE product_id = ?1 ORDER BY conversion_milli ASC",
+        )
+        .expect("prepare kapal units");
+    let satuan_kapal: Vec<String> = stmt_kapal
+        .query_map([&id(125)[..]], |r| r.get(0))
+        .expect("query kapal units")
+        .map(|r| r.expect("row kapal"))
+        .collect();
+    assert_eq!(satuan_kapal, vec!["Sachet", "Renceng"]);
+}
