@@ -3,7 +3,7 @@
 
 use crate::proto_api::{decode_hex, encode_hex};
 use aws_lc_rs::rand as aws_rand;
-use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
+use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -209,12 +209,15 @@ pub fn pesan_bukti_kunci(
     ata_core::pendaftaran::pesan_bukti_kunci(tenant_id.as_bytes(), code_hash, public_key)
 }
 
-/// Memverifikasi tanda tangan Ed25519 bukti kepemilikan kunci publik saat pendaftaran.
+/// Memverifikasi tanda tangan Ed25519 bukti kepemilikan kunci publik saat pendaftaran
+/// memakai `verify_strict` (menolak tanda tangan non-kanonis & kunci titik identitas/orde kecil).
 pub fn verifikasi_bukti_kunci(masuk: &DaftarPerangkatMasuk) -> Result<(), String> {
     let pesan = pesan_bukti_kunci(masuk.tenant_id, &masuk.code_hash, &masuk.public_key);
-    let kunci = UnparsedPublicKey::new(&ED25519, &masuk.public_key);
+    let kunci = VerifyingKey::from_bytes(&masuk.public_key)
+        .map_err(|_| "kunci publik Ed25519 tidak valid".to_owned())?;
+    let sig = Signature::from_bytes(&masuk.proof_signature);
     kunci
-        .verify(&pesan, &masuk.proof_signature)
+        .verify_strict(&pesan, &sig)
         .map_err(|_| "tanda tangan bukti kepemilikan kunci Ed25519 tidak valid".to_owned())
 }
 

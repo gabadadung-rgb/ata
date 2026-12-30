@@ -93,3 +93,75 @@ fn aws_lc_rs_laporan_kunci_publik_lemah_dan_non_kanonis() {
         if h_yp.is_ok() { "DITERIMA" } else { "DITOLAK" }
     );
 }
+
+#[test]
+fn enroll_dan_downlink_menolak_kunci_identitas_dan_menerima_tanda_tangan_sah() {
+    use ata_core::sinkron_turun::PemverifikasiTandaTangan;
+    use ata_server::downlink::VerifierEd25519Map;
+    use ata_server::enroll::{DaftarPerangkatMasuk, pesan_bukti_kunci, verifikasi_bukti_kunci};
+    use uuid::Uuid;
+
+    let tenant_id = Uuid::now_v7();
+    let key_id = Uuid::now_v7();
+    let code_hash = [0xAAu8; 32];
+    let pesan_hash = [0xBBu8; 32];
+
+    // Kunci lemah / non-kanonis yang wajib ditolak kedua jalur.
+    let mut pk_identitas = [0u8; 32];
+    pk_identitas[0] = 0x01;
+    let mut sig_trivial = [0u8; 64];
+    sig_trivial[0] = 0x01;
+
+    let pk_nol = [0u8; 32];
+    let sig_nol = [0u8; 64];
+
+    let mut pk_y_p = [0xFFu8; 32];
+    pk_y_p[0] = 0xED;
+    pk_y_p[31] = 0x7F;
+
+    for (nama, pk, sig) in [
+        ("identitas", pk_identitas, sig_trivial),
+        ("nol", pk_nol, sig_nol),
+        ("y_sama_dengan_p", pk_y_p, sig_trivial),
+    ] {
+        let masuk = DaftarPerangkatMasuk {
+            tenant_id,
+            code_hash,
+            public_key: pk,
+            proof_signature: sig,
+        };
+        assert!(
+            verifikasi_bukti_kunci(&masuk).is_err(),
+            "enroll wajib menolak kunci lemah: {nama}"
+        );
+
+        let mut map = VerifierEd25519Map::baru();
+        map.tambah_kunci(key_id, pk);
+        assert!(
+            !map.verifikasi_ed25519(key_id.as_bytes(), &pesan_hash, &sig),
+            "downlink wajib menolak kunci lemah: {nama}"
+        );
+    }
+
+    // Tanda tangan sah kanonis wajib tetap diterima di kedua jalur.
+    let kp = Ed25519KeyPair::from_seed_unchecked(&[0x55u8; 32]).unwrap();
+    let mut pk_sah = [0u8; 32];
+    pk_sah.copy_from_slice(kp.public_key().as_ref());
+
+    let pesan_enroll = pesan_bukti_kunci(tenant_id, &code_hash, &pk_sah);
+    let mut sig_enroll = [0u8; 64];
+    sig_enroll.copy_from_slice(kp.sign(&pesan_enroll).as_ref());
+    let masuk_sah = DaftarPerangkatMasuk {
+        tenant_id,
+        code_hash,
+        public_key: pk_sah,
+        proof_signature: sig_enroll,
+    };
+    assert!(verifikasi_bukti_kunci(&masuk_sah).is_ok());
+
+    let mut sig_downlink = [0u8; 64];
+    sig_downlink.copy_from_slice(kp.sign(&pesan_hash).as_ref());
+    let mut map_sah = VerifierEd25519Map::baru();
+    map_sah.tambah_kunci(key_id, pk_sah);
+    assert!(map_sah.verifikasi_ed25519(key_id.as_bytes(), &pesan_hash, &sig_downlink));
+}

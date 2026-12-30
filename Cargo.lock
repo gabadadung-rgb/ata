@@ -199,6 +199,7 @@ dependencies = [
  "axum-server",
  "blake3",
  "deadpool-postgres",
+ "ed25519-dalek",
  "prost",
  "qrcode",
  "rcgen",
