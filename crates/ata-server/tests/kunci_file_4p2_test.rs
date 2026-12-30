@@ -8,7 +8,7 @@ use std::fs;
 
 use ata_core::enkripsi_offline::{
     ALG_SUITE_X25519_MLKEM768_AES256GCM, ALG_SUITE_X25519_MLKEM768_CHACHA20POLY1305, KonteksAad,
-    KunciPrivatServer, dekripsi_nominal_rupiah, enkripsi_nominal_rupiah,
+    KunciPrivatServer, dekripsi_nominal_rupiah, enkripsi_nominal_rupiah_terverifikasi,
 };
 use ata_core::sinkron_turun::proto::downlink_change::Entity;
 use ata_server::downlink::{
@@ -43,7 +43,8 @@ fn simpan_dan_muat_seed_ed25519_dan_kunci_privat_0600() {
     assert_eq!(dimuat.len(), 2);
     assert_eq!(dimuat[0].kunci_publik(), pub1);
 
-    // Pastikan kunci hasil muat dapat mendekripsi amplop.
+    // Pastikan kunci hasil muat dapat mendekripsi amplop terverifikasi.
+    let tenant_id = Uuid::from_bytes([1u8; 16]);
     let aad = KonteksAad {
         tenant_id: [1u8; 16],
         device_id: [2u8; 16],
@@ -52,8 +53,21 @@ fn simpan_dan_muat_seed_ed25519_dan_kunci_privat_0600() {
         line_no: 1,
         product_id: [4u8; 16],
     };
-    let amplop =
-        enkripsi_nominal_rupiah(&pub1, ALG_SUITE_X25519_MLKEM768_AES256GCM, &aad, 50_000).unwrap();
+    let (bertanda, verif_pk) = tandatangani_kunci_publik_ed25519(
+        tenant_id,
+        ALG_SUITE_X25519_MLKEM768_AES256GCM,
+        pub1,
+        &seed,
+    )
+    .unwrap();
+    let amplop = enkripsi_nominal_rupiah_terverifikasi(
+        &bertanda,
+        &verif_pk,
+        ALG_SUITE_X25519_MLKEM768_AES256GCM,
+        &aad,
+        50_000,
+    )
+    .unwrap();
     assert_eq!(
         dekripsi_nominal_rupiah(&dimuat[0], &amplop, &aad),
         Ok(50_000)

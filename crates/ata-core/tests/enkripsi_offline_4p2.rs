@@ -8,10 +8,30 @@
 
 use ata_core::enkripsi_offline::{
     ALG_SUITE_X25519_MLKEM768_AES256GCM, ALG_SUITE_X25519_MLKEM768_CHACHA20POLY1305, ErrorEnkripsi,
-    KonteksAad, KunciPrivatServer, KunciPublikServerBertanda, RotasiKunciServer, SesiPemilik,
-    dekripsi_nominal_rupiah, enkripsi_nominal_rupiah, enkripsi_nominal_rupiah_terverifikasi,
+    KonteksAad, KunciPrivatServer, KunciPublikServer, KunciPublikServerBertanda, RotasiKunciServer,
+    SesiPemilik, dekripsi_nominal_rupiah, enkripsi_nominal_rupiah_terverifikasi,
 };
 use ed25519_dalek::{Signer, SigningKey};
+
+fn tandatangani_kunci_uji(
+    tenant_id: [u8; 16],
+    alg_suite: u32,
+    pub_k: &KunciPublikServer,
+) -> (KunciPublikServerBertanda, [u8; 32]) {
+    let signing_key = SigningKey::from_bytes(&[77u8; 32]);
+    let verifying_bytes = signing_key.verifying_key().to_bytes();
+    let payload = KunciPublikServerBertanda::payload_tanda_tangan(&tenant_id, alg_suite, pub_k);
+    let sig = signing_key.sign(&payload).to_bytes();
+    (
+        KunciPublikServerBertanda {
+            tenant_id,
+            alg_suite,
+            kunci_publik: pub_k.clone(),
+            tanda_tangan_ed25519: sig,
+        },
+        verifying_bytes,
+    )
+}
 
 fn contoh_aad(enc_key_id: [u8; 16]) -> KonteksAad {
     KonteksAad {
@@ -34,8 +54,11 @@ fn roundtrip_aes256gcm_dan_chacha20poly1305() {
         ALG_SUITE_X25519_MLKEM768_AES256GCM,
         ALG_SUITE_X25519_MLKEM768_CHACHA20POLY1305,
     ] {
+        let (bertanda, vk) = tandatangani_kunci_uji(aad.tenant_id, suite, &pub_k);
         for nominal in [0_i64, 5_000, 125_500, 999_999_999] {
-            let amplop = enkripsi_nominal_rupiah(&pub_k, suite, &aad, nominal).unwrap();
+            let amplop =
+                enkripsi_nominal_rupiah_terverifikasi(&bertanda, &vk, suite, &aad, nominal)
+                    .unwrap();
             let hasil = dekripsi_nominal_rupiah(&priv_k, &amplop, &aad).unwrap();
             assert_eq!(hasil, nominal);
         }
@@ -47,8 +70,10 @@ fn uji_negatif_ubah_satu_field_aad_ditolak() {
     let key_id = [10u8; 16];
     let (pub_k, priv_k) = KunciPrivatServer::buat_pasangan(key_id).unwrap();
     let aad = contoh_aad(key_id);
+    let suite = ALG_SUITE_X25519_MLKEM768_AES256GCM;
+    let (bertanda, vk) = tandatangani_kunci_uji(aad.tenant_id, suite, &pub_k);
     let amplop =
-        enkripsi_nominal_rupiah(&pub_k, ALG_SUITE_X25519_MLKEM768_AES256GCM, &aad, 42_000).unwrap();
+        enkripsi_nominal_rupiah_terverifikasi(&bertanda, &vk, suite, &aad, 42_000).unwrap();
 
     let mut aad_tenant = aad;
     aad_tenant.tenant_id[0] ^= 1;
@@ -76,13 +101,10 @@ fn uji_negatif_ubah_ciphertext_nonce_kem_ephemeral_atau_alg_suite() {
     let key_id = [11u8; 16];
     let (pub_k, priv_k) = KunciPrivatServer::buat_pasangan(key_id).unwrap();
     let aad = contoh_aad(key_id);
-    let amplop = enkripsi_nominal_rupiah(
-        &pub_k,
-        ALG_SUITE_X25519_MLKEM768_CHACHA20POLY1305,
-        &aad,
-        15_000,
-    )
-    .unwrap();
+    let suite = ALG_SUITE_X25519_MLKEM768_CHACHA20POLY1305;
+    let (bertanda, vk) = tandatangani_kunci_uji(aad.tenant_id, suite, &pub_k);
+    let amplop =
+        enkripsi_nominal_rupiah_terverifikasi(&bertanda, &vk, suite, &aad, 15_000).unwrap();
 
     let mut ct_rusak = amplop.clone();
     ct_rusak.ciphertext_and_tag[0] ^= 0x01;
@@ -126,18 +148,22 @@ fn uji_negatif_kunci_beda_alg_suite_dan_nominal_negatif() {
     let (pub_k, _priv_k) = KunciPrivatServer::buat_pasangan([20u8; 16]).unwrap();
     let (_pub_lain, priv_lain) = KunciPrivatServer::buat_pasangan([21u8; 16]).unwrap();
     let aad = contoh_aad([20u8; 16]);
+    let suite_aes = ALG_SUITE_X25519_MLKEM768_AES256GCM;
+    let (bertanda_aes, vk_aes) = tandatangani_kunci_uji(aad.tenant_id, suite_aes, &pub_k);
+    let (bertanda_99, vk_99) = tandatangani_kunci_uji(aad.tenant_id, 99, &pub_k);
 
     assert_eq!(
-        enkripsi_nominal_rupiah(&pub_k, ALG_SUITE_X25519_MLKEM768_AES256GCM, &aad, -1),
+        enkripsi_nominal_rupiah_terverifikasi(&bertanda_aes, &vk_aes, suite_aes, &aad, -1),
         Err(ErrorEnkripsi::NominalNegatif { nilai: -1 })
     );
     assert_eq!(
-        enkripsi_nominal_rupiah(&pub_k, 99, &aad, 1_000),
+        enkripsi_nominal_rupiah_terverifikasi(&bertanda_99, &vk_99, 99, &aad, 1_000),
         Err(ErrorEnkripsi::AlgSuiteTidakDikenal { alg_suite: 99 })
     );
 
     let amplop =
-        enkripsi_nominal_rupiah(&pub_k, ALG_SUITE_X25519_MLKEM768_AES256GCM, &aad, 1_000).unwrap();
+        enkripsi_nominal_rupiah_terverifikasi(&bertanda_aes, &vk_aes, suite_aes, &aad, 1_000)
+            .unwrap();
     assert_eq!(
         dekripsi_nominal_rupiah(&priv_lain, &amplop, &aad),
         Err(ErrorEnkripsi::KunciTidakCocok)
@@ -339,13 +365,11 @@ fn ekspor_muat_dan_rotasi_kunci_privat_server() {
     assert_eq!(priv_v1_dimuat.kunci_publik(), pub_v1);
 
     let aad_v1 = contoh_aad(id_v1);
-    let amplop_v1 = enkripsi_nominal_rupiah(
-        &pub_v1,
-        ALG_SUITE_X25519_MLKEM768_AES256GCM,
-        &aad_v1,
-        12_345,
-    )
-    .unwrap();
+    let suite_v1 = ALG_SUITE_X25519_MLKEM768_AES256GCM;
+    let (bertanda_v1, vk_v1) = tandatangani_kunci_uji(aad_v1.tenant_id, suite_v1, &pub_v1);
+    let amplop_v1 =
+        enkripsi_nominal_rupiah_terverifikasi(&bertanda_v1, &vk_v1, suite_v1, &aad_v1, 12_345)
+            .unwrap();
 
     let mut rotasi = RotasiKunciServer::baru(priv_v1_dimuat);
     assert_eq!(
@@ -363,13 +387,11 @@ fn ekspor_muat_dan_rotasi_kunci_privat_server() {
     );
 
     let aad_v2 = contoh_aad(id_v2);
-    let amplop_v2 = enkripsi_nominal_rupiah(
-        &pub_v2,
-        ALG_SUITE_X25519_MLKEM768_CHACHA20POLY1305,
-        &aad_v2,
-        67_890,
-    )
-    .unwrap();
+    let suite_v2 = ALG_SUITE_X25519_MLKEM768_CHACHA20POLY1305;
+    let (bertanda_v2, vk_v2) = tandatangani_kunci_uji(aad_v2.tenant_id, suite_v2, &pub_v2);
+    let amplop_v2 =
+        enkripsi_nominal_rupiah_terverifikasi(&bertanda_v2, &vk_v2, suite_v2, &aad_v2, 67_890)
+            .unwrap();
     assert_eq!(
         rotasi.dekripsi_nominal_rupiah(&amplop_v2, &aad_v2),
         Ok(67_890)

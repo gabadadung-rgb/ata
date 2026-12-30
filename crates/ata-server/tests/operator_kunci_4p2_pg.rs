@@ -16,8 +16,11 @@ use std::env;
 use std::fs;
 use std::sync::Arc;
 
-use ata_core::enkripsi_offline::{KonteksAad, dekripsi_nominal_rupiah, enkripsi_nominal_rupiah};
-use ata_server::kunci_file::muat_kunci_privat_dari_file;
+use ata_core::enkripsi_offline::{
+    KonteksAad, dekripsi_nominal_rupiah, enkripsi_nominal_rupiah_terverifikasi,
+};
+use ata_server::kunci_enkripsi::tandatangani_kunci_publik_ed25519;
+use ata_server::kunci_file::{muat_kunci_privat_dari_file, muat_seed_ed25519_dari_file};
 use ata_server::operator_kunci::{
     ParamPasang, ParamRotasi, buat_kunci_pertama_ke_file, buat_seed_ke_file,
     cek_kunci_lokal_dan_db, pasang_kunci_ke_db, rotasi_kunci_di_file_dan_db,
@@ -417,7 +420,12 @@ async fn db_gagal_setelah_file_ditulis_kunci_lama_tetap_utuh_dan_bisa_pulih() {
         line_no: 1,
         product_id: *Uuid::now_v7().as_bytes(),
     };
-    let amplop = enkripsi_nominal_rupiah(&kunci_pensiun.kunci_publik(), 1, &aad, 15_500).unwrap();
+    let seed = muat_seed_ed25519_dari_file(&seed_path).unwrap();
+    let pub_pensiun = kunci_pensiun.kunci_publik();
+    let (bertanda_pensiun, vk) =
+        tandatangani_kunci_publik_ed25519(tenant_id, 1, pub_pensiun, &seed).unwrap();
+    let amplop =
+        enkripsi_nominal_rupiah_terverifikasi(&bertanda_pensiun, &vk, 1, &aad, 15_500).unwrap();
     let nominal = dekripsi_nominal_rupiah(kunci_pensiun, &amplop, &aad).unwrap();
     assert_eq!(nominal, 15_500);
 }
