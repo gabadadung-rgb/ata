@@ -49,6 +49,7 @@ class PengaturBarangSatuanTest {
             "pesan_gagal",
             "uji_persistensi_simpan",
             "uji_keranjang_hapus",
+            "layar_awal",
             "tidak_dikenal",
         )
         for (mode in semuaModeUji) {

@@ -1203,7 +1203,7 @@ private fun BarisHasilCari(
                 color = AtaColors.Ink,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
-                maxLines = 1,
+                maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
             val teksHarga = item.price?.let { "Rp ${formatAngkaRibuan(it)}" } ?: "Belum ada harga"

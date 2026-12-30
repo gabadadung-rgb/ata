@@ -8,6 +8,8 @@ on:
       - "android/app/src/main/java/id/ata/kasir/LayarDaftarBarang.kt"
       - "android/app/src/main/java/id/ata/kasir/LayarTambahBarang.kt"
       - "android/app/src/main/java/id/ata/kasir/LayarJualSatuan.kt"
+      - "android/app/src/main/java/id/ata/kasir/LayarJual.kt"
+      - "android/app/src/main/java/id/ata/kasir/LayarPendaftaran.kt"
       - "android/app/src/main/java/id/ata/kasir/MainActivity.kt"
       - ".github/workflows/tangkapan-layar-pr4b.yml"
 
@@ -148,6 +150,11 @@ jobs:
           fi
 
           "${ADB}" install -r android/app/build/outputs/apk/debug/app-debug.apk
+
+          # 0) Layar awal bersih (gaya login).
+          "${ADB}" shell am start -W -S -n id.ata.kasir/.MainActivity --es pr4b_screen layar_awal
+          sleep 4
+          "${ADB}" exec-out screencap -p > tangkapan-layar/layar_awal_bersih.png
 
           # 1) Simpan barang nyata ke SQLCipher (ata.db Mode Latihan), lalu TUTUP PAKSA.
           "${ADB}" shell am start -W -S -n id.ata.kasir/.MainActivity --es pr4b_screen uji_persistensi_simpan

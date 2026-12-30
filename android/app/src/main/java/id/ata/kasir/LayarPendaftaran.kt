@@ -50,112 +50,129 @@ internal fun LayarPilihanAwal(
     onPilihModeContoh: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var tampilDialogDaftar by remember { mutableStateOf(false) }
+
+    if (tampilDialogDaftar) {
+        AlertDialog(
+            onDismissRequest = { tampilDialogDaftar = false },
+            containerColor = AtaColors.White,
+            title = {
+                Text(
+                    text = "Daftar Toko Baru",
+                    color = AtaColors.Ink,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            },
+            text = {
+                Text(
+                    text = "Pendaftaran toko mandiri belum tersedia di versi ini. Untuk menghubungkan HP kasir ke toko Anda, silakan minta kode QR pendaftaran dari tim Ata lalu pilih \"Hubungkan ke Toko\".",
+                    color = AtaColors.Muted,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        tampilDialogDaftar = false
+                        onPilihModeToko()
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AtaColors.Charcoal,
+                        contentColor = AtaColors.White,
+                    ),
+                ) {
+                    Text("Hubungkan dengan QR")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { tampilDialogDaftar = false }) {
+                    Text("Tutup", color = AtaColors.Ink)
+                }
+            },
+        )
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(AtaColors.Background)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+            .padding(horizontal = 24.dp, vertical = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Spacer(modifier = Modifier.weight(1f))
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Text(
-                text = "Pilih Mode Aplikasi",
+                text = "Ata Kasir",
                 color = AtaColors.Ink,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontSize = 32.sp,
+                fontWeight = FontWeight.Bold,
             )
             Text(
-                text = "Data latihan disimpan terpisah sehingga data toko asli tidak pernah tercampur.",
+                text = "Kasir rapi untuk toko Anda. Data latihan terpisah dari data toko asli.",
                 color = AtaColors.Muted,
                 fontSize = 14.sp,
                 lineHeight = 20.sp,
             )
         }
 
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            color = AtaColors.White,
-            border = BorderStroke(1.dp, AtaColors.Border),
+        Spacer(modifier = Modifier.height(36.dp))
+
+        Button(
+            onClick = onPilihModeToko,
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = AtaColors.Charcoal,
+                contentColor = AtaColors.White,
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp),
         ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    text = "Hubungkan ke Toko",
-                    color = AtaColors.Ink,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = "Hubungkan HP ini dengan memindai kode dari tim Ata.",
-                    color = AtaColors.Muted,
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp,
-                )
-                Button(
-                    onClick = onPilihModeToko,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = AtaColors.Charcoal,
-                        contentColor = AtaColors.White,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                ) {
-                    Text(
-                        text = "Hubungkan ke Toko",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
-            }
+            Text(
+                text = "Hubungkan ke Toko",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
         }
 
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            color = AtaColors.White,
-            border = BorderStroke(1.dp, AtaColors.Border),
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
+            TextButton(onClick = { tampilDialogDaftar = true }) {
+                Text(
+                    text = "Daftar",
+                    color = AtaColors.Accent,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Text(
+                text = "·",
+                color = AtaColors.SubtleText,
+                fontSize = 14.sp,
+            )
+            TextButton(onClick = onPilihModeContoh) {
                 Text(
                     text = "Mode Latihan",
-                    color = AtaColors.Ink,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = "Untuk mencoba layar kasir tanpa terhubung ke toko.",
                     color = AtaColors.Muted,
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
                 )
-                OutlinedButton(
-                    onClick = onPilihModeContoh,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, AtaColors.BorderStrong),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                ) {
-                    Text(
-                        text = "Buka Mode Latihan",
-                        color = AtaColors.Ink,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
             }
         }
 
-        Spacer(modifier = Modifier.weight(1f))
+        Spacer(modifier = Modifier.weight(1.2f))
+
         Text(
             text = "Versi aplikasi $versiCore",
             color = AtaColors.SubtleText,
