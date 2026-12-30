@@ -75,7 +75,11 @@ struct PengunduhUjiTrustAnchor {
 }
 
 impl PengunduhSinkron for PengunduhUjiTrustAnchor {
-    fn ambil_trust_anchor(&self) -> Result<Option<[u8; 32]>, ErrorUnduhJaringan> {
+    fn ambil_trust_anchor(
+        &self,
+        _tenant_id: [u8; 16],
+        _device_id: [u8; 16],
+    ) -> Result<Option<[u8; 32]>, ErrorUnduhJaringan> {
         self.panggilan_trust.fetch_add(1, Ordering::SeqCst);
         if self.mode_error {
             Err(ErrorUnduhJaringan::Sementara(

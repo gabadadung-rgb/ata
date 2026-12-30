@@ -1061,6 +1061,14 @@ pub trait FfiPengunduhSinkron: Send + Sync {
         epoch: Option<Vec<u8>>,
         cursor_token: Option<Vec<u8>>,
     ) -> Result<Vec<u8>, FfiErrorUnduhJaringan>;
+
+    /// Mengambil *trust anchor* Ed25519 (32 byte) lewat TLS (`GET /v1/devices/trust-anchor`).
+    /// Mengembalikan `Ok(None)` hanya bila server membalas `503 TRUST_ANCHOR_NOT_CONFIGURED`.
+    fn ambil_trust_anchor(
+        &self,
+        tenant_id: Vec<u8>,
+        device_id: Vec<u8>,
+    ) -> Result<Option<Vec<u8>>, FfiErrorUnduhJaringan>;
 }
 
 struct AdaptorPengunduh {
@@ -1108,6 +1116,34 @@ impl ata_core::sinkron_turun::PengunduhSinkron for AdaptorPengunduh {
                     ata_core::sinkron_turun::ErrorUnduhJaringan::UpdateRequired(pesan)
                 }
             })
+    }
+
+    fn ambil_trust_anchor(
+        &self,
+        tenant_id: [u8; 16],
+        device_id: [u8; 16],
+    ) -> Result<Option<[u8; 32]>, ata_core::sinkron_turun::ErrorUnduhJaringan> {
+        let hasil = self
+            .inner
+            .ambil_trust_anchor(tenant_id.to_vec(), device_id.to_vec())
+            .map_err(|e| match e {
+                FfiErrorUnduhJaringan::Sementara { pesan }
+                | FfiErrorUnduhJaringan::UpdateRequired { pesan }
+                | FfiErrorUnduhJaringan::ResyncRequired { pesan, .. } => {
+                    ata_core::sinkron_turun::ErrorUnduhJaringan::Sementara(pesan)
+                }
+            })?;
+        match hasil {
+            None => Ok(None),
+            Some(bytes) => {
+                let key: [u8; 32] = bytes.as_slice().try_into().map_err(|_| {
+                    ata_core::sinkron_turun::ErrorUnduhJaringan::Sementara(
+                        "panjang verify_key_ed25519 dari server wajib 32 byte".to_owned(),
+                    )
+                })?;
+                Ok(Some(key))
+            }
+        }
     }
 }
 

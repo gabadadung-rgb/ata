@@ -87,6 +87,7 @@ data class BalasanDaftarPerangkat(
     val storeCode: String,
     val deviceCode: String,
     val status: StatusPerangkat,
+    val verifyKeyEd25519: ByteArray? = null,
 )
 
 /** Kesalahan pendaftaran perangkat (`ADR-0029` & `RFC-0015`). */
@@ -145,6 +146,60 @@ class KlienSinkronHttps internal constructor(
         baseUrlBersih = validasiBaseUrlHttps(baseUrl)
     }
 
+    /**
+     * Mengambil *trust anchor* Ed25519 (32 byte) lewat TLS tervalidasi (`GET /v1/devices/trust-anchor`).
+     *
+     * - `503` dengan `"error": "TRUST_ANCHOR_NOT_CONFIGURED"` -> mengembalikan `null` (`Ok(None)`).
+     * - `200 OK` dengan `tenant_id` berbeda atau hex tidak valid -> melempar `Sementara`.
+     * - Gangguan jaringan, TLS, redirect, atau status lain -> melempar `Sementara`.
+     */
+    override fun ambilTrustAnchor(
+        tenantId: ByteArray,
+        deviceId: ByteArray,
+    ): ByteArray? {
+        val tenantUuid = formatUuidDariBytes(tenantId)
+            ?: throw FfiErrorUnduhJaringan.Sementara("tenant_id wajib 16 byte")
+        val deviceUuid = formatUuidDariBytes(deviceId)
+            ?: throw FfiErrorUnduhJaringan.Sementara("device_id wajib 16 byte")
+
+        val url = URL("$baseUrlBersih/v1/devices/trust-anchor?tenant_id=$tenantUuid&device_id=$deviceUuid")
+        var conn: HttpURLConnection? = null
+        try {
+            val koneksi = siapkanKoneksi(url, "GET")
+            conn = koneksi
+            val statusCode = koneksi.responseCode
+            if (statusCode == HttpURLConnection.HTTP_OK) {
+                val obj = try {
+                    parseObjekJson(bacaTeksTerbatas(koneksi.inputStream, BATAS_MAKS_BYTE_JSON))
+                } catch (e: ErrorKirimJaringan.BalasanRusak) {
+                    throw FfiErrorUnduhJaringan.Sementara(e.message ?: "balasan trust-anchor rusak")
+                }
+                val tenantBalasan = obj.optString("tenant_id", "").trim().lowercase()
+                if (tenantBalasan != tenantUuid.lowercase()) {
+                    throw FfiErrorUnduhJaringan.Sementara("tenant_id balasan trust-anchor tidak cocok")
+                }
+                val hexKey = obj.optString("verify_key_ed25519_hex", "").trim()
+                return parseHex32Bytes(hexKey)
+                    ?: throw FfiErrorUnduhJaringan.Sementara("verify_key_ed25519_hex pada balasan tidak valid")
+            }
+            if (statusCode == HttpURLConnection.HTTP_UNAVAILABLE) {
+                val objErr = bacaJsonAman(koneksi.errorStream)
+                val errCode = objErr?.optString("error", "")?.trim().orEmpty()
+                if (errCode == "TRUST_ANCHOR_NOT_CONFIGURED") {
+                    return null
+                }
+                throw FfiErrorUnduhJaringan.Sementara("server trust-anchor membalas HTTP 503: $errCode")
+            }
+            throw FfiErrorUnduhJaringan.Sementara("server trust-anchor membalas HTTP $statusCode")
+        } catch (e: FfiErrorUnduhJaringan) {
+            throw e
+        } catch (e: Exception) {
+            throw FfiErrorUnduhJaringan.Sementara("gagal mengambil trust-anchor: ${e.message ?: e.javaClass.simpleName}")
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
     override fun unduhHalaman(
         tenantId: ByteArray,
         storeId: ByteArray,
@@ -182,7 +237,7 @@ class KlienSinkronHttps internal constructor(
             null
         }
 
-        val sb = StringBuilder("$baseUrlBersih/v1/sync/downlink?tenant_id=$tenantUuid&store_id=$storeUuid&cursor=$cursor&limit=$limit")
+        val sb = StringBuilder("$baseUrlBersih/v1/sync/downlink?tenant_id=$tenantUuid&store_id=$storeUuid&cursor=$cursor&limit=$limit&max_entity_tag=16")
         if (epochUuid != null) {
             sb.append("&epoch=").append(epochUuid)
         }
@@ -453,12 +508,20 @@ class KlienSinkronHttps internal constructor(
                         "lost" -> StatusPerangkat.LOST
                         else -> throw ErrorDaftar.BalasanRusak("status perangkat tidak dikenali")
                     }
+                    val verifyKeyHex = obj.optString("verify_key_ed25519_hex", "").trim()
+                    val verifyKeyBytes = if (verifyKeyHex.isEmpty()) {
+                        null
+                    } else {
+                        parseHex32Bytes(verifyKeyHex)
+                            ?: throw ErrorDaftar.BalasanRusak("verify_key_ed25519_hex pada enroll tidak valid")
+                    }
                     BalasanDaftarPerangkat(
                         deviceId = devId,
                         storeId = stId,
                         storeCode = stCode,
                         deviceCode = devCode,
                         status = status,
+                        verifyKeyEd25519 = verifyKeyBytes,
                     )
                 } catch (e: ErrorDaftar.BalasanRusak) {
                     throw e
@@ -922,6 +985,18 @@ class KlienSinkronHttps internal constructor(
                 hasil[i * 2 + 1] = KARAKTER_HEX[v and 0x0F]
             }
             return String(hasil)
+        }
+
+        internal fun parseHex32Bytes(raw: String): ByteArray? {
+            val bersih = raw.trim().lowercase()
+            if (bersih.length != 64) return null
+            val hasil = ByteArray(32)
+            for (i in 0 until 32) {
+                val hi = bersih[i * 2].digitToIntOrNull(16) ?: return null
+                val lo = bersih[i * 2 + 1].digitToIntOrNull(16) ?: return null
+                hasil[i] = ((hi shl 4) or lo).toByte()
+            }
+            return hasil
         }
     }
 }

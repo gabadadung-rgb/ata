@@ -234,7 +234,7 @@ impl IntiMesin {
                     .is_some()
             };
             if !ada_trust_anchor {
-                match pengunduh.ambil_trust_anchor() {
+                match pengunduh.ambil_trust_anchor(req.tenant_id, req.device_id) {
                     Ok(Some(verify_key)) => {
                         let dalam = self.dalam.lock().map_err(|_| "INTERNAL_LOCK".to_owned())?;
                         crate::kunci_server_lokal::simpan_trust_anchor(
