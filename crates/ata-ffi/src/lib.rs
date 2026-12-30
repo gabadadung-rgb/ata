@@ -7,6 +7,8 @@ use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 
+pub mod barang_satuan;
+
 use ata_core::db::KunciDb;
 use ata_core::pendaftaran::{hash_kode_daftar, pesan_bukti_kunci};
 use ata_core::penjualan::StatusKeranjang;
@@ -388,6 +390,7 @@ pub struct FfiReceiptLineView {
     pub discount: i64,
     pub tax: i64,
     pub line_total: i64,
+    pub unit_name: Option<String>,
 }
 
 /// Hasil pembayaran tunai terakhir beserta rincian struk.
@@ -645,6 +648,7 @@ fn peta_receipt_line(l: ReceiptLineView) -> FfiReceiptLineView {
         discount: l.discount,
         tax: l.tax,
         line_total: l.line_total,
+        unit_name: l.unit_name,
     }
 }
 
