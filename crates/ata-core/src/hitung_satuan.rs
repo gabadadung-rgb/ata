@@ -2,8 +2,10 @@
 //! - Satuan dasar (`is_base = true`, `conversion_milli = 1_000`) dan banyak ukuran dus (`6`, `12`, `24`, `48`+).
 //! - Pembulatan uang dan jumlah selalu memakai bilangan bulat (`i64`) dengan aturan
 //!   setengah menjauh dari nol (*half away from zero*, `ADR-0043`). Tidak ada float.
-//! - Pembelian per nominal: total rupiah dikunci (`subtotal_terkunci_rp`), jumlah barang
-//!   (`qty_milli`, mis. gram pada harga per kg) dibulatkan setengah menjauh dari nol.
+//! - `allow_fraction` bawaan `false` (bijian/utuh): jumlah pecahan dan beli per nominal ditolak.
+//! - Harga `0` dan negatif ditolak.
+//! - Pembelian per nominal (hanya bila `allow_fraction = true`): total rupiah dikunci
+//!   (`subtotal_terkunci_rp`), jumlah barang (`qty_milli`) dibulatkan setengah menjauh dari nol.
 
 use core::fmt;
 
@@ -13,16 +15,20 @@ use crate::uang::{
 };
 
 /// Definisi satu satuan jual untuk suatu barang.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SatuanBarang {
     /// Nama satuan (mis. `"Biji"`, `"Kg"`, `"Dus 6"`, `"Dus 24"`).
     pub unit_name: String,
     /// Isi satuan dalam perseribu satuan dasar (wajib `> 0`; `1_000` untuk satuan dasar).
     pub conversion_milli: i64,
     /// Harga jual khusus satuan. Bila `None`, diturunkan dari harga dasar × konversi.
+    /// Bila diisi, wajib lebih dari `Rp 0`.
     pub sell_price_rp: Option<Rupiah>,
     /// Menandai apakah ini satuan dasar barang.
     pub is_base: bool,
+    /// `false` (bawaan) = bijian/utuh (tidak boleh pecahan atau beli per nominal).
+    /// `true` = timbangan/curah (boleh pecahan dan boleh beli per nominal).
+    pub allow_fraction: bool,
 }
 
 /// Hasil perhitungan satu baris penjualan berbasis satuan.
@@ -52,6 +58,8 @@ pub enum ErrorSatuan {
     KonversiDasarBukanSeribu { nilai: i64 },
     NominalHarusPositif { nilai: i64 },
     HargaHarusPositif { nilai: i64 },
+    PecahanTidakDiizinkan { unit_name: String, nilai: i64 },
+    BeliNominalTidakDiizinkan { unit_name: String },
     Uang(ErrorUang),
 }
 
@@ -79,6 +87,18 @@ impl fmt::Display for ErrorSatuan {
             Self::HargaHarusPositif { nilai } => {
                 write!(f, "harga satuan harus lebih dari 0, diterima {nilai}")
             }
+            Self::PecahanTidakDiizinkan { unit_name, nilai } => {
+                write!(
+                    f,
+                    "satuan '{unit_name}' tidak boleh dijual pecahan (diterima {nilai} milli)"
+                )
+            }
+            Self::BeliNominalTidakDiizinkan { unit_name } => {
+                write!(
+                    f,
+                    "satuan '{unit_name}' tidak boleh dijual per nominal rupiah"
+                )
+            }
             Self::Uang(err) => write!(f, "{err}"),
         }
     }
@@ -99,11 +119,11 @@ pub fn validasi_satuan(satuan: &SatuanBarang) -> Result<(), ErrorSatuan> {
         });
     }
     if let Some(harga) = satuan.sell_price_rp
-        && harga.nilai() < 0
+        && harga.nilai() <= 0
     {
-        return Err(ErrorSatuan::Uang(ErrorUang::HargaNegatif {
+        return Err(ErrorSatuan::HargaHarusPositif {
             nilai: harga.nilai(),
-        }));
+        });
     }
     Ok(())
 }
@@ -142,10 +162,16 @@ pub fn hitung_baris_satuan(
             nilai: jumlah_satuan.nilai(),
         }));
     }
-    if harga_dasar_rp.nilai() < 0 {
-        return Err(ErrorSatuan::Uang(ErrorUang::HargaNegatif {
+    if !satuan.allow_fraction && jumlah_satuan.nilai() % SKALA_MILLI != 0 {
+        return Err(ErrorSatuan::PecahanTidakDiizinkan {
+            unit_name: satuan.unit_name.clone(),
+            nilai: jumlah_satuan.nilai(),
+        });
+    }
+    if harga_dasar_rp.nilai() <= 0 {
+        return Err(ErrorSatuan::HargaHarusPositif {
             nilai: harga_dasar_rp.nilai(),
-        }));
+        });
     }
 
     let harga_satuan_rp = match satuan.sell_price_rp {
@@ -168,13 +194,21 @@ pub fn hitung_baris_satuan(
 
 /// Menghitung pembelian berdasarkan nominal rupiah (mis. beli gula Rp 5.000 pada Rp 18.000/kg).
 ///
+/// Hanya diizinkan bila `satuan.allow_fraction = true`.
 /// Keputusan pemilik (`ADR-0043`):
 /// - Total rupiah dikunci sesuai nominal yang diminta pelanggan (`subtotal_terkunci_rp`).
 /// - Jumlah barang (`qty_milli`) dibulatkan setengah menjauh dari nol (*half away from zero*).
 pub fn hitung_beli_per_nominal(
     nominal_terkunci_rp: Rupiah,
     harga_per_satuan_rp: Rupiah,
+    satuan: &SatuanBarang,
 ) -> Result<HasilBeliNominal, ErrorSatuan> {
+    validasi_satuan(satuan)?;
+    if !satuan.allow_fraction {
+        return Err(ErrorSatuan::BeliNominalTidakDiizinkan {
+            unit_name: satuan.unit_name.clone(),
+        });
+    }
     if nominal_terkunci_rp.nilai() <= 0 {
         return Err(ErrorSatuan::NominalHarusPositif {
             nilai: nominal_terkunci_rp.nilai(),
