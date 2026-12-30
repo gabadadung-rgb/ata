@@ -529,3 +529,209 @@ fn keranjang_satuan_berbeda_dan_dua_nominal_tidak_tergabung_termasuk_ditahan() {
     assert_eq!(lanjut.lines[3].locked_subtotal_rp, Some(5_000));
     assert_eq!(lanjut.ringkasan.total.nilai(), 468_000);
 }
+
+#[test]
+fn tahan_lanjut_segar_karung_dan_nominal_serta_tolak_satuan_berubah() {
+    use ata_core::penjualan::{
+        ErrorPenjualan, InputUbahStatusKeranjang, lanjutkan_keranjang_segar, tahan_keranjang,
+    };
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("uji_segar_pr4c.db");
+    let mut db = siapkan_db(&db_path).expect("siapkan db");
+
+    let _ = simpan_barang_baru(
+        &mut db,
+        &InputSimpanBarangBaru {
+            command_id: id(101),
+            actor_user_id: id(10),
+            occurred_at_ms: 1_700_000_001_000,
+            business_date: 20261230,
+            catalog_version: 1,
+            body: ProductCreateBody {
+                product_id: id(110).to_vec(),
+                sku: "GULA-SGR".to_owned(),
+                name: "Gula Segar".to_owned(),
+                active: true,
+                barcodes: vec![],
+                ownership_kind: "milik_sendiri".to_owned(),
+                primary_location: String::new(),
+                backup_location: String::new(),
+                track_expiry: false,
+                expiry_alert_days: Some(30),
+                max_shrink_bps: None,
+                min_stock_milli: 0,
+                units: vec![
+                    ProductUnitDraft {
+                        unit_id: id(111).to_vec(),
+                        unit_name: "Kg".to_owned(),
+                        conversion_milli: 1_000,
+                        barcode: None,
+                        sell_price_rp: Some(18_000),
+                        is_base: true,
+                        active: true,
+                        allow_fraction: true,
+                    },
+                    ProductUnitDraft {
+                        unit_id: id(112).to_vec(),
+                        unit_name: "Karung 25kg".to_owned(),
+                        conversion_milli: 25_000,
+                        barcode: None,
+                        sell_price_rp: Some(440_000),
+                        is_base: false,
+                        active: true,
+                        allow_fraction: false,
+                    },
+                ],
+            },
+        },
+    )
+    .expect("simpan gula segar");
+
+    let cart = buat_keranjang(
+        &mut db,
+        &InputBuatKeranjang {
+            cart_id: id(113),
+            sale_id: id(114),
+        },
+    )
+    .expect("buat keranjang");
+    let cart = tambah_barang_satuan(
+        &mut db,
+        &InputTambahBarangSatuan {
+            cart_id: id(113),
+            expected_revision: cart.revision,
+            product_id: id(110),
+            unit_id: id(112),
+            unit_name: "Karung 25kg".to_owned(),
+            conversion_milli: 25_000,
+            qty_milli: 1_000,
+            unit_price: 440_000,
+            locked_subtotal_rp: None,
+        },
+    )
+    .expect("tambah karung");
+    let cart = tambah_barang_satuan(
+        &mut db,
+        &InputTambahBarangSatuan {
+            cart_id: id(113),
+            expected_revision: cart.revision,
+            product_id: id(110),
+            unit_id: id(111),
+            unit_name: "Kg".to_owned(),
+            conversion_milli: 1_000,
+            qty_milli: 278,
+            unit_price: 18_000,
+            locked_subtotal_rp: Some(5_000),
+        },
+    )
+    .expect("tambah nominal 5000");
+
+    let ditahan = tahan_keranjang(
+        &mut db,
+        &InputUbahStatusKeranjang {
+            cart_id: id(113),
+            expected_revision: cart.revision,
+        },
+    )
+    .expect("tahan keranjang");
+
+    // 1) Nonaktifkan satuan karung -> lanjutkan_keranjang_segar wajib menolak.
+    db.conn_mut()
+        .execute(
+            "UPDATE product_unit SET active = 0 WHERE unit_id = ?1",
+            [&id(112)[..]],
+        )
+        .expect("nonaktifkan karung");
+    let err_nonaktif = lanjutkan_keranjang_segar(
+        &mut db,
+        &InputUbahStatusKeranjang {
+            cart_id: id(113),
+            expected_revision: ditahan.revision,
+        },
+        1_700_000_005_000,
+    );
+    assert!(matches!(
+        err_nonaktif,
+        Err(ErrorPenjualan::SatuanNonaktif { .. })
+    ));
+
+    // 2) Aktifkan lagi tetapi ubah conversion_milli -> wajib menolak IsiSatuanBerubah.
+    db.conn_mut()
+        .execute(
+            "UPDATE product_unit SET active = 1, conversion_milli = 20000 WHERE unit_id = ?1",
+            [&id(112)[..]],
+        )
+        .expect("ubah isi karung");
+    let err_isi = lanjutkan_keranjang_segar(
+        &mut db,
+        &InputUbahStatusKeranjang {
+            cart_id: id(113),
+            expected_revision: ditahan.revision,
+        },
+        1_700_000_005_000,
+    );
+    assert!(matches!(
+        err_isi,
+        Err(ErrorPenjualan::IsiSatuanBerubah {
+            lama_milli: 25_000,
+            baru_milli: 20_000,
+            ..
+        })
+    ));
+
+    // 3) Kembalikan conversion_milli ke 25_000, ubah harga karung 440.000 -> 460.000
+    //    dan harga kg 18.000 -> 20.000.
+    db.conn_mut()
+        .execute(
+            "UPDATE product_unit SET conversion_milli = 25000, sell_price_rp = 460000 WHERE unit_id = ?1",
+            [&id(112)[..]],
+        )
+        .expect("update harga karung");
+    db.conn_mut()
+        .execute(
+            "UPDATE product_unit SET sell_price_rp = 20000 WHERE unit_id = ?1",
+            [&id(111)[..]],
+        )
+        .expect("update harga kg");
+
+    let hasil = lanjutkan_keranjang_segar(
+        &mut db,
+        &InputUbahStatusKeranjang {
+            cart_id: id(113),
+            expected_revision: ditahan.revision,
+        },
+        1_700_000_005_000,
+    )
+    .expect("lanjutkan segar berhasil");
+
+    assert_eq!(hasil.perubahan_harga.len(), 2);
+    // Baris karung memakai harga baru 460.000 (bukan harga dasar 20.000).
+    assert_eq!(hasil.keranjang.lines[0].unit_price, 460_000);
+    assert_eq!(hasil.keranjang.lines[0].total_baris, 460_000);
+    // Baris nominal tetap Rp 5.000, gram dihitung ulang: 5.000 * 1.000 / 20.000 = 250 gram.
+    assert_eq!(hasil.keranjang.lines[1].unit_price, 20_000);
+    assert_eq!(hasil.keranjang.lines[1].qty_milli, 250);
+    assert_eq!(hasil.keranjang.lines[1].locked_subtotal_rp, Some(5_000));
+    assert_eq!(hasil.keranjang.lines[1].total_baris, 5_000);
+    assert_eq!(hasil.keranjang.ringkasan.total.nilai(), 465_000);
+
+    // Bayar dan pastikan total cocok.
+    let bayar = bayar_tunai(
+        &mut db,
+        &InputBayarTunai {
+            cart_id: id(113),
+            expected_revision: hasil.keranjang.revision,
+            command_id: id(115),
+            payment_id: id(116),
+            print_job_id: id(117),
+            actor_user_id: id(10),
+            paid: 470_000,
+            occurred_at_ms: 1_700_000_006_000,
+            catalog_version: 1,
+        },
+    )
+    .expect("bayar tunai");
+    assert_eq!(bayar.total, 465_000);
+    assert_eq!(bayar.change_due, 5_000);
+}
