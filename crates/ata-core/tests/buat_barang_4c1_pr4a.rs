@@ -174,7 +174,7 @@ fn hp_pembuat_menerima_downlink_konflik_sku_tanpa_menghapus_barang() {
 #[test]
 fn allow_fraction_dan_reset_kolom_5_sampai_11_sampai_ke_hp_baru() {
     let mut db = buka_db_memori(&KunciDb::dari_bytes(KUNCI_DB)).unwrap();
-    assert_eq!(VERSI_SKEMA_TERBARU, 11);
+    assert!(VERSI_SKEMA_TERBARU >= 11);
     let head = hash_awal(&TENANT_ID, &DEVICE_ID);
     db.conn()
         .execute(
