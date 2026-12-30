@@ -83,8 +83,11 @@ message SaleLine {
   int64 qty_milli = 4;   // jumlah barang perseribu
   int64 unit_price = 5;  // rupiah bulat
   int64 discount = 6;    // rupiah bulat
-  int64 tax = 7;                        // rupiah bulat (MVP = 0)
+  int64 tax = 7;                         // rupiah bulat (MVP = 0)
   optional int64 locked_subtotal_rp = 8; // hanya format v2: subtotal terkunci beli per nominal
+  optional bytes unit_id = 9;            // hanya format v2: 16 byte UUID satuan saat dijual
+  optional string unit_name = 10;        // hanya format v2: salinan nama satuan saat dijual
+  optional int64 conversion_milli = 11;  // hanya format v2: salinan isi konversi saat dijual
 }
 
 // Satu pembayaran dalam penjualan.

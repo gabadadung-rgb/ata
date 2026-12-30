@@ -1355,6 +1355,9 @@ async fn pr4a_product_create_allow_fraction_dan_penjualan_v2() -> Result<(), Str
                     discount: 0,
                     tax: 0,
                     locked_subtotal_rp: Some(5_000),
+                    unit_id: None,
+                    unit_name: None,
+                    conversion_milli: None,
                 },
                 SaleLine {
                     line_no: 2,
@@ -1365,6 +1368,9 @@ async fn pr4a_product_create_allow_fraction_dan_penjualan_v2() -> Result<(), Str
                     discount: 0,
                     tax: 0,
                     locked_subtotal_rp: None,
+                    unit_id: None,
+                    unit_name: None,
+                    conversion_milli: None,
                 },
             ],
             payments: vec![SalePayment {

@@ -316,6 +316,9 @@ async fn bug0013_provider_ref_ganda_savepoint_dan_antrean_jalan_lagi() {
                 discount: 0,
                 tax: 0,
                 locked_subtotal_rp: None,
+                unit_id: None,
+                unit_name: None,
+                conversion_milli: None,
             }],
             payments: vec![SalePayment {
                 payment_id: Uuid::now_v7().as_bytes().to_vec(),
@@ -358,6 +361,9 @@ async fn bug0013_provider_ref_ganda_savepoint_dan_antrean_jalan_lagi() {
                 discount: 0,
                 tax: 0,
                 locked_subtotal_rp: None,
+                unit_id: None,
+                unit_name: None,
+                conversion_milli: None,
             }],
             payments: vec![SalePayment {
                 payment_id: Uuid::now_v7().as_bytes().to_vec(),
@@ -493,6 +499,9 @@ async fn bug0013_provider_ref_ganda_savepoint_dan_antrean_jalan_lagi() {
                 discount: 0,
                 tax: 0,
                 locked_subtotal_rp: None,
+                unit_id: None,
+                unit_name: None,
+                conversion_milli: None,
             }],
             payments: vec![SalePayment {
                 payment_id: Uuid::now_v7().as_bytes().to_vec(),

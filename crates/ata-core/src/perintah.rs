@@ -209,7 +209,7 @@ pub fn buat_perintah<B: Message>(
     let body_bytes = body.encode_to_vec();
 
     // Validasi isi body sesuai jenis perintah agar perintah cacat tidak pernah lahir.
-    validasi_body_bytes(jenis, &body_bytes)?;
+    validasi_body_bytes(jenis, header.format_version, &body_bytes)?;
 
     let hash = hitung_hash(&prev_hash, &header_bytes, &body_bytes)?;
     Ok(PerintahTersandi {
@@ -232,7 +232,7 @@ pub fn verifikasi_perintah(perintah: &PerintahTersandi) -> Result<CommandHeader,
     let header = CommandHeader::decode(perintah.header.as_slice())
         .map_err(|e| ErrorPerintah::DecodeProtobuf(e.to_string()))?;
     let jenis = validasi_header(&header)?;
-    validasi_body_bytes(jenis, &perintah.body)?;
+    validasi_body_bytes(jenis, header.format_version, &perintah.body)?;
 
     Ok(header)
 }
@@ -336,7 +336,11 @@ fn validasi_header(header: &CommandHeader) -> Result<CommandType, ErrorPerintah>
     Ok(jenis)
 }
 
-fn validasi_body_bytes(jenis: CommandType, body_bytes: &[u8]) -> Result<(), ErrorPerintah> {
+fn validasi_body_bytes(
+    jenis: CommandType,
+    format_version: u32,
+    body_bytes: &[u8],
+) -> Result<(), ErrorPerintah> {
     match jenis {
         CommandType::SessionOpen => {
             let body = SessionOpenBody::decode(body_bytes)
@@ -350,6 +354,38 @@ fn validasi_body_bytes(jenis: CommandType, body_bytes: &[u8]) -> Result<(), Erro
             cek_id("session_id", &body.session_id)?;
             for baris in &body.lines {
                 cek_id("product_id", &baris.product_id)?;
+                let ada_satuan = baris.unit_id.is_some()
+                    || baris.unit_name.is_some()
+                    || baris.conversion_milli.is_some();
+                if (ada_satuan || baris.locked_subtotal_rp.is_some())
+                    && format_version != VERSI_FORMAT_V2
+                {
+                    return Err(ErrorPerintah::DecodeProtobuf(format!(
+                        "field satuan/locked_subtotal_rp hanya boleh pada format v2 (diterima v{format_version})"
+                    )));
+                }
+                if ada_satuan {
+                    match (&baris.unit_id, &baris.unit_name, baris.conversion_milli) {
+                        (Some(uid), Some(uname), Some(konv)) => {
+                            cek_id("unit_id", uid)?;
+                            if uname.trim().is_empty() || uname.chars().any(char::is_control) {
+                                return Err(ErrorPerintah::DecodeProtobuf(
+                                    "unit_name wajib terisi dan tanpa karakter kontrol".to_owned(),
+                                ));
+                            }
+                            if konv <= 0 {
+                                return Err(ErrorPerintah::DecodeProtobuf(format!(
+                                    "conversion_milli wajib > 0 (diterima {konv})"
+                                )));
+                            }
+                        }
+                        _ => {
+                            return Err(ErrorPerintah::DecodeProtobuf(
+                                "unit_id, unit_name, dan conversion_milli wajib diisi semua atau kosong semua".to_owned(),
+                            ));
+                        }
+                    }
+                }
             }
             for bayar in &body.payments {
                 cek_id("payment_id", &bayar.payment_id)?;

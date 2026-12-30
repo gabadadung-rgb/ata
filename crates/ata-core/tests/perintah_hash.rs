@@ -142,6 +142,9 @@ fn rantai_empat_perintah_mvp_lolos_verifikasi() {
             discount: 0,
             tax: 0,
             locked_subtotal_rp: None,
+            unit_id: None,
+            unit_name: None,
+            conversion_milli: None,
         }],
         payments: vec![SalePayment {
             payment_id: id_tetap(0x90).to_vec(),
@@ -341,6 +344,9 @@ fn locked_subtotal_rp_dan_format_version_ikut_hash_perintah() {
             discount: 0,
             tax: 0,
             locked_subtotal_rp: Some(5_000),
+            unit_id: None,
+            unit_name: None,
+            conversion_milli: None,
         }],
         payments: vec![SalePayment {
             payment_id: id_tetap(0x90).to_vec(),
