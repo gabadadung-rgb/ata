@@ -20,6 +20,7 @@ pub mod pratinjau_satuan;
 pub mod sesi;
 pub mod sinkron_naik;
 pub mod sinkron_turun;
+pub mod tanggal;
 pub mod uang;
 pub mod ui;
 pub mod validasi_form_barang;

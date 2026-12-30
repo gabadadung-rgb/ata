@@ -170,6 +170,12 @@ fn tutup_kasir_normal_kurang_lebih_dan_validasi() {
     assert_eq!(hasil1.expected_cash, 118_000);
     assert_eq!(hasil1.counted_cash, 115_000);
     assert_eq!(hasil1.difference, -3_000);
+    assert_eq!(
+        hasil1.difference_status,
+        ata_ffi::FfiStatusSelisihKas::Kurang
+    );
+    assert_eq!(hasil1.difference_label, "Kurang");
+    assert_eq!(hasil1.difference_text, "-Rp 3.000");
     assert_eq!(hasil1.deposited_cash, 100_000);
 
     // Sesi 2 dibuka lagi, lalu ditutup pas (difference = 0).
@@ -189,6 +195,9 @@ fn tutup_kasir_normal_kurang_lebih_dan_validasi() {
     assert_eq!(hasil2.expected_cash, 50_000);
     assert_eq!(hasil2.counted_cash, 50_000);
     assert_eq!(hasil2.difference, 0);
+    assert_eq!(hasil2.difference_status, ata_ffi::FfiStatusSelisihKas::Pas);
+    assert_eq!(hasil2.difference_label, "Pas");
+    assert_eq!(hasil2.difference_text, "Rp 0");
     assert_eq!(hasil2.deposited_cash, 50_000);
 
     // Sesi 3 dibuka lagi, lalu ditutup lebih Rp 2.000.
@@ -207,5 +216,11 @@ fn tutup_kasir_normal_kurang_lebih_dan_validasi() {
     assert_eq!(hasil3.expected_cash, 25_000);
     assert_eq!(hasil3.counted_cash, 27_000);
     assert_eq!(hasil3.difference, 2_000);
+    assert_eq!(
+        hasil3.difference_status,
+        ata_ffi::FfiStatusSelisihKas::Lebih
+    );
+    assert_eq!(hasil3.difference_label, "Lebih");
+    assert_eq!(hasil3.difference_text, "+Rp 2.000");
     assert_eq!(hasil3.deposited_cash, 20_000);
 }

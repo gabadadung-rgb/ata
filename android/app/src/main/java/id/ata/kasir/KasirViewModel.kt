@@ -852,10 +852,8 @@ class KasirViewModel(
         }
     }
 
-    private fun tanggalBisnisHariIni(): UInt {
-        val tgl = java.time.LocalDate.now(ZoneId.of("Asia/Jakarta"))
-        return (tgl.year * 10_000 + tgl.monthValue * 100 + tgl.dayOfMonth).toUInt()
-    }
+    private fun tanggalBisnisHariIni(): UInt =
+        uniffi.ata_ffi.tanggalBisnisWibFfi(System.currentTimeMillis())
 
     /** Dipanggil dari `MainActivity.onStart()` untuk melanjutkan unduh langsung & menyalakan pemicu 30 detik. */
     fun saatAplikasiDibuka() {

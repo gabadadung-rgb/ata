@@ -186,4 +186,19 @@ mod tests {
             "pkey"
         ));
     }
+
+    #[test]
+    fn transaksi_dini_hari_wib_diterima_batas_utc() {
+        // Pada server (perintah.rs:108), batas_atas_utc adalah (now() AT TIME ZONE 'UTC')::date + 31.
+        // Saat 00:00-07:00 WIB, tanggal bisnis WIB = tanggal UTC + 1 hari.
+        // Kasus 1: 2026-12-30 17:00-23:59 UTC == 2026-12-31 00:00-06:59 WIB.
+        // batas_atas_utc = 2026-12-30 + 31 hari = 2027-01-30.
+        assert!(tanggal_kalender_valid(20_261_231));
+        assert!(dalam_batas_business_date("2026-12-31", "2027-01-30"));
+
+        // Kasus 2: pergantian tahun 2026-12-31 17:00-23:59 UTC == 2027-01-01 00:00-06:59 WIB.
+        // batas_atas_utc = 2026-12-31 + 31 hari = 2027-01-31.
+        assert!(tanggal_kalender_valid(20_270_101));
+        assert!(dalam_batas_business_date("2027-01-01", "2027-01-31"));
+    }
 }

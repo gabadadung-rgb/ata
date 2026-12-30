@@ -37,8 +37,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlin.math.abs
 import uniffi.ata_ffi.FfiLastCloseView
+import uniffi.ata_ffi.FfiStatusSelisihKas
 import uniffi.ata_ffi.FfiViewState
 
 /**
@@ -409,37 +409,22 @@ internal fun LayarHasilTutupKasir(
     modifier: Modifier = Modifier,
 ) {
     val kasir = state.cashier
-    val selisih = lastClose.difference
-    val labelSelisih: String
-    val teksSelisih: String
-    val warnaBgSelisih = when {
-        selisih == 0L -> AtaColors.SuccessBg
-        selisih > 0L -> AtaColors.AccentSoft
-        else -> AtaColors.ErrorBg
+    val labelSelisih = lastClose.differenceLabel
+    val teksSelisih = lastClose.differenceText
+    val warnaBgSelisih = when (lastClose.differenceStatus) {
+        FfiStatusSelisihKas.PAS -> AtaColors.SuccessBg
+        FfiStatusSelisihKas.LEBIH -> AtaColors.AccentSoft
+        FfiStatusSelisihKas.KURANG -> AtaColors.ErrorBg
     }
-    val warnaBorderSelisih = when {
-        selisih == 0L -> AtaColors.SuccessBorder
-        selisih > 0L -> AtaColors.AccentBorder
-        else -> AtaColors.ErrorBorder
+    val warnaBorderSelisih = when (lastClose.differenceStatus) {
+        FfiStatusSelisihKas.PAS -> AtaColors.SuccessBorder
+        FfiStatusSelisihKas.LEBIH -> AtaColors.AccentBorder
+        FfiStatusSelisihKas.KURANG -> AtaColors.ErrorBorder
     }
-    val warnaTeksSelisih = when {
-        selisih == 0L -> AtaColors.SuccessText
-        selisih > 0L -> AtaColors.AccentText
-        else -> AtaColors.ErrorText
-    }
-    when {
-        selisih == 0L -> {
-            labelSelisih = "Pas"
-            teksSelisih = "Rp 0"
-        }
-        selisih > 0L -> {
-            labelSelisih = "Lebih"
-            teksSelisih = "+Rp ${formatAngkaRibuan(selisih)}"
-        }
-        else -> {
-            labelSelisih = "Kurang"
-            teksSelisih = "-Rp ${formatAngkaRibuan(abs(selisih))}"
-        }
+    val warnaTeksSelisih = when (lastClose.differenceStatus) {
+        FfiStatusSelisihKas.PAS -> AtaColors.SuccessText
+        FfiStatusSelisihKas.LEBIH -> AtaColors.AccentText
+        FfiStatusSelisihKas.KURANG -> AtaColors.ErrorText
     }
 
     Column(

@@ -113,13 +113,23 @@ periksa_pola "THIN-UI-05" \
 
 # THIN-UI-06: Pemotongan nama/ukuran barang di layar kasir.
 periksa_pola "THIN-UI-06" \
-  "dilarang memotong nama/ukuran barang dengan .take()" \
-  '(item\.name|namaBarang)[^;\n]*\.take\('
+  "dilarang memotong nama/ukuran barang dengan .take()/.substring*()/.drop*()" \
+  '(item\.name|namaBarang|line\.name)[^;\n]*\.(take|substringBefore|substringAfter|substring|drop|dropLast)\('
 
 # THIN-UI-07: Aturan izin/peran string langsung di UI (harus enum/keputusan dari ata-core).
 periksa_pola "THIN-UI-07" \
   "aturan izin/peran string langsung dilarang di Kotlin" \
   'role[[:space:]]*==[[:space:]]*"(owner|supervisor|cashier)"'
+
+# THIN-UI-08: Perhitungan tanggal bisnis YYYYMMDD di Kotlin (wajib satu sumber di ata-core).
+periksa_pola "THIN-UI-08" \
+  "perhitungan tanggal bisnis YYYYMMDD/LocalDate.now wajib di ata-core" \
+  '\.year[[:space:]]*\*[[:space:]]*10_?000|\.monthValue[[:space:]]*\*[[:space:]]*100|\bLocalDate\.now\('
+
+# THIN-UI-09: Perhitungan absolut uang atau klasifikasi selisih kas di Kotlin.
+periksa_pola "THIN-UI-09" \
+  "hitungan abs/selisih kas wajib di ata-core" \
+  'kotlin\.math\.abs|\babs\([[:space:]]*[A-Za-z0-9_]*(selisih|difference|diff|kas|cash|harga|price|total|nominal|rp)|(\bselisih\b|\.difference\b)[[:space:]]*(==|!=|<=|<|>=|>)[[:space:]]*-?[0-9]+L?'
 
 if [[ "$pelanggaran" -gt 0 ]]; then
   echo "GAGAL: ditemukan ${pelanggaran} pelanggaran baru Thin UI." >&2
