@@ -22,6 +22,7 @@ pub mod sinkron_naik;
 pub mod sinkron_turun;
 pub mod uang;
 pub mod ui;
+pub mod validasi_form_barang;
 
 /// Mengembalikan versi paket `ata-core` dari metadata kompilasi Cargo.
 #[must_use]
