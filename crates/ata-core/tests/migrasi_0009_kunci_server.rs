@@ -58,7 +58,7 @@ fn upgrade_db_lokal_v8_ke_v9_menjaga_data_lama() {
         .conn()
         .query_row("PRAGMA user_version;", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(versi, 9);
+    assert_eq!(versi, ata_core::db::VERSI_SKEMA_TERBARU);
 
     let nama: String = db
         .conn()

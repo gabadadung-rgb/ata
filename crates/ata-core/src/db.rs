@@ -19,7 +19,7 @@ use rusqlite::Connection;
 static SQLCIPHER_SUDAH_SIAP: Mutex<bool> = Mutex::new(false);
 
 /// Versi skema terbaru yang didukung oleh versi `ata-core` ini.
-pub const VERSI_SKEMA_TERBARU: u32 = 9;
+pub const VERSI_SKEMA_TERBARU: u32 = 10;
 
 /// Daftar migrasi berversi yang wajib berurutan mulai dari versi 1.
 const DAFTAR_MIGRASI: &[(u32, &str)] = &[
@@ -46,6 +46,10 @@ const DAFTAR_MIGRASI: &[(u32, &str)] = &[
     (
         9,
         include_str!("../migrations/0009_server_enc_public_key.sql"),
+    ),
+    (
+        10,
+        include_str!("../migrations/0010_master_barang_satuan_dan_rak.sql"),
     ),
 ];
 
@@ -411,17 +415,21 @@ mod tests {
             "price",
             "print_job",
             "product",
+            "product_unit",
             "role_assignment",
             "sale",
             "sale_line",
             "server_enc_public_key",
             "server_enc_verify_key",
             "stock_local",
+            "store_setting",
             "sync_staging_barcode",
             "sync_staging_price",
             "sync_staging_product",
+            "sync_staging_product_unit",
             "sync_staging_role",
             "sync_staging_server_enc_key",
+            "sync_staging_store_setting",
             "sync_staging_user",
         ];
 
