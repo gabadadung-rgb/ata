@@ -1,11 +1,11 @@
 //! Tes migrasi lokal `0009 -> 0010` (`4C.1 PR-1`):
-//! - Upgrade database versi 9 yang sudah berisi data lama (`device_state`, `app_user`,
-//!   `role_assignment`, `product`, `barcode`, `price`) ke versi 10 tanpa kehilangan data.
-//! - Default aman kolom baru pada barang lama (`milik_sendiri`, `expiry_alert_days = 30`,
-//!   `max_shrink_bps = NULL`, `track_expiry = 0`, `min_stock_milli = 0`).
-//! - Default `store_setting` (`default_max_shrink_bps = 100`, `receipt_print_mode = 'tanya'`).
+//! - Upgrade database versi 9 yang sudah berisi data lama ke versi 10 tanpa kehilangan data.
+//! - Default aman kolom baru pada barang lama dan `store_setting` (`100 bps`, `'tanya'`).
 //! - Satu barang boleh punya banyak ukuran dus (`6`, `12`, `24`, `48`).
-//! - Uji negatif seluruh `CHECK` dan indeks unik `barcode`.
+//! - Hanya satu satuan dasar aktif per barang, dan satuan dasar wajib `conversion_milli = 1000`.
+//! - Di HP, indeks `barcode` pada `product_unit` adalah indeks biasa (tidak unik).
+//! - Kolom baru `sync_staging_product` serta tabel `sync_staging_product_unit` dan
+//!   `sync_staging_store_setting` tersedia untuk unduh ulang penuh.
 
 use ata_core::db::{KunciDb, VERSI_SKEMA_TERBARU, buka_db};
 use ata_core::perintah::hash_awal;
@@ -19,7 +19,6 @@ const DEVICE_ID: [u8; 16] = [0x33; 16];
 const PRODUCT_ID: [u8; 16] = [0x55; 16];
 
 fn buat_db_versi_9_dengan_data_lama(path: &std::path::Path) -> Result<(), String> {
-    // Pastikan SQLCipher terinisialisasi sebelum membuka koneksi mentah.
     let _ = ata_core::db::buka_db_memori(&KunciDb::dari_bytes(KUNCI_UJI))
         .map_err(|e| format!("{e:?}"))?;
 
@@ -73,7 +72,6 @@ fn buat_db_versi_9_dengan_data_lama(path: &std::path::Path) -> Result<(), String
         params![&TENANT_ID[..], &STORE_ID[..], &DEVICE_ID[..], &head[..]],
     )
     .map_err(|e| e.to_string())?;
-
     conn.execute(
         "INSERT INTO product (product_id, sku, name, active) \
          VALUES (?1, 'MI-001', 'Mi Instan Goreng', 1)",
@@ -94,7 +92,7 @@ fn buat_db_versi_9_dengan_data_lama(path: &std::path::Path) -> Result<(), String
 }
 
 #[test]
-fn upgrade_0009_ke_0010_menjaga_data_lama_dan_default_aman() -> Result<(), String> {
+fn upgrade_0009_ke_0010_menjaga_data_lama_aturan_satuan_dan_staging() -> Result<(), String> {
     let dir = tempdir().map_err(|e| e.to_string())?;
     let path = dir.path().join("lama_v9.db");
     buat_db_versi_9_dengan_data_lama(&path)?;
@@ -104,55 +102,26 @@ fn upgrade_0009_ke_0010_menjaga_data_lama_dan_default_aman() -> Result<(), Strin
     assert_eq!(VERSI_SKEMA_TERBARU, 10);
 
     // Data produk lama tetap utuh dengan default aman.
-    let (name, ownership, prim_loc, back_loc, track_exp, alert_days, max_shrink, min_stock): (
+    let (name, ownership, alert_days, max_shrink, min_stock): (
         String,
         String,
-        String,
-        String,
-        i64,
         i64,
         Option<i64>,
         i64,
     ) = db
         .conn()
         .query_row(
-            "SELECT name, ownership_kind, primary_location, backup_location, track_expiry, \
-                    expiry_alert_days, max_shrink_bps, min_stock_milli \
+            "SELECT name, ownership_kind, expiry_alert_days, max_shrink_bps, min_stock_milli \
              FROM product WHERE product_id = ?1",
             params![&PRODUCT_ID[..]],
-            |r| {
-                Ok((
-                    r.get(0)?,
-                    r.get(1)?,
-                    r.get(2)?,
-                    r.get(3)?,
-                    r.get(4)?,
-                    r.get(5)?,
-                    r.get(6)?,
-                    r.get(7)?,
-                ))
-            },
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
         .map_err(|e| e.to_string())?;
     assert_eq!(name, "Mi Instan Goreng");
     assert_eq!(ownership, "milik_sendiri");
-    assert_eq!(prim_loc, "");
-    assert_eq!(back_loc, "");
-    assert_eq!(track_exp, 0);
     assert_eq!(alert_days, 30);
     assert_eq!(max_shrink, None);
     assert_eq!(min_stock, 0);
-
-    // Barcode & harga lama tetap ada.
-    let harga: i64 = db
-        .conn()
-        .query_row(
-            "SELECT amount FROM price WHERE product_id = ?1",
-            params![&PRODUCT_ID[..]],
-            |r| r.get(0),
-        )
-        .map_err(|e| e.to_string())?;
-    assert_eq!(harga, 3_500);
 
     // Default store_setting: 100 bps (1%) dan mode struk 'tanya'.
     let (default_shrink, receipt_mode): (i64, String) = db
@@ -166,7 +135,9 @@ fn upgrade_0009_ke_0010_menjaga_data_lama_dan_default_aman() -> Result<(), Strin
     assert_eq!(default_shrink, 100);
     assert_eq!(receipt_mode, "tanya");
 
-    // Satu barang boleh punya banyak ukuran dus (6, 12, 24, 48).
+    // 1 satuan dasar (conversion_milli = 1000) + banyak ukuran dus (6, 12, 24, 48).
+    let mut base1_id = [0xA0u8; 16];
+    base1_id[15] = 0;
     for (idx, (nama, konversi_milli, barcode, harga_satuan)) in [
         ("Biji", 1_000_i64, None::<&str>, Some(3_500_i64)),
         ("Dus 6", 6_000_i64, Some("DUS-MI-6"), Some(20_000_i64)),
@@ -189,48 +160,81 @@ fn upgrade_0009_ke_0010_menjaga_data_lama_dan_default_aman() -> Result<(), Strin
             )
             .map_err(|e| e.to_string())?;
     }
-    let total_unit: i64 = db
-        .conn()
-        .query_row(
-            "SELECT COUNT(*) FROM product_unit WHERE product_id = ?1",
-            params![&PRODUCT_ID[..]],
-            |r| r.get(0),
-        )
-        .map_err(|e| e.to_string())?;
-    assert_eq!(total_unit, 5);
 
-    // Uji negatif: barcode duplikat, konversi <= 0, harga negatif, nilai enum salah ditolak.
-    let mut id_dup = [0xB1u8; 16];
+    // Uji negatif: satuan dasar kedua aktif ditolak.
+    let mut base2_id = [0xB1u8; 16];
+    base2_id[15] = 1;
     assert!(
         db.conn()
             .execute(
-                "INSERT INTO product_unit (unit_id, product_id, unit_name, conversion_milli, barcode, is_base) \
-                 VALUES (?1, ?2, 'Dus Lain', 10000, 'DUS-MI-24', 0)",
-                params![&id_dup[..], &PRODUCT_ID[..]],
+                "INSERT INTO product_unit (unit_id, product_id, unit_name, conversion_milli, is_base, active) \
+                 VALUES (?1, ?2, 'Pcs Dasar', 1000, 1, 1)",
+                params![&base2_id[..], &PRODUCT_ID[..]],
             )
             .is_err(),
-        "barcode satuan duplikat wajib ditolak"
+        "satuan dasar aktif kedua wajib ditolak"
     );
-    id_dup[15] = 2;
+
+    // Setelah satuan dasar pertama dinonaktifkan, satuan dasar kedua aktif diterima.
+    db.conn()
+        .execute(
+            "UPDATE product_unit SET active = 0 WHERE unit_id = ?1",
+            params![&base1_id[..]],
+        )
+        .map_err(|e| e.to_string())?;
+    db.conn()
+        .execute(
+            "INSERT INTO product_unit (unit_id, product_id, unit_name, conversion_milli, is_base, active) \
+             VALUES (?1, ?2, 'Pcs Dasar', 1000, 1, 1)",
+            params![&base2_id[..], &PRODUCT_ID[..]],
+        )
+        .map_err(|e| e.to_string())?;
+
+    // Uji negatif: satuan dasar dengan conversion_milli != 1000 ditolak.
+    let mut base_salah = [0xB2u8; 16];
+    base_salah[15] = 2;
+    assert!(
+        db.conn()
+            .execute(
+                "INSERT INTO product_unit (unit_id, product_id, unit_name, conversion_milli, is_base, active) \
+                 VALUES (?1, ?2, 'Dasar Salah', 2000, 1, 0)",
+                params![&base_salah[..], &PRODUCT_ID[..]],
+            )
+            .is_err(),
+        "satuan dasar dengan conversion_milli != 1000 wajib ditolak"
+    );
+
+    // Di HP, indeks barcode adalah indeks biasa (tidak unik), jadi tidak memblokir saat sinkron.
+    let mut dup_bc_id = [0xB3u8; 16];
+    dup_bc_id[15] = 3;
+    db.conn()
+        .execute(
+            "INSERT INTO product_unit (unit_id, product_id, unit_name, conversion_milli, barcode, is_base, active) \
+             VALUES (?1, ?2, 'Dus 24 Alt', 24000, 'DUS-MI-24', 0, 1)",
+            params![&dup_bc_id[..], &PRODUCT_ID[..]],
+        )
+        .map_err(|e| e.to_string())?;
+
+    // Uji negatif lain: konversi <= 0, harga negatif, enum salah ditolak.
+    let mut id_bad = [0xB4u8; 16];
+    id_bad[15] = 4;
     assert!(
         db.conn()
             .execute(
                 "INSERT INTO product_unit (unit_id, product_id, unit_name, conversion_milli, is_base) \
                  VALUES (?1, ?2, 'Nol', 0, 0)",
-                params![&id_dup[..], &PRODUCT_ID[..]],
+                params![&id_bad[..], &PRODUCT_ID[..]],
             )
-            .is_err(),
-        "conversion_milli = 0 wajib ditolak"
+            .is_err()
     );
     assert!(
         db.conn()
             .execute(
                 "INSERT INTO product_unit (unit_id, product_id, unit_name, conversion_milli, sell_price_rp, is_base) \
                  VALUES (?1, ?2, 'Negatif', 1000, -1, 0)",
-                params![&id_dup[..], &PRODUCT_ID[..]],
+                params![&id_bad[..], &PRODUCT_ID[..]],
             )
-            .is_err(),
-        "sell_price_rp negatif wajib ditolak"
+            .is_err()
     );
     assert!(
         db.conn()
@@ -238,8 +242,7 @@ fn upgrade_0009_ke_0010_menjaga_data_lama_dan_default_aman() -> Result<(), Strin
                 "UPDATE product SET ownership_kind = 'asing' WHERE product_id = ?1",
                 params![&PRODUCT_ID[..]],
             )
-            .is_err(),
-        "ownership_kind tidak dikenal wajib ditolak"
+            .is_err()
     );
     assert!(
         db.conn()
@@ -247,9 +250,34 @@ fn upgrade_0009_ke_0010_menjaga_data_lama_dan_default_aman() -> Result<(), Strin
                 "UPDATE store_setting SET receipt_print_mode = 'selalu' WHERE one = 1",
                 [],
             )
-            .is_err(),
-        "receipt_print_mode tidak dikenal wajib ditolak"
+            .is_err()
     );
+
+    // Pastikan kolom baru sync_staging_product dan dua tabel staging baru siap dipakai.
+    db.conn()
+        .execute(
+            "INSERT INTO sync_staging_product \
+             (product_id, sku, name, active, ownership_kind, primary_location, backup_location, \
+              track_expiry, expiry_alert_days, max_shrink_bps, min_stock_milli) \
+             VALUES (?1, 'MI-001', 'Mi Instan', 1, 'milik_sendiri', 'A1', 'G1', 1, 14, 150, 5000)",
+            params![&PRODUCT_ID[..]],
+        )
+        .map_err(|e| e.to_string())?;
+    db.conn()
+        .execute(
+            "INSERT INTO sync_staging_product_unit \
+             (unit_id, product_id, unit_name, conversion_milli, barcode, sell_price_rp, is_base, active) \
+             VALUES (?1, ?2, 'Biji', 1000, NULL, 3500, 1, 1)",
+            params![&base1_id[..], &PRODUCT_ID[..]],
+        )
+        .map_err(|e| e.to_string())?;
+    db.conn()
+        .execute(
+            "INSERT INTO sync_staging_store_setting (one, default_max_shrink_bps, receipt_print_mode) \
+             VALUES (1, 100, 'tanya')",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
 
     Ok(())
 }

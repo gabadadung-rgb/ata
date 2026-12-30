@@ -507,4 +507,118 @@ harus_gagal_sql "ata_app tanpa SET LOCAL app.tenant_id tetap ditolak membaca syn
 
 lolos_cek "sync_restore_epoch (global satu baris) dan sync_change_log.change_token sesuai aturan RFC-0017 tanpa melonggarkan RLS tenant"
 
+# --- Uji Migrasi 0015 (4C.1 PR-1): master barang, satuan, rak, kedaluwarsa, store_setting ---
+echo "==> Menguji migrasi 0015 (product_unit, store_setting, RLS, dan entity_type baru)..."
+
+# 1) Backfill store_setting untuk toko yang sudah ada (STORE_A & STORE_B).
+cek_backfill_store="$(psql_admin_raw -c "
+  SELECT count(*)
+  FROM store_setting
+  WHERE (tenant_id = '${TENANT_A}' AND store_id = '${STORE_A}' AND default_max_shrink_bps = 100 AND receipt_print_mode = 'tanya')
+     OR (tenant_id = '${TENANT_B}' AND store_id = '${STORE_B}' AND default_max_shrink_bps = 100 AND receipt_print_mode = 'tanya');
+")"
+if [[ "${cek_backfill_store}" != "2" ]]; then
+  gagal_cek "backfill store_setting untuk STORE_A/STORE_B harus 2 baris default (100 bps, 'tanya'), dapat: '${cek_backfill_store}'"
+fi
+
+# 2) RLS fail-closed & isolasi lintas tenant pada store_setting dan product_unit.
+harus_gagal_sql "ata_app tanpa app.tenant_id ditolak membaca store_setting" "
+  BEGIN;
+  SET LOCAL ROLE ata_app;
+  SELECT count(*) FROM store_setting;
+  COMMIT;
+"
+harus_gagal_sql "ata_app tanpa app.tenant_id ditolak membaca product_unit" "
+  BEGIN;
+  SET LOCAL ROLE ata_app;
+  SELECT count(*) FROM product_unit;
+  COMMIT;
+"
+
+UNIT_A_BASE="01950000-0000-7000-8000-00000000090a"
+UNIT_A_BASE2="01950000-0000-7000-8000-00000000090b"
+UNIT_A_DUS_OLD="01950000-0000-7000-8000-00000000090c"
+UNIT_A_DUS_NEW="01950000-0000-7000-8000-00000000090d"
+UNIT_A_DUS_DUP="01950000-0000-7000-8000-00000000090e"
+UNIT_B_BAD="01950000-0000-7000-8000-00000000090f"
+
+psql_admin -c "
+  INSERT INTO product_unit (tenant_id, unit_id, product_id, unit_name, conversion_milli, barcode, sell_price_rp, is_base, active)
+  VALUES ('${TENANT_A}', '${UNIT_A_BASE}', '${PRODUCT_A}', 'Biji', 1000, NULL, 3500, true, true);
+" > /dev/null
+
+# Tenant B tidak boleh melihat product_unit milik Tenant A.
+lihat_b_unit="$(psql_admin_raw -c "
+  BEGIN;
+  SET LOCAL ROLE ata_app;
+  SET LOCAL app.tenant_id = '${TENANT_B}';
+  SELECT count(*) FROM product_unit WHERE tenant_id = '${TENANT_A}';
+  COMMIT;
+" | tail -n 1)"
+if [[ "${lihat_b_unit}" != "0" ]]; then
+  gagal_cek "Tenant B tidak boleh melihat product_unit Tenant A (dapat: '${lihat_b_unit}')"
+fi
+
+# Tenant B tidak boleh INSERT product_unit atas nama Tenant A.
+harus_gagal_sql "Tenant B ditolak INSERT product_unit untuk Tenant A" "
+  BEGIN;
+  SET LOCAL ROLE ata_app;
+  SET LOCAL app.tenant_id = '${TENANT_B}';
+  INSERT INTO product_unit (tenant_id, unit_id, product_id, unit_name, conversion_milli, is_base, active)
+  VALUES ('${TENANT_A}', '${UNIT_B_BAD}', '${PRODUCT_A}', 'Palsu', 1000, false, true);
+  COMMIT;
+"
+
+# Tenant B tidak boleh membaca store_setting Tenant A.
+lihat_b_setting="$(psql_admin_raw -c "
+  BEGIN;
+  SET LOCAL ROLE ata_app;
+  SET LOCAL app.tenant_id = '${TENANT_B}';
+  SELECT count(*) FROM store_setting WHERE tenant_id = '${TENANT_A}';
+  COMMIT;
+" | tail -n 1)"
+if [[ "${lihat_b_setting}" != "0" ]]; then
+  gagal_cek "Tenant B tidak boleh melihat store_setting Tenant A (dapat: '${lihat_b_setting}')"
+fi
+
+# 3) Hanya boleh satu satuan dasar aktif per barang, dan satuan dasar wajib conversion_milli = 1000.
+harus_gagal_sql "satuan dasar kedua aktif ditolak" "
+  INSERT INTO product_unit (tenant_id, unit_id, product_id, unit_name, conversion_milli, is_base, active)
+  VALUES ('${TENANT_A}', '${UNIT_A_BASE2}', '${PRODUCT_A}', 'Pcs', 1000, true, true);
+"
+harus_gagal_sql "satuan dasar conversion_milli != 1000 ditolak" "
+  INSERT INTO product_unit (tenant_id, unit_id, product_id, unit_name, conversion_milli, is_base, active)
+  VALUES ('${TENANT_A}', '${UNIT_A_BASE2}', '${PRODUCT_A}', 'Pcs Salah', 2000, true, false);
+"
+
+# Setelah satuan dasar lama dinonaktifkan, satuan dasar baru aktif diterima.
+psql_admin -c "
+  UPDATE product_unit SET active = false WHERE tenant_id = '${TENANT_A}' AND unit_id = '${UNIT_A_BASE}';
+  INSERT INTO product_unit (tenant_id, unit_id, product_id, unit_name, conversion_milli, is_base, active)
+  VALUES ('${TENANT_A}', '${UNIT_A_BASE2}', '${PRODUCT_A}', 'Pcs Baru', 1000, true, true);
+" > /dev/null
+
+# 4) Barcode unik hanya untuk satuan aktif (satuan nonaktif dengan barcode sama diperbolehkan).
+psql_admin -c "
+  INSERT INTO product_unit (tenant_id, unit_id, product_id, unit_name, conversion_milli, barcode, is_base, active)
+  VALUES ('${TENANT_A}', '${UNIT_A_DUS_OLD}', '${PRODUCT_A}', 'Dus Lama', 24000, 'DUS-24-TEST', false, false);
+  INSERT INTO product_unit (tenant_id, unit_id, product_id, unit_name, conversion_milli, barcode, is_base, active)
+  VALUES ('${TENANT_A}', '${UNIT_A_DUS_NEW}', '${PRODUCT_A}', 'Dus Baru', 24000, 'DUS-24-TEST', false, true);
+" > /dev/null
+
+harus_gagal_sql "barcode duplikat pada dua satuan aktif ditolak" "
+  INSERT INTO product_unit (tenant_id, unit_id, product_id, unit_name, conversion_milli, barcode, is_base, active)
+  VALUES ('${TENANT_A}', '${UNIT_A_DUS_DUP}', '${PRODUCT_A}', 'Dus Dobel', 12000, 'DUS-24-TEST', false, true);
+"
+
+# 5) entity_type baru ('product_unit' dan 'store_setting') diterima di sync_change_log.
+psql_admin -c "
+  INSERT INTO sync_change_log (tenant_id, change_seq, store_id, entity_type, operation, entity_key, payload)
+  VALUES
+    ('${TENANT_A}', 9001, NULL, 'product_unit', 'upsert', '${UNIT_A_DUS_NEW}', '{\"unit_id\":\"${UNIT_A_DUS_NEW}\",\"conversion_milli\":24000}'::jsonb),
+    ('${TENANT_A}', 9002, '${STORE_A}', 'store_setting', 'upsert', '${STORE_A}', '{\"default_max_shrink_bps\":100,\"receipt_print_mode\":\"tanya\"}'::jsonb);
+" > /dev/null
+
+lolos_cek "migrasi 0015 (backfill store_setting, RLS lintas tenant, satuan dasar tunggal 1000, barcode unik aktif, dan entity_type baru) lolos semua"
+
 echo "==> SEMUA TES SKEMA POSTGRESQL 19 HIJAU"

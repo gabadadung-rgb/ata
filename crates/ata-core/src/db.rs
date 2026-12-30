@@ -426,8 +426,10 @@ mod tests {
             "sync_staging_barcode",
             "sync_staging_price",
             "sync_staging_product",
+            "sync_staging_product_unit",
             "sync_staging_role",
             "sync_staging_server_enc_key",
+            "sync_staging_store_setting",
             "sync_staging_user",
         ];
 

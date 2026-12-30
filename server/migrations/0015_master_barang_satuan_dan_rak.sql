@@ -53,17 +53,23 @@ CREATE TABLE product_unit (
   active           boolean NOT NULL DEFAULT true,
   PRIMARY KEY (tenant_id, unit_id),
   FOREIGN KEY (tenant_id, product_id) REFERENCES product (tenant_id, product_id),
-  CHECK (barcode IS NULL OR btrim(barcode) <> '')
+  CHECK (barcode IS NULL OR btrim(barcode) <> ''),
+  CHECK (NOT is_base OR conversion_milli = 1000)
 );
 
 CREATE INDEX product_unit_by_product
   ON product_unit (tenant_id, product_id)
   WHERE active = true;
 
--- Satu barcode satuan hanya boleh merujuk satu satuan aktif/terdaftar per tenant.
-CREATE UNIQUE INDEX product_unit_unique_barcode
+-- Hanya boleh ada satu satuan dasar aktif per barang.
+CREATE UNIQUE INDEX product_unit_one_active_base
+  ON product_unit (tenant_id, product_id)
+  WHERE is_base = true AND active = true;
+
+-- Barcode unik hanya untuk satuan aktif per tenant.
+CREATE UNIQUE INDEX product_unit_unique_active_barcode
   ON product_unit (tenant_id, barcode)
-  WHERE barcode IS NOT NULL;
+  WHERE barcode IS NOT NULL AND active = true;
 
 ALTER TABLE product_unit ENABLE ROW LEVEL SECURITY;
 ALTER TABLE product_unit FORCE ROW LEVEL SECURITY;
@@ -97,3 +103,9 @@ CREATE POLICY tenant_only ON store_setting
   WITH CHECK (tenant_id = current_setting('app.tenant_id')::uuid);
 
 GRANT SELECT, INSERT, UPDATE ON TABLE store_setting TO ata_app;
+
+-- Isi otomatis baris store_setting untuk toko yang sudah ada sebelumnya.
+INSERT INTO store_setting (tenant_id, store_id)
+SELECT tenant_id, store_id
+FROM store
+ON CONFLICT (tenant_id, store_id) DO NOTHING;
