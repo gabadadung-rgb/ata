@@ -74,17 +74,29 @@ pub struct FfiBarangDenganSatuanView {
 }
 
 /// Masukan tambah baris penjualan bersatuan atau beli per nominal (`format v2`).
+///
+/// Harga, nama satuan, isi konversi, dan `allow_fraction` dibaca dari database oleh `ata-core`.
+/// Tepat satu dari `qty_milli` atau `nominal_terkunci_rp` harus diisi (`> 0`).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiTambahBarisSatuanInput {
     pub cart_id: Vec<u8>,
     pub expected_revision: i64,
     pub product_id: Vec<u8>,
     pub unit_id: Vec<u8>,
+    pub qty_milli: Option<i64>,
+    pub nominal_terkunci_rp: Option<i64>,
+    pub sekarang_ms: i64,
+}
+
+/// Hasil tambah baris penjualan bersatuan/nominal agar layar menampilkan angka yang sama
+/// persis dengan yang disimpan `ata-core` di database.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiHasilTambahBarisSatuan {
+    pub state: FfiViewState,
     pub unit_name: String,
-    pub conversion_milli: i64,
-    pub qty_milli: i64,
     pub unit_price: i64,
-    pub locked_subtotal_rp: Option<i64>,
+    pub qty_milli: i64,
+    pub line_total: i64,
 }
 
 /// Hasil hitung pembelian per nominal rupiah dari `ata-core`.
@@ -293,28 +305,36 @@ impl FfiMesinKasir {
     }
 
     /// Menambah baris jual bersatuan atau beli per nominal (`format v2`) ke keranjang aktif.
+    /// Harga, nama satuan, isi konversi, dan `allow_fraction` dibaca dari database oleh `ata-core`.
     pub fn tambah_baris_jual_satuan(
         &self,
         input: FfiTambahBarisSatuanInput,
-    ) -> Result<FfiViewState, FfiUiError> {
+    ) -> Result<FfiHasilTambahBarisSatuan, FfiUiError> {
         let req = InputTambahBarangSatuan {
             cart_id: ke_id_16(&input.cart_id, "cart_id")?,
             expected_revision: input.expected_revision,
             product_id: ke_id_16(&input.product_id, "product_id")?,
             unit_id: ke_id_16(&input.unit_id, "unit_id")?,
-            unit_name: input.unit_name,
-            conversion_milli: input.conversion_milli,
             qty_milli: input.qty_milli,
-            unit_price: input.unit_price,
-            locked_subtotal_rp: input.locked_subtotal_rp,
+            nominal_terkunci_rp: input.nominal_terkunci_rp,
+            sekarang_ms: input.sekarang_ms,
         };
-        self.mesin
+        let hasil = self
+            .mesin
             .dengan_db(|db| Ok(tambah_barang_satuan(db, &req).map_err(err_input)))
             .map_err(peta_error)??;
-        self.mesin
+        let state = self
+            .mesin
             .state_saat_ini()
             .map(peta_view_state)
-            .map_err(peta_error)
+            .map_err(peta_error)?;
+        Ok(FfiHasilTambahBarisSatuan {
+            state,
+            unit_name: hasil.unit_name,
+            unit_price: hasil.unit_price,
+            qty_milli: hasil.qty_milli,
+            line_total: hasil.line_total,
+        })
     }
 
     /// Membuka keranjang baru agar baris barang bersatuan/nominal dapat ditambahkan langsung.

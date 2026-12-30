@@ -1,14 +1,15 @@
 #![cfg(feature = "dev-seed")]
 //! Tes integrasi UniFFI `4C.1 PR-4d`:
 //! - `simpan_barang_baru` lewat `FfiMesinKasir`, tutup, buka ulang -> barang & satuan tetap ada.
-//! - `hitung_beli_nominal_ffi` (Rp 5.000 pada Rp 18.000/kg -> 278 gram, tolak `allow_fraction = false`).
-//! - `tambah_baris_jual_satuan` + bayar tunai -> struk menampilkan `total = 5.000` dan `unit_name = "Kg"`.
+//! - `tambah_baris_jual_satuan` membaca harga, isi satuan, dan `allow_fraction` **dari database**,
+//!   mengembalikan `unit_name`, `unit_price`, `qty_milli`, dan `line_total` sesuai yang disimpan.
+//! - Uji negatif: kedua field diisi, keduanya kosong, nilai 0/negatif, pecahan/nominal pada
+//!   satuan `allow_fraction = false`, dan `unit_id` milik barang lain ditolak.
 //! - Masukan mengandung `harga_setor` ditolak rapi tanpa panic.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use ata_core::perintah::hash_awal;
 use ata_ffi::barang_satuan::{
     FfiBarangBaruInput, FfiSatuanInput, FfiTambahBarisSatuanInput, hitung_beli_nominal_ffi,
 };
@@ -45,7 +46,7 @@ fn ffi_simpan_barang_tutup_buka_dan_jual_nominal_5000() {
     let db_str = db_path.to_string_lossy().to_string();
     let kunci = vec![0x33u8; 32];
 
-    // 1) Hitung nominal lewat FFI.
+    // 1) Pratinjau hitung nominal lewat FFI.
     let hitung = hitung_beli_nominal_ffi(5_000, 18_000, "Kg".to_owned(), 1_000, true)
         .expect("hitung nominal");
     assert_eq!(hitung.qty_milli, 278);
@@ -107,6 +108,38 @@ fn ffi_simpan_barang_tutup_buka_dan_jual_nominal_5000() {
             })
             .expect("simpan barang via FFI");
 
+        // Barang kedua untuk uji negatif unit_id bukan milik barang itu.
+        let _ = mesin
+            .simpan_barang_baru(FfiBarangBaruInput {
+                command_id: id(142),
+                actor_user_id: id(10),
+                product_id: id(165),
+                sku: "LAIN-FFI".to_owned(),
+                name: "Barang Lain FFI".to_owned(),
+                barcodes: vec![],
+                ownership_kind: "milik_sendiri".to_owned(),
+                primary_location: String::new(),
+                backup_location: String::new(),
+                track_expiry: false,
+                expiry_alert_days: None,
+                max_shrink_bps: None,
+                min_stock_milli: 0,
+                occurred_at_ms: 1_700_000_002_000,
+                business_date: 20261230,
+                catalog_version: 1,
+                units: vec![FfiSatuanInput {
+                    unit_id: id(166),
+                    unit_name: "Pcs".to_owned(),
+                    conversion_milli: 1_000,
+                    barcode: None,
+                    sell_price_rp: Some(5_000),
+                    is_base: true,
+                    active: true,
+                    allow_fraction: false,
+                }],
+            })
+            .expect("simpan barang kedua");
+
         // Pastikan harga_setor ditolak rapi.
         assert!(
             mesin
@@ -124,7 +157,7 @@ fn ffi_simpan_barang_tutup_buka_dan_jual_nominal_5000() {
                     expiry_alert_days: None,
                     max_shrink_bps: None,
                     min_stock_milli: 0,
-                    occurred_at_ms: 1_700_000_002_000,
+                    occurred_at_ms: 1_700_000_003_000,
                     business_date: 20261230,
                     catalog_version: 1,
                     units: vec![FfiSatuanInput {
@@ -140,8 +173,6 @@ fn ffi_simpan_barang_tutup_buka_dan_jual_nominal_5000() {
                 })
                 .is_err()
         );
-        // Pastikan variabel tidak menimbulkan warning unused import.
-        let _ = hash_awal(&[1u8; 16], &[2u8; 16]);
     }
 
     // 3) Buka ulang FfiMesinKasir -> barang & 2 satuannya tetap ada.
@@ -160,7 +191,7 @@ fn ffi_simpan_barang_tutup_buka_dan_jual_nominal_5000() {
         .expect("gula harus masih ada sesudah buka ulang");
     assert_eq!(gula.units.len(), 2);
 
-    // 4) Buka kasir pakai user dev seed, buat keranjang, tambah nominal Rp 5.000 (278 gram), bayar.
+    // 4) Buka kasir pakai user Siti (PIN 123456), buat keranjang.
     let st = mesin.state_saat_ini().expect("state");
     let user_id = st
         .users
@@ -184,20 +215,51 @@ fn ffi_simpan_barang_tutup_buka_dan_jual_nominal_5000() {
         .buat_keranjang_satuan(id(170), id(171))
         .expect("buat keranjang satuan");
     let cart = st.cart.expect("keranjang baru");
-    let st = mesin
+
+    // 5) Uji negatif: keduanya diisi, keduanya kosong, 0/negatif, pecahan/nominal pada karung,
+    //    serta unit_id milik barang lain -> seluruhnya wajib ditolak.
+    let kasus_salah = [
+        (id(151), Some(1_000), Some(5_000)),
+        (id(151), None, None),
+        (id(151), Some(0), None),
+        (id(151), None, Some(-500)),
+        (id(152), None, Some(5_000)),
+        (id(152), Some(1_500), None),
+        (id(166), Some(1_000), None),
+    ];
+    for (uid, qty, nom) in kasus_salah {
+        assert!(
+            mesin
+                .tambah_baris_jual_satuan(FfiTambahBarisSatuanInput {
+                    cart_id: cart.cart_id.clone(),
+                    expected_revision: cart.revision,
+                    product_id: gula.product_id.clone(),
+                    unit_id: uid,
+                    qty_milli: qty,
+                    nominal_terkunci_rp: nom,
+                    sekarang_ms: 1_700_000_004_000,
+                })
+                .is_err()
+        );
+    }
+
+    // 6) Uji sah: beli nominal Rp 5.000 -> harga 18.000 dan 278 gram dihitung dari DB.
+    let hasil = mesin
         .tambah_baris_jual_satuan(FfiTambahBarisSatuanInput {
             cart_id: cart.cart_id,
             expected_revision: cart.revision,
             product_id: gula.product_id.clone(),
             unit_id: id(151),
-            unit_name: "Kg".to_owned(),
-            conversion_milli: 1_000,
-            qty_milli: 278,
-            unit_price: 18_000,
-            locked_subtotal_rp: Some(5_000),
+            qty_milli: None,
+            nominal_terkunci_rp: Some(5_000),
+            sekarang_ms: 1_700_000_004_000,
         })
         .expect("tambah nominal");
-    let cart = st.cart.expect("keranjang sesudah tambah");
+    assert_eq!(hasil.unit_name, "Kg");
+    assert_eq!(hasil.unit_price, 18_000);
+    assert_eq!(hasil.qty_milli, 278);
+    assert_eq!(hasil.line_total, 5_000);
+    let cart = hasil.state.cart.expect("keranjang sesudah tambah");
     assert_eq!(cart.total, 5_000);
 
     let st = mesin

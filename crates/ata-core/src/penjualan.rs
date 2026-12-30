@@ -440,54 +440,63 @@ pub fn tambah_barang(
     Ok(info)
 }
 
-/// Masukan untuk menambah baris penjualan dengan snapshot satuan (dan opsional nominal terkunci).
+/// Masukan untuk menambah baris penjualan bersatuan atau beli per nominal (`format v2`).
+///
+/// Harga, `unit_name`, `conversion_milli`, dan `allow_fraction` **wajib dibaca dari database**
+/// oleh `ata-core`, bukan dipercaya dari parameter pemanggil/UI.
+/// Tepat satu dari `qty_milli` atau `nominal_terkunci_rp` harus diisi (`> 0`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InputTambahBarangSatuan {
     pub cart_id: [u8; PANJANG_ID],
     pub expected_revision: i64,
     pub product_id: [u8; PANJANG_ID],
     pub unit_id: [u8; PANJANG_ID],
+    pub qty_milli: Option<i64>,
+    pub nominal_terkunci_rp: Option<i64>,
+    pub sekarang_ms: i64,
+}
+
+/// Hasil penambahan baris bersatuan/nominal lengkap dengan angka final dari database.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HasilTambahBarangSatuan {
+    pub keranjang: InfoKeranjang,
     pub unit_name: String,
-    pub conversion_milli: i64,
-    pub qty_milli: i64,
     pub unit_price: i64,
-    pub locked_subtotal_rp: Option<i64>,
+    pub qty_milli: i64,
+    pub line_total: i64,
 }
 
 /// Menambahkan baris penjualan bersatuan (mis. dus/karung) atau beli per nominal (`format v2`).
 ///
-/// Snapshot `unit_id`, `unit_name`, dan `conversion_milli` selalu disimpan bersama di `cart_line`
-/// lalu disalin ke `sale_line` saat bayar agar riwayat tidak berubah bila ukuran dus diganti.
+/// Snapshot `unit_id`, `unit_name`, dan `conversion_milli` selalu diambil dari `product_unit`
+/// di database lalu disalin ke `sale_line` saat bayar agar riwayat tidak berubah.
 pub fn tambah_barang_satuan(
     db: &mut Database,
     input: &InputTambahBarangSatuan,
-) -> Result<InfoKeranjang, ErrorPenjualan> {
-    if input.unit_name.trim().is_empty() || input.unit_name.chars().any(char::is_control) {
-        return Err(ErrorPenjualan::DataRusak(
-            "unit_name wajib terisi dan tanpa karakter kontrol".to_owned(),
-        ));
-    }
-    if input.unit_price <= 0 {
-        return Err(ErrorPenjualan::DataRusak(format!(
-            "unit_price wajib > 0 (diterima {})",
-            input.unit_price
-        )));
-    }
-    let _ = hitung_stok_dasar_milli(input.qty_milli, Some(input.conversion_milli))
-        .map_err(|e| ErrorPenjualan::DataRusak(format!("satuan/jumlah tidak valid: {e}")))?;
-
-    if let Some(locked) = input.locked_subtotal_rp {
-        if locked <= 0 {
-            return Err(ErrorPenjualan::DataRusak(format!(
-                "locked_subtotal_rp wajib > 0 (diterima {locked})"
-            )));
+) -> Result<HasilTambahBarangSatuan, ErrorPenjualan> {
+    let is_nominal = match (input.qty_milli, input.nominal_terkunci_rp) {
+        (Some(qty), None) => {
+            if qty <= 0 {
+                return Err(ErrorPenjualan::Uang(ErrorUang::JumlahHarusPositif {
+                    nilai: qty,
+                }));
+            }
+            false
         }
-    } else {
-        let _ = hitung_nilai_baris(
-            JumlahMilli::dari_i64(input.qty_milli),
-            Rupiah::dari_i64(input.unit_price),
-        )?;
-    }
+        (None, Some(nom)) => {
+            if nom <= 0 {
+                return Err(ErrorPenjualan::DataRusak(format!(
+                    "nominal_terkunci_rp wajib > 0 (diterima {nom})"
+                )));
+            }
+            true
+        }
+        _ => {
+            return Err(ErrorPenjualan::DataRusak(
+                "tepat satu dari qty_milli atau nominal_terkunci_rp harus diisi".to_owned(),
+            ));
+        }
+    };
 
     let tx = db
         .conn_mut()
@@ -508,6 +517,94 @@ pub fn tambah_barang_satuan(
         Some(_) => {}
     }
 
+    let unit_row: Option<(String, i64, Option<i64>, i64, i64)> = tx
+        .query_row(
+            "SELECT unit_name, conversion_milli, sell_price_rp, active, allow_fraction
+             FROM product_unit
+             WHERE unit_id = ?1 AND product_id = ?2",
+            (&input.unit_id[..], &input.product_id[..]),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .optional()?;
+    let Some((unit_name, conversion_milli, sell_price_rp, unit_aktif, allow_fraction_i64)) =
+        unit_row
+    else {
+        return Err(ErrorPenjualan::DataRusak(
+            "satuan tidak ditemukan untuk barang tersebut".to_owned(),
+        ));
+    };
+    if unit_aktif == 0 {
+        return Err(ErrorPenjualan::SatuanNonaktif { unit_name });
+    }
+    if conversion_milli <= 0 {
+        return Err(ErrorPenjualan::DataRusak(format!(
+            "conversion_milli satuan '{unit_name}' tidak valid ({conversion_milli})"
+        )));
+    }
+    let allow_fraction = allow_fraction_i64 != 0;
+
+    let unit_price = if let Some(p) = sell_price_rp {
+        p
+    } else {
+        let harga_dasar: Option<i64> = tx
+            .query_row(
+                "SELECT amount FROM price
+                 WHERE product_id = ?1
+                   AND valid_from <= ?2
+                   AND (valid_to IS NULL OR ?2 < valid_to)
+                 ORDER BY valid_from DESC
+                 LIMIT 1",
+                (&input.product_id[..], input.sekarang_ms),
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(dasar) = harga_dasar else {
+            return Err(ErrorPenjualan::HargaTidakDitemukan);
+        };
+        let pembilang = i128::from(dasar)
+            .checked_mul(i128::from(conversion_milli))
+            .ok_or(ErrorPenjualan::LuapanAritmetika)?;
+        crate::uang::bagi_bulat_setengah_jauh_dari_nol(pembilang, i128::from(SKALA_MILLI))?
+    };
+    if unit_price <= 0 {
+        return Err(ErrorPenjualan::DataRusak(format!(
+            "harga satuan '{unit_name}' wajib > 0 (diterima {unit_price})"
+        )));
+    }
+
+    let (qty_milli, locked_subtotal_rp, line_total) = if is_nominal {
+        if !allow_fraction {
+            return Err(ErrorPenjualan::DataRusak(format!(
+                "satuan '{unit_name}' tidak boleh dijual per nominal rupiah"
+            )));
+        }
+        let nom = input.nominal_terkunci_rp.unwrap_or(0);
+        let pembilang = i128::from(nom)
+            .checked_mul(i128::from(SKALA_MILLI))
+            .ok_or(ErrorPenjualan::LuapanAritmetika)?;
+        let qty =
+            crate::uang::bagi_bulat_setengah_jauh_dari_nol(pembilang, i128::from(unit_price))?;
+        if qty <= 0 {
+            return Err(ErrorPenjualan::Uang(ErrorUang::JumlahHarusPositif {
+                nilai: qty,
+            }));
+        }
+        (qty, Some(nom), nom)
+    } else {
+        let qty = input.qty_milli.unwrap_or(0);
+        if !allow_fraction && qty % SKALA_MILLI != 0 {
+            return Err(ErrorPenjualan::DataRusak(format!(
+                "satuan '{unit_name}' tidak boleh dijual pecahan"
+            )));
+        }
+        let total =
+            hitung_nilai_baris(JumlahMilli::dari_i64(qty), Rupiah::dari_i64(unit_price))?.nilai();
+        (qty, None, total)
+    };
+
+    let _ = hitung_stok_dasar_milli(qty_milli, Some(conversion_milli))
+        .map_err(|e| ErrorPenjualan::DataRusak(format!("satuan/jumlah tidak valid: {e}")))?;
+
     let next_line_no: i64 = tx.query_row(
         "SELECT COALESCE(MAX(line_no), 0) + 1 FROM cart_line WHERE cart_id = ?1",
         [&input.cart_id[..]],
@@ -523,12 +620,12 @@ pub fn tambah_barang_satuan(
             &input.cart_id[..],
             next_line_no,
             &input.product_id[..],
-            input.qty_milli,
-            input.unit_price,
-            input.locked_subtotal_rp,
+            qty_milli,
+            unit_price,
+            locked_subtotal_rp,
             &input.unit_id[..],
-            &input.unit_name,
-            input.conversion_milli,
+            &unit_name,
+            conversion_milli,
         ),
     )?;
 
@@ -536,7 +633,13 @@ pub fn tambah_barang_satuan(
     naikkan_revisi(&tx, &input.cart_id, header.revision)?;
     let info = baca_keranjang_tx(&tx, &input.cart_id)?;
     tx.commit()?;
-    Ok(info)
+    Ok(HasilTambahBarangSatuan {
+        keranjang: info,
+        unit_name,
+        unit_price,
+        qty_milli,
+        line_total,
+    })
 }
 
 /// Mengubah jumlah barang pada satu baris keranjang `open`.

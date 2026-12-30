@@ -303,14 +303,13 @@ fn simpan_barang_tutup_buka_dan_jual_karung_25kg() {
             expected_revision: cart.revision,
             product_id: id(50),
             unit_id: id(52),
-            unit_name: "Karung 25kg".to_owned(),
-            conversion_milli: 25_000,
-            qty_milli: 1_000,
-            unit_price: 440_000,
-            locked_subtotal_rp: None,
+            qty_milli: Some(1_000),
+            nominal_terkunci_rp: None,
+            sekarang_ms: 1_700_000_002_000,
         },
     )
-    .expect("tambah karung");
+    .expect("tambah karung")
+    .keranjang;
     let bayar = bayar_tunai(
         &mut db,
         &InputBayarTunai {
@@ -438,14 +437,13 @@ fn keranjang_satuan_berbeda_dan_dua_nominal_tidak_tergabung_termasuk_ditahan() {
             expected_revision: cart.revision,
             product_id: id(90),
             unit_id: id(91),
-            unit_name: "Kg".to_owned(),
-            conversion_milli: 1_000,
-            qty_milli: 1_000,
-            unit_price: 18_000,
-            locked_subtotal_rp: None,
+            qty_milli: Some(1_000),
+            nominal_terkunci_rp: None,
+            sekarang_ms: 1_700_000_002_000,
         },
     )
-    .expect("tambah 1 kg");
+    .expect("tambah 1 kg")
+    .keranjang;
 
     // 2) Baris Karung 25kg (barang sama, satuan beda)
     let cart = tambah_barang_satuan(
@@ -455,11 +453,9 @@ fn keranjang_satuan_berbeda_dan_dua_nominal_tidak_tergabung_termasuk_ditahan() {
             expected_revision: cart.revision,
             product_id: id(90),
             unit_id: id(92),
-            unit_name: "Karung 25kg".to_owned(),
-            conversion_milli: 25_000,
-            qty_milli: 1_000,
-            unit_price: 440_000,
-            locked_subtotal_rp: None,
+            qty_milli: Some(1_000),
+            nominal_terkunci_rp: None,
+            sekarang_ms: 1_700_000_002_000,
         },
     )
     .expect("tambah 1 karung");
@@ -469,17 +465,16 @@ fn keranjang_satuan_berbeda_dan_dua_nominal_tidak_tergabung_termasuk_ditahan() {
         &mut db,
         &InputTambahBarangSatuan {
             cart_id: id(93),
-            expected_revision: cart.revision,
+            expected_revision: cart.keranjang.revision,
             product_id: id(90),
             unit_id: id(91),
-            unit_name: "Kg".to_owned(),
-            conversion_milli: 1_000,
-            qty_milli: 278,
-            unit_price: 18_000,
-            locked_subtotal_rp: Some(5_000),
+            qty_milli: None,
+            nominal_terkunci_rp: Some(5_000),
+            sekarang_ms: 1_700_000_002_000,
         },
     )
-    .expect("tambah nominal 5000");
+    .expect("tambah nominal 5000")
+    .keranjang;
 
     // 4) Nominal kedua: Rp 5.000 -> 278 gram (tidak boleh tergabung dengan baris 3)
     let cart = tambah_barang_satuan(
@@ -489,14 +484,13 @@ fn keranjang_satuan_berbeda_dan_dua_nominal_tidak_tergabung_termasuk_ditahan() {
             expected_revision: cart.revision,
             product_id: id(90),
             unit_id: id(91),
-            unit_name: "Kg".to_owned(),
-            conversion_milli: 1_000,
-            qty_milli: 278,
-            unit_price: 18_000,
-            locked_subtotal_rp: Some(5_000),
+            qty_milli: None,
+            nominal_terkunci_rp: Some(5_000),
+            sekarang_ms: 1_700_000_002_000,
         },
     )
-    .expect("tambah nominal 5000 kedua");
+    .expect("tambah nominal 5000 kedua")
+    .keranjang;
 
     assert_eq!(cart.lines.len(), 4);
     assert_eq!(
@@ -603,14 +597,13 @@ fn tahan_lanjut_segar_karung_dan_nominal_serta_tolak_satuan_berubah() {
             expected_revision: cart.revision,
             product_id: id(110),
             unit_id: id(112),
-            unit_name: "Karung 25kg".to_owned(),
-            conversion_milli: 25_000,
-            qty_milli: 1_000,
-            unit_price: 440_000,
-            locked_subtotal_rp: None,
+            qty_milli: Some(1_000),
+            nominal_terkunci_rp: None,
+            sekarang_ms: 1_700_000_002_000,
         },
     )
-    .expect("tambah karung");
+    .expect("tambah karung")
+    .keranjang;
     let cart = tambah_barang_satuan(
         &mut db,
         &InputTambahBarangSatuan {
@@ -618,14 +611,13 @@ fn tahan_lanjut_segar_karung_dan_nominal_serta_tolak_satuan_berubah() {
             expected_revision: cart.revision,
             product_id: id(110),
             unit_id: id(111),
-            unit_name: "Kg".to_owned(),
-            conversion_milli: 1_000,
-            qty_milli: 278,
-            unit_price: 18_000,
-            locked_subtotal_rp: Some(5_000),
+            qty_milli: None,
+            nominal_terkunci_rp: Some(5_000),
+            sekarang_ms: 1_700_000_002_000,
         },
     )
-    .expect("tambah nominal 5000");
+    .expect("tambah nominal 5000")
+    .keranjang;
 
     let ditahan = tahan_keranjang(
         &mut db,
