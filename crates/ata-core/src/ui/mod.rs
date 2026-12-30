@@ -125,16 +125,10 @@ pub struct MesinKasir {
 impl Drop for MesinKasir {
     fn drop(&mut self) {
         // Beri sinyal berhenti terlebih dahulu agar kedua thread segera bangun dan keluar.
-        if let Ok(mut k) = self.inti.koord.lock() {
-            k.berhenti = true;
-            self.inti.cv.notify_all();
-        }
-        if let Ok(mut k) = self.inti.koord_unduh.lock() {
-            k.berhenti = true;
-            self.inti.cv_unduh.notify_all();
-        }
+        self.minta_berhenti();
 
         // Tunggu thread pekerja selesai (hindari self-deadlock jika drop dipanggil dari callback).
+        // Catatan: pada Android, `join()` tidak boleh dipanggil di main/UI thread.
         let id_sekarang = thread::current().id();
         if let Some(handle) = self.pekerja_sinkron.take()
             && handle.thread().id() != id_sekarang
@@ -150,6 +144,20 @@ impl Drop for MesinKasir {
 }
 
 impl MesinKasir {
+    /// Memberi sinyal berhenti ke kedua pekerja latar secara **non-blocking** (tanpa `join()`).
+    ///
+    /// Aman dipanggil dari main/UI thread Android (misalnya di `onCleared()`).
+    pub fn minta_berhenti(&self) {
+        if let Ok(mut k) = self.inti.koord.lock() {
+            k.berhenti = true;
+            self.inti.cv.notify_all();
+        }
+        if let Ok(mut k) = self.inti.koord_unduh.lock() {
+            k.berhenti = true;
+            self.inti.cv_unduh.notify_all();
+        }
+    }
+
     /// Membuka database SQLCipher dari file dan memulihkan konteks sesi/keranjang terbuka.
     ///
     /// # Errors

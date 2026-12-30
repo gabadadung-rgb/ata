@@ -168,3 +168,66 @@ fn ulangi_buka_picu_dan_drop_100_kali_tanpa_macet() -> Result<(), String> {
     }
     Ok(())
 }
+
+#[test]
+fn minta_berhenti_langsung_kembali_saat_unduhan_berjalan() -> Result<(), String> {
+    let dir = tempdir().map_err(|e| e.to_string())?;
+    let db_path = dir.path().join("minta_berhenti.db");
+    let kunci = KunciDb::dari_bytes(KUNCI_UJI);
+    let mut db = buka_db(&db_path, &kunci).map_err(|e| format!("{e:?}"))?;
+    simpan_identitas_perangkat(
+        db.conn_mut(),
+        &IdentitasPerangkatBaru {
+            tenant_id: TENANT_ID,
+            store_id: STORE_ID,
+            device_id: DEVICE_ID,
+            store_code: "TOKO-01".to_owned(),
+            device_code: "KSR-01".to_owned(),
+        },
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    drop(db);
+
+    let masuk = Arc::new(AtomicBool::new(false));
+    let selesai = Arc::new(AtomicBool::new(false));
+    let mesin = MesinKasir::buka(
+        &db_path,
+        &kunci,
+        Arc::new(JamTetap),
+        Arc::new(IdUji(AtomicUsize::new(1))),
+        1,
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    mesin.pasang_pengunduh_sinkron(Arc::new(PengunduhSedangBerjalan {
+        masuk: Arc::clone(&masuk),
+        selesai: Arc::clone(&selesai),
+        tunggu_ms: 300,
+    }));
+    mesin.picu_unduh().map_err(|e| format!("{e:?}"))?;
+
+    let mulai = Instant::now();
+    while !masuk.load(Ordering::SeqCst) {
+        if mulai.elapsed() > Duration::from_secs(2) {
+            return Err("pekerja unduh tidak mulai dalam 2 detik".to_owned());
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    // minta_berhenti() harus langsung kembali tanpa menunggu callback 300 ms selesai.
+    let t_sinyal = Instant::now();
+    mesin.minta_berhenti();
+    let durasi_sinyal = t_sinyal.elapsed();
+    assert!(
+        durasi_sinyal < Duration::from_millis(50),
+        "minta_berhenti() harus non-blocking, memakan waktu {durasi_sinyal:?}"
+    );
+    assert!(
+        !selesai.load(Ordering::SeqCst),
+        "callback unduhan seharusnya masih berjalan saat minta_berhenti() kembali"
+    );
+
+    // drop() di thread ini tetap menunggu callback sampai selesai.
+    drop(mesin);
+    assert!(selesai.load(Ordering::SeqCst));
+    Ok(())
+}
