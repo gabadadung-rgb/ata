@@ -5,6 +5,7 @@ on:
     branches: ["**"]
   pull_request:
     branches: ["main"]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   workflow_dispatch:
 
 permissions:
@@ -78,7 +79,28 @@ jobs:
       - name: Jalankan gate penuh
         env:
           ATA_MIGRATION_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
+          ATA_EVENT_NAME: ${{ github.event_name }}
+          ATA_REF_NAME: ${{ github.ref_name }}
+          ATA_PR_ACTION: ${{ github.event_name == 'pull_request' && github.event.action || '' }}
+          ATA_PENJAGA_DISETUJUI: ${{ github.event_name == 'pull_request' && github.event.action != 'synchronize' && contains(github.event.pull_request.labels.*.name, 'disetujui-pemilik-penjaga') && 'true' || 'false' }}
         run: ./gate.sh penuh
+
+  cabut-label-commit-baru:
+    name: Cabut label persetujuan penjaga saat ada commit baru
+    if: github.event_name == 'pull_request' && github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'disetujui-pemilik-penjaga')
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Cabut label disetujui-pemilik-penjaga agar commit baru wajib ditinjau ulang
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          gh api -X DELETE "repos/${REPO}/issues/${PR_NUMBER}/labels/disetujui-pemilik-penjaga"
+          echo "Label disetujui-pemilik-penjaga dicabut karena ada commit baru pada PR #${PR_NUMBER}."
 
   skema-pg19:
     name: Uji skema PostgreSQL 19
