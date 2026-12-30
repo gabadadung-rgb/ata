@@ -499,6 +499,74 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             }
+                        } else if (adalahDebug && layarPr4b == "uji_tombol_cepat") {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(innerPadding),
+                                color = AtaColors.Background,
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Text(
+                                        text = "Tombol Cepat Barang (Pratinjau Debug)",
+                                        color = AtaColors.Ink,
+                                        fontSize = 20.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    Text(
+                                        text = "Nama dan ukuran barang (seperti Air Mineral 600ml) tampil utuh dan bisa digeser ke samping di layar sempit. Pratinjau ini hanya aktif di build debug.",
+                                        color = AtaColors.Muted,
+                                        fontSize = 13.sp,
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(AtaColors.SurfaceSubtle, RoundedCornerShape(12.dp))
+                                            .padding(10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        ChipBarangCepat(
+                                            namaBarang = "Air Mineral 600ml (Contoh)",
+                                            hargaRp = 4_000L,
+                                            aktif = true,
+                                            onKlik = {},
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(AtaColors.SurfaceSubtle, RoundedCornerShape(12.dp))
+                                            .padding(10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        ChipBarangCepat(
+                                            namaBarang = "Beras Premium 1kg (Contoh)",
+                                            hargaRp = 16_000L,
+                                            aktif = true,
+                                            onKlik = {},
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(AtaColors.SurfaceSubtle, RoundedCornerShape(12.dp))
+                                            .padding(10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        ChipBarangCepat(
+                                            namaBarang = "Gula Pasir 1kg (Contoh)",
+                                            hargaRp = 18_000L,
+                                            aktif = true,
+                                            onKlik = {},
+                                        )
+                                    }
+                                }
+                            }
                         } else when (val s = uiState) {
                             UiKasirState.Memuat -> LayarMemuat(
                                 versiCore = versi,
