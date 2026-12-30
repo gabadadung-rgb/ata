@@ -123,7 +123,8 @@ Seluruh `RFC-0019` s/d `RFC-0024` sudah **Disetujui**. Khusus `RFC-0019` s/d `RF
   - **Cek:** ADR disetujui pemilik (`ADR-0042` sudah ada); uji jalan di HP/emulator Android asli dan bentrok simbol dengan OpenSSL SQLCipher (`ADR-0009`) dicek di `4P.2`.
   - **Ketergantungan:** `RFC-0019`–`RFC-0022` disetujui pemilik.
   - **Status RFC/ADR:** `RFC-0021`, `RFC-0022` **Disetujui**; `ADR-0042` (Disetujui).
-- [ ] **4P.2 Token sesi pemilik & *envelope encryption* antrean offline.** Implementasi token sesi pemilik berumur pendek (*idle lock* wajib jam monotonik `elapsedRealtime`), kunci publik enkripsi server bertanda tangan Ed25519 di data turun, dan pembungkus *ciphertext* memakai **`aws-lc-rs 1.20.0`** (tanpa pustaka AEAD baru, `ADR-0042`) untuk `harga_beli` dan `harga_setor` (AAD per baris sesuai `RFC-0022`).
+- [x] **4P.2 Token sesi pemilik & *envelope encryption* antrean offline.** Implementasi token sesi pemilik berumur pendek (*idle lock* wajib jam monotonik `elapsedRealtime`), kunci publik enkripsi server bertanda tangan Ed25519 di data turun, dan pembungkus *ciphertext* memakai **`aws-lc-rs 1.20.0`** (tanpa pustaka AEAD baru, `ADR-0042`) untuk `harga_beli` dan `harga_setor` (AAD per baris sesuai `RFC-0022`).
+  - **Catatan jujur:** perlindungan `harga_beli`/`harga_setor` di antrean kirim HP **belum terbukti** secara end-to-end (dipindah ke `4E.1` dan `4G.1`), dan uji runtime **ARM64 di HP asli masih wajib** (`5.5`).
   - **Cek:** kasir tidak pernah bisa membaca `harga_beli`/`harga_setor` di antrean maupun data turun; anti-bocor `BUG-0007` lolos tes otomatis; cek tidak ada bentrok simbol dengan SQLCipher OpenSSL (`ADR-0009`) di `ata-ffi`.
   - **a. Sudah di kode + CI (sudah di `main` dan punya tes):**
     - [x] Enkripsi offline `aws-lc-rs 1.20.0`, tanda tangan v2 (`ata.server_enc_key.v2`), `verify_strict` (`BUG-0065` bagian `ata-core`), pencocokan `tenant_id` & `alg_suite`, serta `SesiPemilik` berbasis jam monotonik (**PR #76, #81** — tes: `crates/ata-core/tests/enkripsi_offline_4p2.rs`).
@@ -136,10 +137,11 @@ Seluruh `RFC-0019` s/d `RFC-0024` sudah **Disetujui**. Khusus `RFC-0019` s/d `RF
     - [x] Jalur HP hanya boleh memakai `enkripsi_nominal_rupiah_terverifikasi` (`enkripsi_nominal_rupiah` diubah dari `pub` menjadi `pub(crate)` di `crates/ata-core/src/enkripsi_offline.rs:331`; bukti compiler `E0603` dari luar `ata-core`, **PR #89**).
     - [x] Verifikasi Ed25519 di `ata-server` (`enroll.rs` dan `downlink.rs`) memakai `ed25519-dalek::VerifyingKey::verify_strict` sehingga menolak kunci titik identitas, kunci nol, dan `y = p` sambil tetap menerima tanda tangan sah (**PR #89** — tes: `crates/ata-server/tests/ed25519_aws_lc_rs_perilaku.rs`).
     - [x] Biner tes `ata-core` (`uji_runtime_android_4p2`) yang menggabungkan `SQLCipher` + `aws-lc-rs` + `Ed25519` dalam satu proses lulus di emulator Android `x86_64` CI (**PR #90** — run `52660313545`, `1 passed; 0 failed`).
+    - [x] Tes instrumentasi Pilihan B (`UjiRuntimeFfiTest.kt`, feature Cargo `uji-runtime` yang terbukti tidak ada di build rilis `nm -D`) memuat `libata_ffi.so` langsung di dalam proses aplikasi Android dan lulus `connectedDebugAndroidTest` di emulator `x86_64` dari `main` (**PR #93** — run `52664234842`, `BUILD SUCCESSFUL in 3m 10s`).
   - **b. Belum ada kode:**
     - *(Tidak ada sisa kode di lingkup `4P.2`; butir melingkar sudah dipindah ke `4E.1`/`4G.1`/`4F.2`/`4M.2`/`5.4c`/`5.5`/`5.6`.)*
   - **c. Belum diuji di HP/emulator asli:**
-    - [ ] Uji jalan runtime `aws-lc-rs 1.20.0` + SQLCipher OpenSSL (`ADR-0009`) dengan **`libata_ffi.so` dimuat di dalam proses aplikasi Android** (tetap `[ ]` sampai tes instrumentasi Pilihan B lulus dan di-merge; uji **ARM64 di HP asli** tetap wajib di `5.5`).
+    - *(Uji runtime `x86_64` di emulator sudah selesai lewat run `52664234842`. Uji **ARM64 di HP asli** tetap **`[ ]`** dan wajib di `5.5`.)*
   - **Ketergantungan:** `4P.1`.
   - **Status RFC/ADR:** `RFC-0022` **Disetujui**; `ADR-0042` (Disetujui); `ADR-0044` (Disetujui).
 
