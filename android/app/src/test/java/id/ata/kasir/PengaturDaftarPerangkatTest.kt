@@ -5,6 +5,7 @@ import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -111,11 +112,22 @@ class PengaturDaftarPerangkatTest {
         var initialSyncDone: Boolean = false,
     ) : PenyimpanIdentitasDb {
         var identitasTersimpan: FfiIdentitasPerangkatBaru? = null
+        var verifyKeyTersimpan: ByteArray? = null
+        var jumlahSimpanDenganKunci: Int = 0
         override fun simpanIdentitasPerangkat(identitas: FfiIdentitasPerangkatBaru) {
             jejak.add("simpan_identitas")
             errorSimpan?.let { throw it }
             identitasTersimpan = identitas
             deviceRegistered = true
+        }
+
+        override fun simpanIdentitasPerangkat(
+            identitas: FfiIdentitasPerangkatBaru,
+            verifyKeyEd25519: ByteArray?,
+        ) {
+            jumlahSimpanDenganKunci += 1
+            verifyKeyTersimpan = verifyKeyEd25519?.copyOf()
+            simpanIdentitasPerangkat(identitas)
         }
 
         override fun statusPerangkat(): Pair<Boolean, Boolean> = deviceRegistered to initialSyncDone
@@ -675,5 +687,49 @@ class PengaturDaftarPerangkatTest {
         }
         assertEquals("https://toko.contoh.id", urlDipanggil)
         assertTrue(kenaPastiBelumTerkirim)
+    }
+
+    @Test
+    fun daftarkan_meneruskan_verify_key_ed25519_ke_penyimpan_db() {
+        val jejak = mutableListOf<String>()
+        val verifyKey = ByteArray(32) { (it + 0x5A).toByte() }
+        val balasanDenganKunci = balasanValid.copy(verifyKeyEd25519 = verifyKey)
+        val db = FakeDb(jejak)
+        val pengatur = PengaturDaftarPerangkat(
+            seedStore = FakeSeedStore(jejak),
+            statusStore = FakeStatusStore(jejak),
+            pembuatBukti = FakeBukti(jejak),
+            klien = FakeKlien(jejak) { balasanDenganKunci },
+            penyimpanDb = db,
+            pemasangKlien = FakePemasang(jejak),
+        )
+
+        val hasil = pengatur.daftarkan(qr)
+
+        assertTrue(hasil is HasilDaftarPerangkat.Berhasil)
+        assertEquals(1, db.jumlahSimpanDenganKunci)
+        assertArrayEquals(verifyKey, db.verifyKeyTersimpan)
+        assertArrayEquals(qr.tenantIdBytes, db.identitasTersimpan?.tenantId)
+    }
+
+    @Test
+    fun daftarkan_tanpa_verify_key_ed25519_tetap_sukses_dengan_null() {
+        val jejak = mutableListOf<String>()
+        val db = FakeDb(jejak)
+        val pengatur = PengaturDaftarPerangkat(
+            seedStore = FakeSeedStore(jejak),
+            statusStore = FakeStatusStore(jejak),
+            pembuatBukti = FakeBukti(jejak),
+            klien = FakeKlien(jejak) { balasanValid.copy(verifyKeyEd25519 = null) },
+            penyimpanDb = db,
+            pemasangKlien = FakePemasang(jejak),
+        )
+
+        val hasil = pengatur.daftarkan(qr)
+
+        assertTrue(hasil is HasilDaftarPerangkat.Berhasil)
+        assertEquals(1, db.jumlahSimpanDenganKunci)
+        assertNull(db.verifyKeyTersimpan)
+        assertTrue(db.deviceRegistered)
     }
 }
