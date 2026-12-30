@@ -135,19 +135,10 @@ Seluruh `RFC-0019` s/d `RFC-0024` sudah **Disetujui**. Khusus `RFC-0019` s/d `RF
     - [x] Pengambilan `GET /v1/devices/trust-anchor` (TLS tervalidasi, `503 TRUST_ANCHOR_NOT_CONFIGURED -> Ok(None)`, tolak tenant lain), `max_entity_tag=16`, dan penyimpanan atomik `verify_key_ed25519` bersama `device_state` saat enroll di `ata-core`/`ata-ffi`/Android (**PR #87** — tes: `enroll_trust_anchor_pr5`, `KlienSinkronHttpsTrustAnchorTest`, `PengaturDaftarPerangkatTest`).
   - **b. Belum ada kode:**
     - [ ] Jalur HP hanya boleh memakai `enkripsi_nominal_rupiah_terverifikasi` — saat ini fungsi tanpa verifikasi (`enkripsi_nominal_rupiah` di `crates/ata-core/src/enkripsi_offline.rs:330`) masih `pub`.
-    - [ ] Enkripsi belum dipakai pada alur transaksi HP (`STOCK_RECEIVE` / titipan), sehingga bagian "Cek" bahwa kasir tidak bisa membaca `harga_beli`/`harga_setor` di antrean belum terbukti end-to-end.
-    - [ ] Server membuka (mendekripsi) amplop data sensitif masuk (`harga_beli`, `harga_setor`) memakai kunci privat yang sudah dimuat di memori, serta menahan data berkunci dengan `enc_key_id` yang belum dikenal sebelum server di-*restart* (catatan `4E.1`).
-    - [ ] Penghitungan otomatis `jumlah_hp_belum_rotasi` oleh server dari status perangkat `active` + `draining` dan antrean/karantina (migrasi `0015+`) — **jangan sambungkan `hapus_kunci_pensiun_aman` ke endpoint mana pun selama angka ini masih diisi pemanggil.**
-    - [ ] Penyambungan token sesi pemilik (`SesiPemilik` + jam monotonik `elapsedRealtime` Android) ke alur login dan layar pemilik (`4F.2`).
     - [ ] Pemeriksaan `verify_strict` / verifikasi Ed25519 di sisi `ata-server` (`aws-lc-rs`, sisa catatan `BUG-0065`).
-    - [ ] Prosedur ganti *trust anchor* Ed25519 / *re-enroll* beserta nasib penjualan yang belum terkirim (`BUG-0066`).
-    - [ ] Autentikasi perangkat HTTP (`mTLS` / tanda tangan Ed25519) untuk `/v1/commands`, `/v1/sync/downlink`, `/v1/devices/status`, dan `/v1/devices/trust-anchor` (tugas `5.4c`: `BUG-0002`, `BUG-0011`, `BUG-0026`).
-    - [ ] Uji dekripsi end-to-end lewat HTTP di `ata-server` memakai kunci **pensiun** dalam latihan pemulihan bag. 5.3.
-  - **c. Belum diuji di HP asli:**
-    - [ ] Validasi sertifikat TLS sungguhan (OS Android / *network security config*) saat memanggil `GET /v1/devices/trust-anchor` — *cara uji:* jalankan `ata-server` HTTPS bersertifikat sah di jaringan lokal/staging, panggil dari HP asli, dan pastikan sertifikat *self-signed*/tidak tepercaya ditolak.
-    - [ ] Penyimpanan `verify_key_ed25519` dari balasan `POST /v1/devices/enroll` langsung ke SQLCipher lokal dan alur layar pendaftaran penuh — *cara uji:* pindai QR fisik di HP asli, tutup paksa lalu buka lagi aplikasi, pastikan `server_enc_verify_key` terisi dan `/v1/devices/trust-anchor` tidak dipanggil.
+    - *(Dipindahkan agar tidak melingkar: alur transaksi HP & dekripsi server ke `4E.1`/`4G.1`, `SesiPemilik` ke `4F.2`, `jumlah_hp_belum_rotasi` ke `4M.2`, autentikasi perangkat ke `5.4c`, `BUG-0066` & uji TLS/enroll ke `5.5`, latensi `< 20 ms` ke `5.6`.)*
+  - **c. Belum diuji di HP/emulator asli:**
     - [ ] Uji jalan runtime `aws-lc-rs 1.20.0` + SQLCipher OpenSSL (`ADR-0009`) di HP/emulator Android asli (pastikan tidak ada bentrok simbol saat runtime) — *cara uji:* pasang APK debug ARM64 di HP/emulator asli, buka DB terenkripsi, lalu jalankan operasi enkripsi & verifikasi kunci.
-    - [ ] Pengukuran latensi enkripsi offline pada HP Android kelas rendah (target `< 20 ms`) — *cara uji:* ukur waktu enkripsi 100 baris berurutan di perangkat target termurah dan catat p99.
   - **Ketergantungan:** `4P.1`.
   - **Status RFC/ADR:** `RFC-0022` **Disetujui**; `ADR-0042` (Disetujui); `ADR-0044` (Disetujui).
 
@@ -190,6 +181,9 @@ Seluruh `RFC-0019` s/d `RFC-0024` sudah **Disetujui**. Khusus `RFC-0019` s/d `RF
 ## Fase 4E: Stok dan Pembelian
 - [ ] **4E.1 Terima barang (`STOCK_RECEIVE = 12`), tempo (`SUPPLIER_SETTLE = 13`), bonus `Rp 0`, kedaluwarsa, dan `harga_beli` terenkripsi.** Status `lunas_laci`, `lunas_kas_toko`, dan `tempo` (`Tandai Lunas` satu kali); input harga per satuan atau total baris; peringatan bila harga beli naik mendekati harga jual; catat **tanggal kedaluwarsa** saat barang masuk untuk barang tertentu + pengingat (**bawaan 30 hari, bisa diubah per barang**); boleh offline terenkripsi.
   - **Cek:** baris bonus `Rp 0` menambah stok tanpa jurnal nominal; `harga_beli` terenkripsi tidak terbaca di sesi kasir dan tidak dikirim kembali di `sync_change_log`; pengingat kedaluwarsa muncul sesuai batas per barang; **kunci baru dapat terkirim ke HP sebelum server di-*restart*, sehingga data berkunci dengan `enc_key_id` yang belum dikenal server wajib ditahan (tunggu/retry), bukan ditolak atau dibuang**.
+  - **Rincian keamanan pindahan dari `4P.2`:**
+    - [ ] Enkripsi `harga_beli` dipakai di alur transaksi HP `STOCK_RECEIVE` (memakai `enkripsi_nominal_rupiah_terverifikasi`) — **Cek:** antrean lokal dan sesi kasir tidak memuat nominal polos `harga_beli`.
+    - [ ] Server membuka (mendekripsi) amplop `harga_beli` masuk memakai kunci privat yang sudah dimuat di memori, serta menahan data dengan `enc_key_id` yang belum dikenal sebelum server di-*restart* — **Cek:** tes HTTP `ata-server` membuktikan amplop terenkripsi (termasuk yang memakai kunci **pensiun**) berhasil dibuka, dan `enc_key_id` tak dikenal ditahan/retry tanpa ditolak atau dibuang.
   - **Ketergantungan:** `4P.2`, `4C.1`, **`RFC-0023` disetujui (`ADR-0039`), TLA+ `BanyakKasir` lulus di CI, dan simulasi banyak HP memakai purwarupa + server tiruan di luar repo lulus (`ADR-0041`)**.
   - **Status RFC/ADR:** `RFC-0019`, `RFC-0021`, `RFC-0022` **Disetujui**.
 - [ ] **4E.2 Koreksi harga beli (`COST_CORRECT = 17`) dan batal antrean (`QUEUE_ITEM_CANCEL = 22`).** Koreksi/lengkapi harga beli dan pembatalan catatan antrean salah ketik lewat perintah baru (antrean lama tidak dihapus sebelum `durable_seq`).
@@ -208,12 +202,16 @@ Seluruh `RFC-0019` s/d `RFC-0024` sudah **Disetujui**. Khusus `RFC-0019` s/d `RF
   - **Status RFC/ADR:** `RFC-0019`, `RFC-0020`, `RFC-0021` **Disetujui**.
 - [ ] **4F.2 Tampilan peran pemilik & kontrol akses (*idle lock*).** Satu HP dengan menu menurut peran & RBAC; pemilik bisa buka menunya tanpa menutup shift kasir; laporan modal/untung/stok/agen hanya diambil saat online dan tidak disimpan permanen di HP.
   - **Cek:** layar pemilik terkunci otomatis setelah idle; kasir tidak bisa mengakses laporan modal/untung maupun menu ubah barang/batas utang.
+  - **Rincian pindahan dari `4P.2`:**
+    - [ ] Sambungkan `SesiPemilik` (wajib memakai jam monotonik `elapsedRealtime` Android, bukan jam dinding) ke alur login dan layar pemilik — **Cek:** tes membuktikan *idle lock* mengunci sesi dan jam dinding dimundurkan tidak memperpanjang sesi.
   - **Ketergantungan:** `4P.2`, `4F.1`.
   - **Status RFC/ADR:** `RFC-0019`, `RFC-0022` **Disetujui**.
 
 ## Fase 4G: Titipan (Konsinyasi) dan Layanan Agen
 - [ ] **4G.1 Barang titip jual (konsinyasi ringan) & jadwal setoran per penitip.** Tambah penitip offline (`CONSIGNOR_CREATE = 25`), terima titipan (`STOCK_ADJUST = 15` dengan `harga_setor` terenkripsi), retur sisa tanpa rugi toko, hilang/opname kurang titipan, *prive* titipan, **jadwal setoran diatur per penitip**, **jumlah terutang bisa dilihat kapan saja + pengingat untuk yang berjadwal**, dan setor ke penitip (`CONSIGNMENT_PAYOUT = 16`).
   - **Cek:** stok titipan tidak menambah aset `Persediaan`; `harga_setor` tidak pernah bocor ke kasir atau `sync_change_log`; potongan nota campuran tidak memotong `Utang Titipan`; pengingat muncul untuk penitip berjadwal.
+  - **Rincian keamanan pindahan dari `4P.2`:**
+    - [ ] Enkripsi `harga_setor` dipakai di alur transaksi titipan HP (memakai `enkripsi_nominal_rupiah_terverifikasi`) dan dibuka server memakai kunci privat — **Cek:** antrean lokal, sesi kasir, dan `sync_change_log` tidak memuat nominal polos `harga_setor`.
   - **Ketergantungan:** `4P.2`, `4C.1`, `4E.3`.
   - **Status RFC/ADR:** `RFC-0019`, `RFC-0020`, `RFC-0021`, `RFC-0022` **Disetujui**.
 - [ ] **4G.2 Layanan agen manual (`AGENT_TX = 20`, `AGENT_VOID = 21`, `AGENT_TX_STATUS = 29`).** Kantong `Saldo Agen / E-Wallet` (bisa dinyalakan/dimatikan pemilik), **tarif agen dari tabel pemilik (kasir boleh ubah dengan izin RBAC)**, **status transaksi agen: `tertunda` (ke akun kliring sementara `2130`), `berhasil` (akui `4220`), `gagal + uang kembali`**, **daftar agen tertunda otomatis muncul sebelum tutup kasir**, tarik tunai, transfer/top-up/pulsa-token, isi/tarik saldo agen, dan batal transaksi agen dengan persetujuan supervisor + alasan wajib.
@@ -230,6 +228,8 @@ Seluruh `RFC-0019` s/d `RFC-0024` sudah **Disetujui**. Khusus `RFC-0019` s/d `RF
   - **Status RFC/ADR:** `RFC-0023` & rencana pembuktian **Disetujui (`ADR-0039`)**; penundaan sementara uji fisik & syarat simulasi komputer **Disetujui (`ADR-0041`)**.
 - [ ] **4M.2 Banyak kasir lewat server (wasit online + terima estafet).** Dukung >5 HP aktif bersamaan (rancang 10, uji 8) yang terhubung ke server: `store_device_roster` bertanda tangan server, tanda tangan Ed25519 per perintah, terima catatan **titipan dari HP lain** (validasi tanda tangan perangkat asal + balas `durable_seq` per `device_id` asal), stok dihitung dari mutasi *append-only*, pencabutan perangkat, serta deteksi & penandaan bentrok (kasbon, saldo agen, retur dobel).
   - **Cek (syarat selesai `4M.2`):** uji paralel 8 perangkat ke **`ata-server` asli + PostgreSQL 19** membuktikan tidak ada transaksi hilang/ganda, catatan estafet valid diterima sekali, *ciphertext* tidak terbaca di kurir, bentrok offline ditandai jujur, dan perangkat dicabut langsung ditolak.
+  - **Rincian pindahan dari `4P.2`:**
+    - [ ] Hitung otomatis `jumlah_hp_belum_rotasi` oleh server dari status unduhan perangkat `active` + `draining` dan antrean/karantina (migrasi `0015+`) — **jangan sambungkan `hapus_kunci_pensiun_aman` ke endpoint mana pun selama angka ini masih diisi pemanggil.** — **Cek:** tes PostgreSQL 19 membuktikan penghapusan kunci pensiun ditolak selama masih ada perangkat `active`/`draining` atau antrean/karantina yang belum memakai kunci baru.
   - **Ketergantungan (syarat mulai):** **TLA+ `BanyakKasir` lulus di CI, simulasi banyak HP memakai purwarupa + server tiruan di luar repo lulus (`ADR-0041`)**, `4D.1`, `4D.4`, `4E.1`. *(Pengujian ke `ata-server` asli adalah syarat selesai `4M.2`, bukan syarat memulainya.)*
   - **Status RFC/ADR:** `RFC-0023` **Disetujui (`ADR-0039`)** — butuh ADR lanjutan untuk format tanda tangan per perintah, estafet server, & `store_device_roster`.
 - [ ] **4M.3 Pertukaran otomatis LAN (router/hotspot) & Bluetooth + estafet HP bersinyal.** Pertukaran catatan peer-to-peer otomatis lewat *version vector* `device_seq`, autentikasi & enkripsi saluran berbasis `store_device_roster`, penemuan otomatis LAN + Bluetooth (cadangan QR), deteksi isolasi klien, pengikatan socket Wi-Fi tanpa internet, serta penerusan otomatis catatan HP tanpa sinyal lewat HP yang kebetulan bersinyal. **Penjualan tunai biasa tidak menunggu siapa pun.**
@@ -244,8 +244,15 @@ Seluruh `RFC-0019` s/d `RFC-0024` sudah **Disetujui**. Khusus `RFC-0019` s/d `RF
 - [ ] **5.4 Kani** untuk uang, pembaca kiriman, dan nomor urut.
 - [ ] **5.4b Fuzzing (`cargo fuzz`)** *(wajib sebelum `5.5`; rencana saja — menunggu persetujuan alat `cargo-fuzz` dan Rust `nightly` khusus fuzzing)*: uji masukan rusak untuk pembaca format kiriman (`perintah.rs`) dan paket unduh (`sinkron_turun.rs`), dijalankan terjadwal tiap malam tanpa mengubah toolchain utama.
 - [ ] **5.4c Autentikasi perangkat pada API server** *(wajib sebelum `5.5` dan sebelum server bisa dijangkau dari luar lokal; rujuk `BUG-0002`, `BUG-0011`, `BUG-0026`)*: pasang mTLS atau tanda tangan Ed25519 per permintaan HTTP pada `POST /v1/commands` (`BUG-0002`), `GET /v1/sync/downlink` (`BUG-0011`), dan `GET /v1/devices/status` (`BUG-0026`) — serta endpoint `GET /v1/devices/trust-anchor` bila ditambahkan di `4P.2` — dan pastikan `tenant_id` diturunkan/diverifikasi dari identitas perangkat yang terautentikasi, bukan dipercaya mentah dari query parameter.
-- [ ] **5.5 Server sungguhan:** hosting, TLS, backup otomatis, latihan pemulihan. *(Wajib ditutup sebelum `5.5`: `BUG-0002`, `BUG-0011`, `BUG-0026`, `BUG-0051`, `BUG-0053`, tugas `5.4b` fuzzing, dan tugas `5.4c` autentikasi perangkat. Uji pendaftaran dari `4.2b.5` yang ditunda ke sini: pindai QR fisik di HP asli, penyimpanan kunci Android Keystore asli, daftar ke server HTTPS asli, dan unduhan awal sampai `initial_sync_done == true`; lihat `ADR-0032`.)*
+- [ ] **5.5 Server sungguhan:** hosting, TLS, backup otomatis, latihan pemulihan. *(Wajib ditutup sebelum `5.5`: `BUG-0002`, `BUG-0011`, `BUG-0026`, `BUG-0051`, `BUG-0053`, **`BUG-0066`**, tugas `5.4b` fuzzing, dan tugas `5.4c` autentikasi perangkat. Uji pendaftaran dari `4.2b.5` yang ditunda ke sini: pindai QR fisik di HP asli, penyimpanan kunci Android Keystore asli, daftar ke server HTTPS asli, dan unduhan awal sampai `initial_sync_done == true`; lihat `ADR-0032`.)*
+  - **Rincian pindahan dari `4P.2`:**
+    - [ ] Prosedur ganti *trust anchor* Ed25519 / *re-enroll* beserta nasib penjualan belum terkirim (`BUG-0066`) — **Cek:** RFC/ADR disetujui dan tes membuktikan tidak ada transaksi belum terkirim hilang saat rotasi *trust anchor*.
+    - [ ] Validasi sertifikat TLS sungguhan (OS Android / *network security config*) saat memanggil `GET /v1/devices/trust-anchor` — **Cek:** sertifikat sah diterima, sertifikat *self-signed*/tidak tepercaya ditolak di HP asli.
+    - [ ] Penyimpanan `verify_key_ed25519` dari balasan `POST /v1/devices/enroll` ke SQLCipher lokal di alur layar penuh — **Cek:** pindai QR fisik, tutup paksa lalu buka lagi aplikasi, `server_enc_verify_key` terisi dan `/v1/devices/trust-anchor` tidak dipanggil.
+    - [ ] Latihan pemulihan bag. 5.3 memakai kunci **pensiun** lewat HTTP end-to-end di `ata-server` — **Cek:** amplop yang dienkripsi memakai kunci pensiun tetap berhasil didekripsi server sesudah *restore*.
 - [ ] **5.6 Uji lapangan:** cabut daya, mode pesawat, router mati (Bluetooth), estafet 1 HP bersinyal, HP termurah, printer termal asli, 8 HP kasir bersamaan, ukur target performa rancangan bagian 3 (`simpan p99 < 20 ms`, `cari barcode p99 < 5 ms`, `buka setelah mati mendadak < 2 detik`), 1 minggu berdampingan dengan catatan lama.
+  - **Rincian pindahan dari `4P.2`:**
+    - [ ] Pengukuran latensi enkripsi offline pada HP Android kelas rendah (target `< 20 ms`) — **Cek:** catat hasil ukur p99 untuk 100 baris berurutan di perangkat target termurah.
 
 **Syarat lanjut ke pilot:** tidak ada transaksi hilang atau ganda, pemulihan backup pernah berhasil, tinjauan akuntan (`4B.6`) selesai, penyelesaian antrean `needs_review` (`4B.2c`) selesai, printer asli lulus uji, dan **uji fisik banyak kasir (`4M.1` & `4M.3`) lulus kriteria**. Minta juga seorang programmer berpengalaman meninjau bagian keamanan dan sinkronisasi.
 
