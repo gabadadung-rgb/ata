@@ -363,3 +363,169 @@ fn simpan_barang_tutup_buka_dan_jual_karung_25kg() {
     assert_eq!(unit_name.as_deref(), Some("Karung 25kg"));
     assert_eq!(conv, Some(25_000));
 }
+
+#[test]
+fn keranjang_satuan_berbeda_dan_dua_nominal_tidak_tergabung_termasuk_ditahan() {
+    use ata_core::penjualan::{InputUbahStatusKeranjang, lanjutkan_keranjang, tahan_keranjang};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("uji_keranjang_pr4c.db");
+    let mut db = siapkan_db(&db_path).expect("siapkan db");
+
+    // Tambah produk gula beserta 2 satuan (Kg dan Karung 25kg).
+    let _ = simpan_barang_baru(
+        &mut db,
+        &InputSimpanBarangBaru {
+            command_id: id(80),
+            actor_user_id: id(10),
+            occurred_at_ms: 1_700_000_001_000,
+            business_date: 20261230,
+            catalog_version: 1,
+            body: ProductCreateBody {
+                product_id: id(90).to_vec(),
+                sku: "GULA-KER".to_owned(),
+                name: "Gula Keranjang".to_owned(),
+                active: true,
+                barcodes: vec![],
+                ownership_kind: "milik_sendiri".to_owned(),
+                primary_location: String::new(),
+                backup_location: String::new(),
+                track_expiry: false,
+                expiry_alert_days: Some(30),
+                max_shrink_bps: None,
+                min_stock_milli: 0,
+                units: vec![
+                    ProductUnitDraft {
+                        unit_id: id(91).to_vec(),
+                        unit_name: "Kg".to_owned(),
+                        conversion_milli: 1_000,
+                        barcode: None,
+                        sell_price_rp: Some(18_000),
+                        is_base: true,
+                        active: true,
+                        allow_fraction: true,
+                    },
+                    ProductUnitDraft {
+                        unit_id: id(92).to_vec(),
+                        unit_name: "Karung 25kg".to_owned(),
+                        conversion_milli: 25_000,
+                        barcode: None,
+                        sell_price_rp: Some(440_000),
+                        is_base: false,
+                        active: true,
+                        allow_fraction: false,
+                    },
+                ],
+            },
+        },
+    )
+    .expect("simpan gula");
+
+    let cart = buat_keranjang(
+        &mut db,
+        &InputBuatKeranjang {
+            cart_id: id(93),
+            sale_id: id(94),
+        },
+    )
+    .expect("buat keranjang");
+
+    // 1) Baris Kg biasa (non-nominal)
+    let cart = tambah_barang_satuan(
+        &mut db,
+        &InputTambahBarangSatuan {
+            cart_id: id(93),
+            expected_revision: cart.revision,
+            product_id: id(90),
+            unit_id: id(91),
+            unit_name: "Kg".to_owned(),
+            conversion_milli: 1_000,
+            qty_milli: 1_000,
+            unit_price: 18_000,
+            locked_subtotal_rp: None,
+        },
+    )
+    .expect("tambah 1 kg");
+
+    // 2) Baris Karung 25kg (barang sama, satuan beda)
+    let cart = tambah_barang_satuan(
+        &mut db,
+        &InputTambahBarangSatuan {
+            cart_id: id(93),
+            expected_revision: cart.revision,
+            product_id: id(90),
+            unit_id: id(92),
+            unit_name: "Karung 25kg".to_owned(),
+            conversion_milli: 25_000,
+            qty_milli: 1_000,
+            unit_price: 440_000,
+            locked_subtotal_rp: None,
+        },
+    )
+    .expect("tambah 1 karung");
+
+    // 3) Nominal pertama: Rp 5.000 -> 278 gram
+    let cart = tambah_barang_satuan(
+        &mut db,
+        &InputTambahBarangSatuan {
+            cart_id: id(93),
+            expected_revision: cart.revision,
+            product_id: id(90),
+            unit_id: id(91),
+            unit_name: "Kg".to_owned(),
+            conversion_milli: 1_000,
+            qty_milli: 278,
+            unit_price: 18_000,
+            locked_subtotal_rp: Some(5_000),
+        },
+    )
+    .expect("tambah nominal 5000");
+
+    // 4) Nominal kedua: Rp 5.000 -> 278 gram (tidak boleh tergabung dengan baris 3)
+    let cart = tambah_barang_satuan(
+        &mut db,
+        &InputTambahBarangSatuan {
+            cart_id: id(93),
+            expected_revision: cart.revision,
+            product_id: id(90),
+            unit_id: id(91),
+            unit_name: "Kg".to_owned(),
+            conversion_milli: 1_000,
+            qty_milli: 278,
+            unit_price: 18_000,
+            locked_subtotal_rp: Some(5_000),
+        },
+    )
+    .expect("tambah nominal 5000 kedua");
+
+    assert_eq!(cart.lines.len(), 4);
+    assert_eq!(
+        cart.ringkasan.total.nilai(),
+        18_000 + 440_000 + 5_000 + 5_000
+    );
+
+    // Tahan lalu lanjutkan keranjang: seluruh 4 baris tetap terpisah dan nilainya utuh.
+    let ditahan = tahan_keranjang(
+        &mut db,
+        &InputUbahStatusKeranjang {
+            cart_id: id(93),
+            expected_revision: cart.revision,
+        },
+    )
+    .expect("tahan keranjang");
+    let lanjut = lanjutkan_keranjang(
+        &mut db,
+        &InputUbahStatusKeranjang {
+            cart_id: id(93),
+            expected_revision: ditahan.revision,
+        },
+    )
+    .expect("lanjutkan keranjang");
+
+    assert_eq!(lanjut.lines.len(), 4);
+    assert_eq!(lanjut.lines[0].unit_name.as_deref(), Some("Kg"));
+    assert_eq!(lanjut.lines[1].unit_name.as_deref(), Some("Karung 25kg"));
+    assert_eq!(lanjut.lines[2].locked_subtotal_rp, Some(5_000));
+    assert_eq!(lanjut.lines[3].locked_subtotal_rp, Some(5_000));
+    assert_eq!(lanjut.ringkasan.total.nilai(), 468_000);
+}
