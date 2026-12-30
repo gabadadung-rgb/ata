@@ -165,7 +165,7 @@ class MainActivity : ComponentActivity() {
                     LaunchedEffect(layarPr4b, uiState) {
                         if (adalahDebug && (layarPr4b == "daftar_barang" || layarPr4b == "uji_persistensi_simpan")) {
                             if (uiState is UiKasirState.PilihanAwal) {
-                                viewModel.pilihModeLatihan()
+                                viewModel.pilihModeContoh()
                             } else if (uiState is UiKasirState.Siap) {
                                 if (layarPr4b == "uji_persistensi_simpan" && !sudahUjiSimpan) {
                                     sudahUjiSimpan = true
