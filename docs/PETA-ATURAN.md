@@ -3,7 +3,9 @@
 > **Arsip kode Android/Kotlin lama:** tag git `arsip-android-kotlin-20261231` (commit `24d26a3` pada `main`).
 > Dokumen ini mencatat seluruh aturan, perlindungan keamanan, dan perilaku yang **hanya** ada di proyek `android/` (Kotlin, XML, atau unit test Kotlin) sebelum penghapusan agar **wajib diterapkan ulang** pada UI baru.
 
-Aturan bisnis inti (uang, stok, izin, tanggal bisnis WIB, UUIDv7, validasi URL/UUID/hex, JSON protokol, QR pendaftaran, dan rencana alur pendaftaran) sudah berada di `crates/ata-core` dan diekspor lewat `crates/ata-ffi`.
+Aturan uang, stok, tanggal bisnis WIB, UUIDv7, validasi URL/UUID/hex, JSON protokol, QR pendaftaran, dan rencana alur pendaftaran berada di `crates/ata-core` dan diekspor lewat `crates/ata-ffi`.
+
+> **Peringatan audit izin:** Cek login dan peran di `ata-core` **BELUM diaudit**. Secara khusus, `simpan_barang_baru` (`crates/ata-core/src/buat_barang.rs`) **tidak memeriksa** login maupun peran pengguna.
 
 ---
 
@@ -91,8 +93,9 @@ Sumber arsip: `android/app/src/debug/java/id/ata/kasir/DataContohDev.kt` dan `an
 Sumber arsip: `MainActivity.kt`, `LayarBayar.kt`, `LayarTutupKasir.kt`, `LayarTambahBarang.kt`, `LayarJualSatuan.kt`, `PemindaiKamera.kt`, `PlatformKasir.kt`.
 
 1. **Filter ketikan angka (`Char::isDigit`)** pada kolom nominal uang/berat/jumlah/pengingat hari (murni UX ketikan; validasi aturan tetap di Rust).
-2. **Pemindai kamera barcode/QR:** izin `CAMERA` opsional (`required="false"`), model ML Kit dibundel agar bekerja **offline** (`ADR-0011`).
-3. **Penghapusan `android/` juga menghapus tes JVM/instrumentasi berikut** (sebagian sudah ada padanannya di `crates/ata-core/tests/`):
+2. **Kolom PIN wajib dikosongkan** setelah setiap percobaan login, baik **berhasil** maupun **gagal**.
+3. **Pemindai kamera barcode/QR:** izin `CAMERA` opsional (`required="false"`), model ML Kit dibundel agar bekerja **offline** (`ADR-0011`).
+4. **Penghapusan `android/` juga menghapus tes JVM/instrumentasi berikut** (sebagian sudah ada padanannya di `crates/ata-core/tests/`):
    - `HitungSatuanAndroidTest.kt`
    - `KlienSinkronHttpsTest.kt`
    - `KlienSinkronHttpsTrustAnchorTest.kt`
@@ -107,7 +110,8 @@ Sumber arsip: `MainActivity.kt`, `LayarBayar.kt`, `LayarTutupKasir.kt`, `LayarTa
 
 ---
 
-## 7. Hal Kecil yang Belum Pernah Dites di Kotlin Lama
+## 7. Hal Kecil yang Belum Pernah Dites & Catatan Pagar
+- **`cek-thin-ui` saat ini dilewati** karena direktori Kotlin (`android/`) sudah dihapus. **Pagar otomatis untuk UI baru wajib ada sebelum kode UI baru mulai ditulis.**
 - *Certificate pinning* belum pernah ada.
 - Pembandingan perilaku `org.json` bawaan Android asli terhadap `serde_json` (`PR-2.9b`).
 - Uji ketahanan mati mendadak di perangkat fisik Android untuk `PenyimpanKunciDb` dan `StatusPendaftaran`.
