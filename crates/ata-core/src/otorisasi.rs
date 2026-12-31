@@ -1,7 +1,7 @@
 //! Tiket izin bertipe (`TiketAksi<A>`) dan penerbit tiket di `ata-core`.
 //!
 //! Mengikuti `docs/RANCANGAN-KEAMANAN.md` bagian A dan keputusan pemilik PR-K2 (Opsi A):
-//! - Hanya `ata-core` yang dapat menerbitkan `TiketAksi<A>` (konstruktor `pub(crate)`).
+//! - Hanya modul `otorisasi` di `ata-core` yang dapat menerbitkan `TiketAksi<A>` (konstruktor privat).
 //! - `TiketAksi<A>` tidak `Clone`, tidak `Copy`, dan dikonsumsi dengan *move* (sekali pakai).
 //! - Berumur pendek (`UMUR_TIKET_TAMBAH_BARANG_MS = 60_000` ms / 60 detik).
 //! - Khusus PR-K2, `TambahBarang` hanya diizinkan untuk `Peran::Owner`.

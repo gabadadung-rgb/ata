@@ -87,6 +87,7 @@ daftar_berubah="$(git diff --name-only "$BASIS" HEAD -- \
   scripts/utang-keamanan.txt \
   scripts/izin-pintu-keamanan.txt \
   crates/ata-cek-ast/ \
+  crates/ata-core/src/otorisasi.rs \
   gate.sh \
   AGENTS.md \
   .github/workflows/ || true)"
