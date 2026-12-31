@@ -296,6 +296,10 @@ pub struct FfiCartView {
     pub total_discount: i64,
     pub tax: i64,
     pub total: i64,
+    pub has_discount: bool,
+    pub has_tax: bool,
+    pub has_adjustment: bool,
+    pub ready_to_pay: bool,
 }
 
 /// Ringkasan keranjang yang sedang ditahan (`held`).
@@ -407,6 +411,7 @@ pub struct FfiReceiptLineView {
     pub qty_milli: i64,
     pub unit_price: i64,
     pub discount: i64,
+    pub has_discount: bool,
     pub tax: i64,
     pub line_total: i64,
     pub unit_name: Option<String>,
@@ -665,6 +670,7 @@ fn peta_receipt_line(l: ReceiptLineView) -> FfiReceiptLineView {
         qty_milli: l.qty_milli,
         unit_price: l.unit_price,
         discount: l.discount,
+        has_discount: l.has_discount,
         tax: l.tax,
         line_total: l.line_total,
         unit_name: l.unit_name,
@@ -736,6 +742,10 @@ fn peta_cart(c: CartView) -> FfiCartView {
         total_discount: c.total_discount,
         tax: c.tax,
         total: c.total,
+        has_discount: c.has_discount,
+        has_tax: c.has_tax,
+        has_adjustment: c.has_adjustment,
+        ready_to_pay: c.ready_to_pay,
     }
 }
 

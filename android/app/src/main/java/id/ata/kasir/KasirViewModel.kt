@@ -917,11 +917,11 @@ class KasirViewModel(
         val instance = mesin ?: return
         if (saatIni.sibuk) return
 
-        val bersih = teksModalAwal.trim()
-        val modalAwal = bersih.toLongOrNull()
-        if (bersih.isEmpty() || modalAwal == null) {
+        val modalAwal = try {
+            uniffi.ata_ffi.parseRupiahNonNegatifFfi(teksModalAwal, "modal awal")
+        } catch (e: FfiUiException) {
             _state.value = saatIni.copy(
-                pesanError = "Masukkan modal awal berupa angka bulat rupiah.",
+                pesanError = ambilPesanDetailFfi(e, "Modal awal tidak valid."),
             )
             return
         }
@@ -1217,11 +1217,11 @@ class KasirViewModel(
 
     suspend fun bayarTunai(cartId: ByteArray, revision: Long, teksUangDiterima: String) {
         val saatIni = _state.value as? UiKasirState.Siap ?: return
-        val bersih = teksUangDiterima.trim()
-        val uangDiterima = bersih.toLongOrNull()
-        if (bersih.isEmpty() || uangDiterima == null || uangDiterima < 0L) {
+        val uangDiterima = try {
+            uniffi.ata_ffi.parseRupiahNonNegatifFfi(teksUangDiterima, "uang diterima")
+        } catch (e: FfiUiException) {
             _state.value = saatIni.copy(
-                pesanError = "Masukkan uang diterima berupa angka bulat rupiah.",
+                pesanError = ambilPesanDetailFfi(e, "Uang diterima tidak valid."),
             )
             return
         }
@@ -1251,19 +1251,19 @@ class KasirViewModel(
 
     suspend fun tutupKasir(teksUangDihitung: String, teksUangDisetor: String) {
         val saatIni = _state.value as? UiKasirState.Siap ?: return
-        val bersihHitung = teksUangDihitung.trim()
-        val bersihSetor = teksUangDisetor.trim()
-        val uangDihitung = bersihHitung.toLongOrNull()
-        val uangDisetor = bersihSetor.toLongOrNull()
-        if (bersihHitung.isEmpty() || uangDihitung == null || uangDihitung < 0L) {
+        val uangDihitung = try {
+            uniffi.ata_ffi.parseRupiahNonNegatifFfi(teksUangDihitung, "uang dihitung")
+        } catch (e: FfiUiException) {
             _state.value = saatIni.copy(
-                pesanError = "Masukkan uang dihitung berupa angka bulat rupiah.",
+                pesanError = ambilPesanDetailFfi(e, "Uang dihitung tidak valid."),
             )
             return
         }
-        if (bersihSetor.isEmpty() || uangDisetor == null || uangDisetor < 0L) {
+        val uangDisetor = try {
+            uniffi.ata_ffi.parseRupiahNonNegatifFfi(teksUangDisetor, "uang disetor")
+        } catch (e: FfiUiException) {
             _state.value = saatIni.copy(
-                pesanError = "Masukkan uang disetor berupa angka bulat rupiah.",
+                pesanError = ambilPesanDetailFfi(e, "Uang disetor tidak valid."),
             )
             return
         }

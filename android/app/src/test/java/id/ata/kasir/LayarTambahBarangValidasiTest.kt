@@ -131,4 +131,19 @@ class LayarTambahBarangValidasiTest {
         assertFalse(berhasilDipanggil)
         assertEquals("Nama satuan tidak boleh kosong", pesanGagal)
     }
+
+    @Test
+    fun pesanValidasiUangHanyaMenampilkanDetailTanpaPrefixTeknis() {
+        val errAsli = uniffi.ata_ffi.FfiUiException.Kode(
+            code = uniffi.ata_ffi.FfiUiErrorCode.INVALID_INPUT,
+            detail = "Masukkan uang diterima berupa angka bulat rupiah.",
+        )
+        assertTrue(errAsli.message.orEmpty().contains("code="))
+        assertTrue(errAsli.message.orEmpty().contains("detail="))
+
+        val tampil = ambilPesanDetailFfi(errAsli, "Uang diterima tidak valid.")
+        assertEquals("Masukkan uang diterima berupa angka bulat rupiah.", tampil)
+        assertFalse(tampil.contains("code="))
+        assertFalse(tampil.contains("detail="))
+    }
 }

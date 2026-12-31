@@ -44,6 +44,15 @@ pub fn tanggal_bisnis_wib_ffi(epoch_ms: i64) -> u32 {
     ata_core::tanggal::tanggal_bisnis_wib_dari_ms(epoch_ms)
 }
 
+/// Memvalidasi teks nominal uang bulat rupiah non-negatif dari layar kasir di `ata-core`.
+#[uniffi::export]
+pub fn parse_rupiah_non_negatif_ffi(teks: String, nama_kolom: String) -> Result<i64, FfiUiError> {
+    ata_core::uang::parse_rupiah_non_negatif(&teks, &nama_kolom).map_err(|pesan| FfiUiError::Kode {
+        code: FfiUiErrorCode::InvalidInput,
+        detail: Some(pesan),
+    })
+}
+
 /// Satuan tambahan yang dikirim dari layar untuk divalidasi ulang saat simpan.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiSatuanTambahanFormInput {

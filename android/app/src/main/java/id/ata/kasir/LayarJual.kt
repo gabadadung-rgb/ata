@@ -896,12 +896,12 @@ private fun PanelKeranjangDominan(
             HorizontalDivider(color = AtaColors.Border)
 
             // Seluruh angka dibaca langsung dari `ata-core` tanpa dihitung ulang di UI.
-            if (cart != null && cart.lines.isNotEmpty() && (cart.totalDiscount > 0L || cart.tax > 0L)) {
+            if (cart != null && cart.readyToPay && cart.hasAdjustment) {
                 BarisRingkasan("Subtotal", "Rp ${formatAngkaRibuan(cart.subtotal)}")
-                if (cart.totalDiscount > 0L) {
+                if (cart.hasDiscount) {
                     BarisRingkasan("Diskon", "- Rp ${formatAngkaRibuan(cart.totalDiscount)}")
                 }
-                if (cart.tax > 0L) {
+                if (cart.hasTax) {
                     BarisRingkasan("Pajak", "Rp ${formatAngkaRibuan(cart.tax)}")
                 }
             }

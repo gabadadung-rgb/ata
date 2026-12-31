@@ -13,9 +13,6 @@ THIN-UI-01:KlienSinkronHttps.kt:val total = jumlahKiri + jumlahKanan
 THIN-UI-01:KlienSinkronHttps.kt:total += jumlah
 
 # THIN-UI-02: validasi nilai isian & aturan harga/modal di Kotlin (pindahkan ke ata-core/ata-ffi)
-THIN-UI-02:LayarBayar.kt:if (cart.totalDiscount > 0L || cart.tax > 0L)
-THIN-UI-02:LayarBayar.kt:if (cart.totalDiscount > 0L)
-THIN-UI-02:LayarJual.kt:cart.totalDiscount > 0L
 THIN-UI-02:KlienSinkronHttps.kt:return if (punyaKompresi) total < 8 else total == 8
 THIN-UI-02:KlienSinkronHttps.kt:if (jumlah < 0) break
 

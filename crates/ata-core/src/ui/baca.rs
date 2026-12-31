@@ -538,6 +538,7 @@ pub(super) fn baca_struk_view(
             qty_milli,
             unit_price,
             discount,
+            has_discount: discount > 0,
             tax,
             line_total,
             unit_name,
