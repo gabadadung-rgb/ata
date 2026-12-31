@@ -355,8 +355,13 @@ pub(super) fn jalankan_aksi(
         Action::CloseSession {
             counted_cash,
             deposited_cash,
+            pin,
         } => {
             let actor_user_id = wajib_login(dalam)?;
+            // Q2: tutup kasir wajib PIN orang yang menutup. login_pin memverifikasi Argon2id,
+            // menghormati batas salah/kunci akun, serta mengizinkan pemilik shift nonaktif (ADR-0036).
+            let _ = login_pin(&mut dalam.db, &actor_user_id, &pin, jam.sekarang_ms())
+                .map_err(peta_error_sesi)?;
             let terbatas = dalam.cashier.as_ref().is_some_and(|c| c.hanya_tutup_shift);
             let hasil = tutup_kasir(
                 &mut dalam.db,

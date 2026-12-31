@@ -141,7 +141,7 @@ fn siapkan_mesin_siap_jual() -> Arc<MesinKasir> {
     ) else {
         unreachable!("gagal membuka MesinKasir memori");
     };
-    let Ok(pin_hash) = buat_hash_pin("1234") else {
+    let Ok(pin_hash) = buat_hash_pin("123456") else {
         unreachable!("gagal hash pin");
     };
     let hasil = mesin.dengan_db(|db| {
@@ -198,7 +198,7 @@ fn siapkan_mesin_siap_jual() -> Arc<MesinKasir> {
         mesin
             .dispatch(Action::Login {
                 user_id: USER_ID,
-                pin: "1234".to_owned(),
+                pin: "123456".to_owned(),
             })
             .is_ok()
     );
@@ -316,7 +316,7 @@ fn siapkan_mesin_dengan_jam(jam: Arc<dyn SumberJam>) -> Arc<MesinKasir> {
     ) else {
         unreachable!("gagal membuka MesinKasir memori");
     };
-    let Ok(pin_hash) = buat_hash_pin("1234") else {
+    let Ok(pin_hash) = buat_hash_pin("123456") else {
         unreachable!("gagal hash pin");
     };
     let hasil = mesin.dengan_db(|db| {
@@ -365,7 +365,7 @@ fn siapkan_mesin_dengan_jam(jam: Arc<dyn SumberJam>) -> Arc<MesinKasir> {
         mesin
             .dispatch(Action::Login {
                 user_id: USER_ID,
-                pin: "1234".to_owned(),
+                pin: "123456".to_owned(),
             })
             .is_ok()
     );

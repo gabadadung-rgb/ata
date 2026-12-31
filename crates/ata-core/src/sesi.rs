@@ -258,13 +258,16 @@ impl From<rusqlite::Error> for ErrorSesi {
 
 /// Menghasilkan hash Argon2id dalam format string PHC dengan garam acak.
 ///
+/// Sesuai `RFC-0025` (Opsi B) dan `ADR-0048`, PIN wajib tepat 6 digit angka ASCII (`0-9`).
+///
 /// # Errors
-/// Mengembalikan [`ErrorSesi::PinTidakValid`] jika PIN kosong atau gagal di-hash.
+/// Mengembalikan [`ErrorSesi::PinTidakValid`] jika PIN bukan tepat 6 digit angka ASCII atau gagal di-hash.
 pub fn buat_hash_pin(pin: &str) -> Result<String, ErrorSesi> {
-    if pin.trim().is_empty() {
-        return Err(ErrorSesi::PinTidakValid(
-            "PIN tidak boleh kosong".to_owned(),
-        ));
+    let panjang = crate::pin_dan_bawaan::BATAS_PANJANG_PIN;
+    if pin.len() != panjang || !pin.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(ErrorSesi::PinTidakValid(format!(
+            "PIN harus tepat {panjang} digit angka"
+        )));
     }
     let argon2 = Argon2::default();
     let hash = argon2
@@ -995,7 +998,22 @@ mod tests {
         assert!(verifikasi_pin("123456", &h1).unwrap());
         assert!(!verifikasi_pin("654321", &h1).unwrap());
         assert!(verifikasi_pin("123456", "bukan-hash-phc").is_err());
-        assert!(buat_hash_pin("").is_err());
+        for pin_buruk in [
+            "",
+            "1234",
+            "12345",
+            "1234567",
+            "123456789012",
+            "12345a",
+            "12 345",
+            "-12345",
+            "١٢٣٤٥٦",
+        ] {
+            assert!(
+                buat_hash_pin(pin_buruk).is_err(),
+                "buat_hash_pin wajib menolak '{pin_buruk}'"
+            );
+        }
     }
 
     #[test]
@@ -1066,43 +1084,43 @@ mod tests {
     #[test]
     fn buka_kunci_offline_oleh_atasan() {
         let mut db = siapkan_db();
-        tambah_pengguna(&db, &KASIR, "Budi", Peran::Cashier, "1234", 1);
-        tambah_pengguna(&db, &SUPERVISOR, "Dina", Peran::Supervisor, "9999", 1);
-        tambah_pengguna(&db, &OWNER, "Pak Eko", Peran::Owner, "8888", 1);
+        tambah_pengguna(&db, &KASIR, "Budi", Peran::Cashier, "123456", 1);
+        tambah_pengguna(&db, &SUPERVISOR, "Dina", Peran::Supervisor, "999999", 1);
+        tambah_pengguna(&db, &OWNER, "Pak Eko", Peran::Owner, "888888", 1);
 
         let t0: i64 = 1_766_650_000_000;
         for _ in 0..5 {
-            let _ = login_pin(&mut db, &KASIR, "0000", t0);
+            let _ = login_pin(&mut db, &KASIR, "000000", t0);
         }
 
         // Kasir tidak boleh membuka kunci siapa pun.
         let err_kasir =
-            buka_kunci_pengguna(&mut db, &KASIR, "1234", &SUPERVISOR, t0 + 10).unwrap_err();
+            buka_kunci_pengguna(&mut db, &KASIR, "123456", &SUPERVISOR, t0 + 10).unwrap_err();
         assert!(matches!(err_kasir, ErrorSesi::AkunTerkunci { .. }));
 
         // Atasan tidak boleh membuka kunci dirinya sendiri.
         let err_sendiri =
-            buka_kunci_pengguna(&mut db, &SUPERVISOR, "9999", &SUPERVISOR, t0 + 10).unwrap_err();
+            buka_kunci_pengguna(&mut db, &SUPERVISOR, "999999", &SUPERVISOR, t0 + 10).unwrap_err();
         assert!(matches!(err_sendiri, ErrorSesi::TidakBolehBukaKunciSendiri));
 
         // PIN atasan salah ditolak.
         let err_pin =
-            buka_kunci_pengguna(&mut db, &SUPERVISOR, "1111", &KASIR, t0 + 10).unwrap_err();
+            buka_kunci_pengguna(&mut db, &SUPERVISOR, "111111", &KASIR, t0 + 10).unwrap_err();
         assert!(matches!(err_pin, ErrorSesi::PinSalah { .. }));
 
         // Supervisor dengan PIN benar membuka kunci kasir.
-        buka_kunci_pengguna(&mut db, &SUPERVISOR, "9999", &KASIR, t0 + 20).unwrap();
+        buka_kunci_pengguna(&mut db, &SUPERVISOR, "999999", &KASIR, t0 + 20).unwrap();
 
         // Kasir sekarang bisa langsung login dengan PIN benar.
-        let ok = login_pin(&mut db, &KASIR, "1234", t0 + 30).unwrap();
+        let ok = login_pin(&mut db, &KASIR, "123456", t0 + 30).unwrap();
         assert_eq!(ok.user_id, KASIR);
     }
 
     #[test]
     fn siklus_buka_kas_tutup_dan_hanya_satu_sesi_terbuka() {
         let mut db = siapkan_db();
-        tambah_pengguna(&db, &KASIR, "Budi", Peran::Cashier, "1234", 1);
-        tambah_pengguna(&db, &OWNER, "Pak Eko", Peran::Owner, "8888", 1);
+        tambah_pengguna(&db, &KASIR, "Budi", Peran::Cashier, "123456", 1);
+        tambah_pengguna(&db, &OWNER, "Pak Eko", Peran::Owner, "888888", 1);
 
         let t0: i64 = 1_766_650_000_000;
 

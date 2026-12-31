@@ -317,7 +317,7 @@ async fn ujung_ke_ujung_ata_core_ke_server_https() {
     let did = *device_id.as_bytes();
     let uid = *user_id.as_bytes();
     let pid = *product_id.as_bytes();
-    let hash_pin = ata_core::sesi::buat_hash_pin("1234").unwrap();
+    let hash_pin = ata_core::sesi::buat_hash_pin("123456").unwrap();
 
     mesin
         .dengan_db(|db| {
@@ -365,7 +365,7 @@ async fn ujung_ke_ujung_ata_core_ke_server_https() {
     mesin
         .dispatch(Action::Login {
             user_id: uid,
-            pin: "1234".to_owned(),
+            pin: "123456".to_owned(),
         })
         .unwrap();
     mesin

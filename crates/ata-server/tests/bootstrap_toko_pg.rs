@@ -66,10 +66,11 @@ fn validasi_bootstrap_menolak_input_tidak_valid() {
     pin_kosong.pin = "".to_owned();
     assert!(validasi_dan_hash_bootstrap(&pin_kosong).is_err());
 
-    // PIN wajib angka ASCII 0-9 panjang 6..=12.
+    // PIN wajib angka ASCII 0-9 tepat 6 digit (ADR-0046).
     for pin_buruk in [
         "12345",
-        "1234567890123",
+        "1234567",
+        "123456789012",
         "12345a",
         "123 456",
         "١٢٣٤٥٦",
@@ -85,10 +86,6 @@ fn validasi_bootstrap_menolak_input_tidak_valid() {
     let mut pin_6 = dasar.clone();
     pin_6.pin = "123456".to_owned();
     assert!(validasi_dan_hash_bootstrap(&pin_6).is_ok());
-
-    let mut pin_12 = dasar.clone();
-    pin_12.pin = "123456789012".to_owned();
-    assert!(validasi_dan_hash_bootstrap(&pin_12).is_ok());
 
     // store_code: 1..=32 karakter, hanya A-Z, a-z, 0-9, dan '-'.
     let mut kode_panjang = dasar.clone();

@@ -28,9 +28,9 @@ const MAKS_PANJANG_STORE_CODE: usize = 32;
 const MAKS_PANJANG_NAMA: usize = 120;
 const MAKS_PANJANG_TIMEZONE: usize = 64;
 
-/// Batas panjang digit PIN bootstrap (`ADR-0025`).
+/// Batas panjang digit PIN bootstrap (`ADR-0025`, diperbarui oleh `ADR-0046`).
 const MIN_PANJANG_PIN: usize = 6;
-const MAKS_PANJANG_PIN: usize = 12;
+const MAKS_PANJANG_PIN: usize = 6;
 
 /// Input untuk membuat tenant, toko, pengguna pertama, dan perannya.
 #[derive(Clone)]
@@ -145,7 +145,7 @@ fn validasi_pin_bootstrap(pin: &str) -> Result<(), ErrorBootstrapToko> {
     let panjang = pin.len();
     if !(MIN_PANJANG_PIN..=MAKS_PANJANG_PIN).contains(&panjang) {
         return Err(ErrorBootstrapToko::InputTidakValid(format!(
-            "pin harus {MIN_PANJANG_PIN} sampai {MAKS_PANJANG_PIN} digit angka"
+            "pin harus tepat {MIN_PANJANG_PIN} digit angka"
         )));
     }
     if !pin.bytes().all(|b| b.is_ascii_digit()) {

@@ -91,7 +91,6 @@ pub struct FfiTambahBarisSatuanInput {
     pub unit_id: Vec<u8>,
     pub qty_milli: Option<i64>,
     pub nominal_terkunci_rp: Option<i64>,
-    pub sekarang_ms: i64,
 }
 
 /// Hasil tambah baris penjualan bersatuan/nominal agar layar menampilkan angka yang sama
@@ -233,6 +232,7 @@ impl FfiMesinKasir {
     pub fn daftar_barang_dengan_satuan(
         &self,
     ) -> Result<Vec<FfiBarangDenganSatuanView>, FfiUiError> {
+        crate::pastikan_login_ffi(self, false)?;
         self.mesin
             .dengan_db(|db| {
                 let mut stmt = match db.conn().prepare(
@@ -346,10 +346,12 @@ impl FfiMesinKasir {
 
     /// Menambah baris jual bersatuan atau beli per nominal (`format v2`) ke keranjang aktif.
     /// Harga, nama satuan, isi konversi, dan `allow_fraction` dibaca dari database oleh `ata-core`.
+    /// Waktu diambil dari jam internal Rust.
     pub fn tambah_baris_jual_satuan(
         &self,
         input: FfiTambahBarisSatuanInput,
     ) -> Result<FfiHasilTambahBarisSatuan, FfiUiError> {
+        crate::pastikan_login_ffi(self, false)?;
         let req = InputTambahBarangSatuan {
             cart_id: ke_id_16(&input.cart_id, "cart_id")?,
             expected_revision: input.expected_revision,
@@ -357,7 +359,7 @@ impl FfiMesinKasir {
             unit_id: ke_id_16(&input.unit_id, "unit_id")?,
             qty_milli: input.qty_milli,
             nominal_terkunci_rp: input.nominal_terkunci_rp,
-            sekarang_ms: input.sekarang_ms,
+            sekarang_ms: self.mesin.jam().sekarang_ms(),
         };
         let hasil = self
             .mesin
@@ -385,6 +387,7 @@ impl FfiMesinKasir {
         cart_id: Vec<u8>,
         sale_id: Vec<u8>,
     ) -> Result<FfiViewState, FfiUiError> {
+        crate::pastikan_login_ffi(self, false)?;
         let cart_id_arr = ke_id_16(&cart_id, "cart_id")?;
         let req = ata_core::penjualan::InputBuatKeranjang {
             cart_id: cart_id_arr,

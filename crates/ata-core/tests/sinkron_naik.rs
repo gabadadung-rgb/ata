@@ -467,7 +467,7 @@ fn pemicu_otomatis_mesin_kasir_saat_buka_setelah_transaksi_dan_berkala() {
     let id_gen = Arc::new(IdUrut::baru());
     let mesin =
         MesinKasir::buka_memori(&KunciDb::dari_bytes([9u8; 32]), jam.clone(), id_gen, 1).unwrap();
-    let hash_pin = ata_core::sesi::buat_hash_pin("1234").unwrap();
+    let hash_pin = ata_core::sesi::buat_hash_pin("123456").unwrap();
     mesin
         .dengan_db(|db| {
             let head = hash_awal(&TENANT_ID, &DEVICE_ID);
@@ -522,7 +522,7 @@ fn pemicu_otomatis_mesin_kasir_saat_buka_setelah_transaksi_dan_berkala() {
     mesin
         .dispatch(Action::Login {
             user_id: USER_ID,
-            pin: "1234".to_owned(),
+            pin: "123456".to_owned(),
         })
         .unwrap();
     mesin
