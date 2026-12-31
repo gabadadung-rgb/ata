@@ -392,6 +392,14 @@ pub(super) fn jalankan_aksi(
             }
             Ok(true)
         }
+        Action::DismissLastClose => {
+            if dalam.screen == Screen::BukaKasir && dalam.last_close.is_some() {
+                dalam.last_close = None;
+                Ok(true)
+            } else {
+                Ok(false)
+            }
+        }
         Action::Reprint { sale_id } => {
             let _ = wajib_login(dalam)?;
             let ada_sale: Option<i64> = dalam

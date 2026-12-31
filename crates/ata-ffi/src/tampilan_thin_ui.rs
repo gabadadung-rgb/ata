@@ -29,6 +29,8 @@ fn ke_id_16(bytes: &[u8], nama: &str) -> Result<[u8; PANJANG_ID], FfiUiError> {
     <[u8; PANJANG_ID]>::try_from(bytes).map_err(|_| FfiUiError::Kode {
         code: FfiUiErrorCode::InvalidInput,
         detail: Some(format!("{nama} wajib tepat 16 byte")),
+        sisa_percobaan: None,
+        locked_until_ms: None,
     })
 }
 
@@ -50,6 +52,8 @@ pub fn parse_rupiah_non_negatif_ffi(teks: String, nama_kolom: String) -> Result<
     ata_core::uang::parse_rupiah_non_negatif(&teks, &nama_kolom).map_err(|pesan| FfiUiError::Kode {
         code: FfiUiErrorCode::InvalidInput,
         detail: Some(pesan),
+        sisa_percobaan: None,
+        locked_until_ms: None,
     })
 }
 
@@ -121,6 +125,8 @@ pub fn validasi_satuan_tambahan_ffi(
     .map_err(|e| FfiUiError::Kode {
         code: FfiUiErrorCode::InvalidInput,
         detail: Some(e.to_string()),
+        sisa_percobaan: None,
+        locked_until_ms: None,
     })?;
     Ok(FfiSatuanFormValid {
         nama: hasil.nama,
@@ -162,6 +168,8 @@ pub fn validasi_form_barang_ffi(
         FfiUiError::Kode {
             code: FfiUiErrorCode::InvalidInput,
             detail: Some(e.to_string()),
+            sisa_percobaan: None,
+            locked_until_ms: None,
         }
     })?;
     Ok(FfiFormBarangValid {
@@ -212,6 +220,8 @@ impl FfiMesinKasir {
                         .map_err(|e| FfiUiError::Kode {
                             code: FfiUiErrorCode::InvalidInput,
                             detail: Some(e.to_string()),
+                            sisa_percobaan: None,
+                            locked_until_ms: None,
                         }),
                 )
             })
@@ -241,6 +251,8 @@ impl FfiMesinKasir {
             .ok_or_else(|| FfiUiError::Kode {
                 code: FfiUiErrorCode::InvalidInput,
                 detail: Some("Belum ada keranjang aktif.".to_owned()),
+                sisa_percobaan: None,
+                locked_until_ms: None,
             })?;
         self.mesin
             .dengan_db(|db| {
@@ -275,6 +287,8 @@ impl FfiMesinKasir {
             return Err(FfiUiError::Kode {
                 code: FfiUiErrorCode::InvalidInput,
                 detail: Some("Jumlah satuan tidak cocok dengan daftar isi.".to_owned()),
+                sisa_percobaan: None,
+                locked_until_ms: None,
             });
         }
         let mut konversi_input = input;

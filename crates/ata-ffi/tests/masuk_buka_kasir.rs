@@ -139,6 +139,7 @@ fn alur_masuk_kunci_buka_kasir_logout_dan_buka_ulang_db() {
             })
             .unwrap_err();
         assert_eq!(err.code(), FfiUiErrorCode::InvalidPin);
+        assert_eq!(err.sisa_percobaan(), Some(5 - i));
         let expected = format!("sisa_percobaan={}", 5 - i);
         assert_eq!(err.detail(), Some(expected.as_str()));
     }
@@ -152,6 +153,7 @@ fn alur_masuk_kunci_buka_kasir_logout_dan_buka_ulang_db() {
         })
         .unwrap_err();
     assert_eq!(err_kunci.code(), FfiUiErrorCode::UserLocked);
+    assert_eq!(err_kunci.locked_until_ms(), Some(expected_unlock));
     let expected_lock = format!("locked_until_ms={expected_unlock}");
     assert_eq!(err_kunci.detail(), Some(expected_lock.as_str()));
 
@@ -163,6 +165,7 @@ fn alur_masuk_kunci_buka_kasir_logout_dan_buka_ulang_db() {
         })
         .unwrap_err();
     assert_eq!(err_saat_kunci.code(), FfiUiErrorCode::UserLocked);
+    assert_eq!(err_saat_kunci.locked_until_ms(), Some(expected_unlock));
 
     // Lewati masa kunci, login berhasil -> BukaKasir.
     *jam.ms.lock().unwrap() = expected_unlock;

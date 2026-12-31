@@ -20,7 +20,7 @@ fn parse_rupiah_gagal_mengembalikan_detail_awam_tanpa_prefix_teknis() {
     let err = parse_rupiah_non_negatif_ffi("-500".to_owned(), "uang diterima".to_owned())
         .expect_err("negatif wajib ditolak");
     match err {
-        FfiUiError::Kode { code, detail } => {
+        FfiUiError::Kode { code, detail, .. } => {
             assert_eq!(code, FfiUiErrorCode::InvalidInput);
             let teks = detail.expect("detail wajib ada");
             assert_eq!(teks, "Masukkan uang diterima berupa angka bulat rupiah.");

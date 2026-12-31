@@ -1249,6 +1249,13 @@ class KasirViewModel(
         )
     }
 
+    suspend fun bukaSesiBaruSetelahTutup() {
+        kirimAksi(
+            FfiAction.DismissLastClose,
+            "Gagal membuka formulir sesi baru.",
+        )
+    }
+
     suspend fun tutupKasir(teksUangDihitung: String, teksUangDisetor: String) {
         val saatIni = _state.value as? UiKasirState.Siap ?: return
         val uangDihitung = try {
@@ -1354,11 +1361,11 @@ class KasirViewModel(
                 }
             }
 
-        private fun terjemahkanError(err: FfiUiException): String {
+        internal fun terjemahkanError(err: FfiUiException): String {
             if (err !is FfiUiException.Kode) return "Terjadi kesalahan yang tidak dikenali."
             return when (err.code) {
                 FfiUiErrorCode.INVALID_PIN -> {
-                    val sisa = ambilNilaiDetail(err.detail, "sisa_percobaan=")
+                    val sisa = err.sisaPercobaan
                     if (sisa != null) {
                         "PIN salah. Sisa percobaan sebelum terkunci: $sisa."
                     } else {
@@ -1366,7 +1373,7 @@ class KasirViewModel(
                     }
                 }
                 FfiUiErrorCode.USER_LOCKED -> {
-                    val epochMs = ambilNilaiDetail(err.detail, "locked_until_ms=")?.toLongOrNull()
+                    val epochMs = err.lockedUntilMs
                     if (epochMs != null) {
                         val jamBuka = Instant.ofEpochMilli(epochMs)
                             .atZone(ZoneId.systemDefault())
@@ -1404,11 +1411,6 @@ class KasirViewModel(
                 FfiUiErrorCode.DB_ERROR -> "Penyimpanan lokal bermasalah. Data Anda tidak diubah."
                 else -> "Permintaan ditolak (${err.code})."
             }
-        }
-
-        private fun ambilNilaiDetail(detail: String?, prefix: String): String? {
-            if (detail == null || !detail.startsWith(prefix)) return null
-            return detail.removePrefix(prefix).ifBlank { null }
         }
     }
 }
