@@ -43,7 +43,7 @@ pub struct TiketAksi<A> {
 }
 
 impl<A> TiketAksi<A> {
-    pub(crate) const fn buat_internal(
+    const fn buat_internal(
         user_id: [u8; PANJANG_ID],
         role: Peran,
         tenant_id: [u8; PANJANG_ID],
