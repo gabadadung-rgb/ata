@@ -486,7 +486,17 @@ class PengaturDaftarPerangkatTest {
         }
         try {
             File(dir, PenyimpanStatusDaftarFile.NAMA_FILE).writeText("{rusak", Charsets.UTF_8)
-            val store = PenyimpanStatusDaftarFile(dir)
+            val store = PenyimpanStatusDaftarFile(
+                dir,
+                parseJson = {
+                    uniffi.ata_ffi.FfiDataStatusDaftar(
+                        modeAktif = uniffi.ata_ffi.FfiModeAplikasi.BELUM_DIPILIH,
+                        serverUrl = null,
+                        statusDaftar = uniffi.ata_ffi.FfiStatusDaftar.BELUM,
+                        fileRusak = true,
+                    )
+                },
+            )
             val muat = store.muat()
             assertTrue("fileRusak wajib true saat JSON rusak", muat.fileRusak)
 

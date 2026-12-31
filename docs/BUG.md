@@ -632,6 +632,15 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Keputusan pemilik:** Dicatat dan diselidiki di PR draf terpisah; **menunggu keputusan pemilik** untuk perubahan kode.
 - **Status:** Terbuka (penyebab pasti **belum terbukti**; *thread* *detach* di `MesinKasir` adalah tersangka kuat).
 
+## BUG-0068: Aturan validasi URL HTTPS belum disatukan antara server dan Android di `ata-core`
+- **Gejala:** Validasi URL dasar HTTPS masih ada di dua tempat terpisah: `crates/ata-server/src/qr_daftar.rs` (`validasi_server_url_https`) dan `android/app/src/main/java/id/ata/kasir/KlienSinkronHttps.kt` (`validasiBaseUrlHttps`).
+- **Lokasi:** `crates/ata-server/src/qr_daftar.rs` dan `android/app/src/main/java/id/ata/kasir/KlienSinkronHttps.kt:779`.
+- **Dampak:** **Rendah–Sedang** (risiko perbedaan kecil penerimaan/penolakan URL antara pembuat QR di server dan klien Android bila salah satu sisi diubah tanpa menyamakan sisi lain).
+- **Pilihan perbaikan:**
+  - **(A) (Disarankan):** Pindahkan satu sumber aturan validasi URL HTTPS ke `ata-core`, lalu pakai dari `ata-server` maupun `ata-ffi`/Android dalam PR terpisah.
+- **Keputusan pemilik:** Dicatat lewat PR-2.8; jangan dikerjakan di PR-2.8 agar tidak ada salinan baru.
+- **Status:** Terbuka (ditunda ke PR terpisah).
+
 ---
 
 ## Catatan keputusan lain (dibiarkan)
