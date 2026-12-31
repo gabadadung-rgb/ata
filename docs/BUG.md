@@ -650,6 +650,14 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Keputusan pemilik:** Diselesaikan di PR-2.9a (`parseUuidKeBytes` di Kotlin kini hanya meneruskan ke `uniffi.ata_ffi.parseUuidKeBytesFfi`, dan implementasi Rust berada tunggal di `crates/ata-core/src/url_uuid_hex.rs`).
 - **Status:** Selesai (PR-2.9a).
 
+## BUG-0070: Pesan error validasi URL pada alamat rusak berbeda antara PR-2.9a (`ata-core`) dan Kotlin lama
+- **Gejala:** Setelah pemindahan `validasiBaseUrlHttps` ke `ata-core` pada PR-2.9a (`#121`, merge `e15c56d`), keputusan terima/tolak URL sama dengan Kotlin lama, tetapi **teks pesan error** pada alamat yang rusak/tidak valid **tidak sama** persis dengan Kotlin lama.
+- **Lokasi:** `crates/ata-core/src/url_uuid_hex.rs` (`validasi_base_url_https`) dan `android/app/src/main/java/id/ata/kasir/KlienSinkronHttps.kt` (`validasiBaseUrlHttps`).
+- **Dampak:** **Rendah** (tidak memengaruhi keamanan maupun keputusan terima/tolak URL; hanya teks pesan pada kasus URL rusak).
+- **Pilihan perbaikan:** (A) Terima perbedaan teks pesan karena perilaku terima/tolak sama. (B) Samakan satu per satu teks pesan error saat penyatuan aturan URL dengan server (`BUG-0068`).
+- **Keputusan pemilik:** Perbedaan teks pesan **diterima** pada PR-2.9a; dicatat di sini saat PR-2.9b.
+- **Status:** Diterima / Ditutup (catatan PR-2.9b).
+
 ---
 
 ## Catatan keputusan lain (dibiarkan)

@@ -8,6 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 pub mod barang_satuan;
+pub mod json_protokol;
 pub mod qr_dan_status_daftar;
 pub mod tampilan_thin_ui;
 pub mod url_uuid_hex;
