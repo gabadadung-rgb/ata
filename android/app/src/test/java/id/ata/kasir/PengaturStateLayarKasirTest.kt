@@ -54,6 +54,20 @@ class PengaturStateLayarKasirTest {
             downlinkChangesDone = 0uL,
             downlinkResyncing = false,
             downlinkUpdateRequired = false,
+            connectionLabel = if (!deviceRegistered) {
+                "Belum terhubung ke pusat Ata"
+            } else {
+                "Menunggu kirim data pertama"
+            },
+            connectionPositive = false,
+            heldMessage = null,
+            showConnectionErrorHint = false,
+            downlinkStatusLabel = when {
+                !deviceRegistered -> "Menunggu pendaftaran perangkat"
+                !initialSyncDone -> "Menyiapkan data toko..."
+                else -> "Menunggu pembaruan otomatis"
+            },
+            downlinkBannerMessage = null,
         ),
         alerts = emptyList(),
         printQueue = emptyList(),
