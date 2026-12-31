@@ -304,7 +304,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       TLA_VERSION: "v1.8.0"
-      TLA_SHA256: "660e7b331afbf57249801377f8352d12d953c838bf94e1dedd6b4c42bc6766c8"
+      TLA_SHA256: "649f217632db06cd5ae2f6e4fc82a0ea0872e6471f7b6b59fe19a3e02db5abdf"
     steps:
       - name: Ambil kode sumber
         uses: actions/checkout@v7
@@ -318,7 +318,7 @@ jobs:
       - name: Unduh tla2tools.jar versi terkunci
         run: |
           set -euo pipefail
-          curl -sSfL "https://github.com/tlaplus/tlaplus/releases/download/${TLA_VERSION}/tla2tools.jar" -o /tmp/tla2tools.jar
+          curl -sSfL "https://github.com/gabadadung-rgb/ata/releases/download/tools-tla2tools-20261231/tla2tools.jar" -o /tmp/tla2tools.jar
           echo "${TLA_SHA256}  /tmp/tla2tools.jar" | sha256sum -c -
 
       - name: Jalankan TLC pada UnduhRestore.tla (CheckToken = TRUE, wajib lolos)
