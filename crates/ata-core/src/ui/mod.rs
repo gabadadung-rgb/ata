@@ -617,6 +617,22 @@ impl MesinKasir {
         Ok(dalam.active_cart_id)
     }
 
+    /// Membaca ringkasan pengguna yang sedang login (tanpa mengubah database).
+    pub fn pengguna_login(&self) -> Result<Option<PenggunaAktif>, UiError> {
+        let dalam = self
+            .inti
+            .dalam
+            .lock()
+            .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
+        Ok(dalam.cashier.clone())
+    }
+
+    /// Mengembalikan sumber jam internal yang digunakan `MesinKasir`.
+    #[must_use]
+    pub fn jam(&self) -> Arc<dyn SumberJam> {
+        Arc::clone(&self.inti.jam)
+    }
+
     /// Mendaftarkan pengamat perubahan `ViewState` dan mengembalikan ID langganan.
     #[must_use]
     pub fn subscribe(&self, observer: Arc<dyn PengamatState>) -> u64 {

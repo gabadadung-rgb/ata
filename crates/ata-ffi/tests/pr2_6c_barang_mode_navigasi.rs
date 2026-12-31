@@ -107,70 +107,86 @@ fn daftar_barang_dengan_satuan_urut_stabil_dan_flag_titipan() {
     )
     .expect("buka FfiMesinKasir");
     let _ = mesin.isi_data_contoh_dev().expect("seed dev");
-
-    let st = mesin.state_saat_ini().expect("state awal");
-    let actor_id = st.users[0].user_id.clone();
+    {
+        let kunci_db = ata_core::db::KunciDb::dari_bytes([0x44u8; 32]);
+        let db_owner = ata_core::db::buka_db(&db_path, &kunci_db).expect("buka db owner");
+        let hash_owner = ata_core::sesi::buat_hash_pin("123456").expect("hash owner");
+        db_owner
+            .conn()
+            .execute(
+                "INSERT INTO app_user (user_id, name, role, pin_hash, active)
+                 VALUES (?1, 'Pemilik Uji', 'owner', ?2, 1)",
+                (&[0x99u8; 16][..], &hash_owner),
+            )
+            .expect("insert owner");
+    }
+    mesin
+        .dispatch(ata_ffi::FfiAction::Login {
+            user_id: vec![0x99u8; 16],
+            pin: "123456".to_owned(),
+        })
+        .expect("login owner");
 
     mesin
-        .simpan_barang_baru(FfiBarangBaruInput {
-            command_id: vec![0xA1u8; 16],
-            actor_user_id: actor_id.clone(),
-            occurred_at_ms: 1_700_000_000_100,
-            business_date: 20261231,
-            catalog_version: 1,
-            product_id: vec![0xB1u8; 16],
-            sku: "TTP-001".to_owned(),
-            name: "AAA Titipan".to_owned(),
-            barcodes: vec![],
-            ownership_kind: "titipan".to_owned(),
-            primary_location: "Rak T".to_owned(),
-            backup_location: String::new(),
-            track_expiry: false,
-            expiry_alert_days: Some(30),
-            max_shrink_bps: Some(0),
-            min_stock_milli: 0,
-            units: vec![FfiSatuanInput {
-                unit_id: vec![0xC1u8; 16],
-                unit_name: "Pcs".to_owned(),
-                conversion_milli: 1_000,
-                barcode: None,
-                sell_price_rp: Some(5_000),
-                is_base: true,
-                active: true,
-                allow_fraction: false,
-            }],
-        })
+        .simpan_barang_baru(
+            FfiBarangBaruInput {
+                command_id: vec![0xA1u8; 16],
+                catalog_version: 1,
+                product_id: vec![0xB1u8; 16],
+                sku: "TTP-001".to_owned(),
+                name: "AAA Titipan".to_owned(),
+                barcodes: vec![],
+                ownership_kind: "titipan".to_owned(),
+                primary_location: "Rak T".to_owned(),
+                backup_location: String::new(),
+                track_expiry: false,
+                expiry_alert_days: Some(30),
+                max_shrink_bps: Some(0),
+                min_stock_milli: 0,
+                units: vec![FfiSatuanInput {
+                    unit_id: vec![0xC1u8; 16],
+                    unit_name: "Pcs".to_owned(),
+                    conversion_milli: 1_000,
+                    barcode: None,
+                    sell_price_rp: Some(5_000),
+                    is_base: true,
+                    active: true,
+                    allow_fraction: false,
+                }],
+            },
+            "123456".to_owned(),
+        )
         .expect("simpan barang titipan");
 
     mesin
-        .simpan_barang_baru(FfiBarangBaruInput {
-            command_id: vec![0xA2u8; 16],
-            actor_user_id: actor_id,
-            occurred_at_ms: 1_700_000_000_200,
-            business_date: 20261231,
-            catalog_version: 2,
-            product_id: vec![0xB2u8; 16],
-            sku: "MLK-001".to_owned(),
-            name: "BBB Milik Toko".to_owned(),
-            barcodes: vec![],
-            ownership_kind: "milik_sendiri".to_owned(),
-            primary_location: "Rak M".to_owned(),
-            backup_location: String::new(),
-            track_expiry: false,
-            expiry_alert_days: Some(30),
-            max_shrink_bps: Some(0),
-            min_stock_milli: 0,
-            units: vec![FfiSatuanInput {
-                unit_id: vec![0xC2u8; 16],
-                unit_name: "Pcs".to_owned(),
-                conversion_milli: 1_000,
-                barcode: None,
-                sell_price_rp: Some(7_000),
-                is_base: true,
-                active: true,
-                allow_fraction: false,
-            }],
-        })
+        .simpan_barang_baru(
+            FfiBarangBaruInput {
+                command_id: vec![0xA2u8; 16],
+                catalog_version: 2,
+                product_id: vec![0xB2u8; 16],
+                sku: "MLK-001".to_owned(),
+                name: "BBB Milik Toko".to_owned(),
+                barcodes: vec![],
+                ownership_kind: "milik_sendiri".to_owned(),
+                primary_location: "Rak M".to_owned(),
+                backup_location: String::new(),
+                track_expiry: false,
+                expiry_alert_days: Some(30),
+                max_shrink_bps: Some(0),
+                min_stock_milli: 0,
+                units: vec![FfiSatuanInput {
+                    unit_id: vec![0xC2u8; 16],
+                    unit_name: "Pcs".to_owned(),
+                    conversion_milli: 1_000,
+                    barcode: None,
+                    sell_price_rp: Some(7_000),
+                    is_base: true,
+                    active: true,
+                    allow_fraction: false,
+                }],
+            },
+            "123456".to_owned(),
+        )
         .expect("simpan barang milik toko");
 
     let daftar = mesin.daftar_barang_dengan_satuan().expect("daftar barang");

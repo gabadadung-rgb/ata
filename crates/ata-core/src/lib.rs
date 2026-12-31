@@ -15,6 +15,7 @@ pub mod id_uuid;
 pub mod json_protokol;
 pub mod kunci_server_lokal;
 pub mod master_barang_lokal;
+pub mod otorisasi;
 pub mod pendaftaran;
 pub mod penjualan;
 pub mod perintah;

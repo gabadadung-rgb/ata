@@ -29,6 +29,7 @@ pub struct BarangBaruValid<'a> {
 pub enum ErrorBuatBarang {
     PesanTidakValid(String),
     MengandungDataModalTerlarang,
+    Otorisasi(crate::otorisasi::ErrorOtorisasi),
     Database(String),
 }
 
@@ -42,6 +43,7 @@ impl fmt::Display for ErrorBuatBarang {
                     "Data barang tidak boleh memuat harga beli atau harga setor."
                 )
             }
+            Self::Otorisasi(err) => write!(f, "{err}"),
             Self::Database(msg) => write!(f, "kesalahan database: {msg}"),
         }
     }
@@ -265,12 +267,12 @@ pub fn validasi_product_create(
 
 /// Masukan untuk menyimpan barang baru, satuan, dan perintah `PRODUCT_CREATE = 23`
 /// dalam satu transaksi SQLite lokal.
+///
+/// Identitas pelaku, waktu kejadian, dan tanggal bisnis **tidak** diterima dari UI;
+/// semuanya diambil di `ata-core` dari `TiketAksi<TambahBarang>` dan `SumberJam`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InputSimpanBarangBaru {
     pub command_id: [u8; crate::perintah::PANJANG_ID],
-    pub actor_user_id: [u8; crate::perintah::PANJANG_ID],
-    pub occurred_at_ms: i64,
-    pub business_date: u32,
     pub catalog_version: u64,
     pub body: crate::perintah::ProductCreateBody,
 }
@@ -285,9 +287,13 @@ pub struct HasilSimpanBarangBaru {
 /// Menyimpan `product`, `product_barcode`, `product_unit`, dan perintah `PRODUCT_CREATE = 23`
 /// ke `command` (beserta majukan `device_state.next_seq`) dalam **satu transaksi SQLite**.
 ///
+/// Wajib menerima tiket izin sekali pakai `TiketAksi<TambahBarang>` (khusus `Peran::Owner`
+/// untuk PR-K2). Tiket diperiksa ulang di dalam transaksi sebelum penulisan dimulai.
 /// Jika salah satu langkah gagal, seluruh perubahan dibatalkan otomatis (rollback).
 pub fn simpan_barang_baru(
     db: &mut crate::db::Database,
+    tiket: crate::otorisasi::TiketAksi<crate::otorisasi::TambahBarang>,
+    jam: &dyn crate::ui::SumberJam,
     input: &InputSimpanBarangBaru,
 ) -> Result<HasilSimpanBarangBaru, ErrorBuatBarang> {
     let valid = validasi_product_create(&input.body)?;
@@ -298,6 +304,10 @@ pub fn simpan_barang_baru(
         .try_into()
         .map_err(|_| ErrorBuatBarang::PesanTidakValid("product_id wajib 16 byte".to_owned()))?;
 
+    let occurred_at_ms = jam.sekarang_ms();
+    let business_date = crate::tanggal::tanggal_bisnis_wib_dari_ms(occurred_at_ms);
+    let actor_user_id = tiket.user_id();
+
     let tx = db
         .conn_mut()
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -305,6 +315,9 @@ pub fn simpan_barang_baru(
 
     let state = crate::sesi::baca_device_state(&tx)
         .map_err(|e| ErrorBuatBarang::Database(format!("gagal baca device_state: {e}")))?;
+
+    crate::otorisasi::verifikasi_tiket_tambah_barang_tx(&tx, &tiket, &state, occurred_at_ms)
+        .map_err(ErrorBuatBarang::Otorisasi)?;
 
     let header = crate::perintah::CommandHeader {
         format_version: crate::perintah::VERSI_FORMAT_V1,
@@ -314,10 +327,10 @@ pub fn simpan_barang_baru(
         device_seq: state.next_seq,
         command_id: input.command_id.to_vec(),
         command_type: crate::perintah::CommandType::ProductCreate as i32,
-        occurred_at_ms: input.occurred_at_ms,
-        business_date: input.business_date,
+        occurred_at_ms,
+        business_date,
         catalog_version: input.catalog_version,
-        actor_user_id: input.actor_user_id.to_vec(),
+        actor_user_id: actor_user_id.to_vec(),
     };
     let perintah = crate::perintah::buat_perintah(&header, &input.body, state.head_hash)
         .map_err(|e| ErrorBuatBarang::PesanTidakValid(format!("gagal buat perintah: {e}")))?;

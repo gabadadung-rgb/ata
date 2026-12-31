@@ -64,113 +64,132 @@ fn ffi_simpan_barang_tutup_buka_dan_jual_nominal_5000() {
         )
         .expect("buka mesin");
         mesin.isi_data_contoh_dev().expect("isi dev");
+        {
+            let kunci_db = ata_core::db::KunciDb::dari_bytes([0x33u8; 32]);
+            let db_owner = ata_core::db::buka_db(&db_path, &kunci_db).expect("buka db owner");
+            let hash_owner = ata_core::sesi::buat_hash_pin("123456").expect("hash owner");
+            db_owner
+                .conn()
+                .execute(
+                    "INSERT INTO app_user (user_id, name, role, pin_hash, active)
+                 VALUES (?1, 'Pemilik Uji', 'owner', ?2, 1)",
+                    (&[0x99u8; 16][..], &hash_owner),
+                )
+                .expect("insert owner");
+        }
+        mesin
+            .dispatch(ata_ffi::FfiAction::Login {
+                user_id: vec![0x99u8; 16],
+                pin: "123456".to_owned(),
+            })
+            .expect("login owner");
 
         let _ = mesin
-            .simpan_barang_baru(FfiBarangBaruInput {
-                command_id: id(140),
-                actor_user_id: id(10),
-                product_id: id(150),
-                sku: "GULA-FFI".to_owned(),
-                name: "Gula Pasir FFI".to_owned(),
-                barcodes: vec!["899000123".to_owned()],
-                ownership_kind: "milik_sendiri".to_owned(),
-                primary_location: "Rak A1".to_owned(),
-                backup_location: "Gudang B1".to_owned(),
-                track_expiry: true,
-                expiry_alert_days: Some(30),
-                max_shrink_bps: None,
-                min_stock_milli: 0,
-                occurred_at_ms: 1_700_000_001_000,
-                business_date: 20261230,
-                catalog_version: 1,
-                units: vec![
-                    FfiSatuanInput {
-                        unit_id: id(151),
-                        unit_name: "Kg".to_owned(),
-                        conversion_milli: 1_000,
-                        barcode: None,
-                        sell_price_rp: Some(18_000),
-                        is_base: true,
-                        active: true,
-                        allow_fraction: true,
-                    },
-                    FfiSatuanInput {
-                        unit_id: id(152),
-                        unit_name: "Karung 25kg".to_owned(),
-                        conversion_milli: 25_000,
-                        barcode: None,
-                        sell_price_rp: Some(440_000),
-                        is_base: false,
-                        active: true,
-                        allow_fraction: false,
-                    },
-                ],
-            })
+            .simpan_barang_baru(
+                FfiBarangBaruInput {
+                    command_id: id(140),
+                    product_id: id(150),
+                    sku: "GULA-FFI".to_owned(),
+                    name: "Gula Pasir FFI".to_owned(),
+                    barcodes: vec!["899000123".to_owned()],
+                    ownership_kind: "milik_sendiri".to_owned(),
+                    primary_location: "Rak A1".to_owned(),
+                    backup_location: "Gudang B1".to_owned(),
+                    track_expiry: true,
+                    expiry_alert_days: Some(30),
+                    max_shrink_bps: None,
+                    min_stock_milli: 0,
+                    catalog_version: 1,
+                    units: vec![
+                        FfiSatuanInput {
+                            unit_id: id(151),
+                            unit_name: "Kg".to_owned(),
+                            conversion_milli: 1_000,
+                            barcode: None,
+                            sell_price_rp: Some(18_000),
+                            is_base: true,
+                            active: true,
+                            allow_fraction: true,
+                        },
+                        FfiSatuanInput {
+                            unit_id: id(152),
+                            unit_name: "Karung 25kg".to_owned(),
+                            conversion_milli: 25_000,
+                            barcode: None,
+                            sell_price_rp: Some(440_000),
+                            is_base: false,
+                            active: true,
+                            allow_fraction: false,
+                        },
+                    ],
+                },
+                "123456".to_owned(),
+            )
             .expect("simpan barang via FFI");
 
         // Barang kedua untuk uji negatif unit_id bukan milik barang itu.
         let _ = mesin
-            .simpan_barang_baru(FfiBarangBaruInput {
-                command_id: id(142),
-                actor_user_id: id(10),
-                product_id: id(165),
-                sku: "LAIN-FFI".to_owned(),
-                name: "Barang Lain FFI".to_owned(),
-                barcodes: vec![],
-                ownership_kind: "milik_sendiri".to_owned(),
-                primary_location: String::new(),
-                backup_location: String::new(),
-                track_expiry: false,
-                expiry_alert_days: None,
-                max_shrink_bps: None,
-                min_stock_milli: 0,
-                occurred_at_ms: 1_700_000_002_000,
-                business_date: 20261230,
-                catalog_version: 1,
-                units: vec![FfiSatuanInput {
-                    unit_id: id(166),
-                    unit_name: "Pcs".to_owned(),
-                    conversion_milli: 1_000,
-                    barcode: None,
-                    sell_price_rp: Some(5_000),
-                    is_base: true,
-                    active: true,
-                    allow_fraction: false,
-                }],
-            })
-            .expect("simpan barang kedua");
-
-        // Pastikan harga_setor ditolak rapi.
-        assert!(
-            mesin
-                .simpan_barang_baru(FfiBarangBaruInput {
-                    command_id: id(141),
-                    actor_user_id: id(10),
-                    product_id: id(160),
-                    sku: "BAD-FFI".to_owned(),
-                    name: "harga_setor rahasia".to_owned(),
+            .simpan_barang_baru(
+                FfiBarangBaruInput {
+                    command_id: id(142),
+                    product_id: id(165),
+                    sku: "LAIN-FFI".to_owned(),
+                    name: "Barang Lain FFI".to_owned(),
                     barcodes: vec![],
-                    ownership_kind: String::new(),
+                    ownership_kind: "milik_sendiri".to_owned(),
                     primary_location: String::new(),
                     backup_location: String::new(),
                     track_expiry: false,
                     expiry_alert_days: None,
                     max_shrink_bps: None,
                     min_stock_milli: 0,
-                    occurred_at_ms: 1_700_000_003_000,
-                    business_date: 20261230,
                     catalog_version: 1,
                     units: vec![FfiSatuanInput {
-                        unit_id: id(161),
+                        unit_id: id(166),
                         unit_name: "Pcs".to_owned(),
                         conversion_milli: 1_000,
                         barcode: None,
-                        sell_price_rp: Some(1_000),
+                        sell_price_rp: Some(5_000),
                         is_base: true,
                         active: true,
                         allow_fraction: false,
                     }],
-                })
+                },
+                "123456".to_owned(),
+            )
+            .expect("simpan barang kedua");
+
+        // Pastikan harga_setor ditolak rapi.
+        assert!(
+            mesin
+                .simpan_barang_baru(
+                    FfiBarangBaruInput {
+                        command_id: id(141),
+                        product_id: id(160),
+                        sku: "BAD-FFI".to_owned(),
+                        name: "harga_setor rahasia".to_owned(),
+                        barcodes: vec![],
+                        ownership_kind: String::new(),
+                        primary_location: String::new(),
+                        backup_location: String::new(),
+                        track_expiry: false,
+                        expiry_alert_days: None,
+                        max_shrink_bps: None,
+                        min_stock_milli: 0,
+                        catalog_version: 1,
+                        units: vec![FfiSatuanInput {
+                            unit_id: id(161),
+                            unit_name: "Pcs".to_owned(),
+                            conversion_milli: 1_000,
+                            barcode: None,
+                            sell_price_rp: Some(1_000),
+                            is_base: true,
+                            active: true,
+                            allow_fraction: false,
+                        }],
+                    },
+                    "123456".to_owned()
+                )
                 .is_err()
         );
     }

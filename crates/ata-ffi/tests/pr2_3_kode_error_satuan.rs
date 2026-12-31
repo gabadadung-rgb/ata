@@ -49,7 +49,6 @@ fn barang_ffi(
 ) -> FfiBarangBaruInput {
     FfiBarangBaruInput {
         command_id: id(command_id),
-        actor_user_id: id(10),
         product_id: id(product_id),
         sku: sku.to_owned(),
         name: name.to_owned(),
@@ -61,8 +60,6 @@ fn barang_ffi(
         expiry_alert_days: None,
         max_shrink_bps: None,
         min_stock_milli: 0,
-        occurred_at_ms: 1_700_000_001_000,
-        business_date: 20261230,
         catalog_version: 1,
         units: vec![
             FfiSatuanInput {
@@ -111,42 +108,46 @@ fn ffi_tujuh_kode_error_baru_dan_duplikat_sku_barcode() {
     )
     .expect("buka mesin");
     mesin.isi_data_contoh_dev().expect("isi dev");
+    {
+        let kunci_db = ata_core::db::KunciDb::dari_bytes([0x35u8; 32]);
+        let db_owner = ata_core::db::buka_db(&db_path, &kunci_db).expect("buka db owner");
+        let hash_owner = ata_core::sesi::buat_hash_pin("123456").expect("hash owner");
+        db_owner
+            .conn()
+            .execute(
+                "INSERT INTO app_user (user_id, name, role, pin_hash, active)
+                 VALUES (?1, 'Pemilik Uji', 'owner', ?2, 1)",
+                (&[0x99u8; 16][..], &hash_owner),
+            )
+            .expect("insert owner");
+    }
+    mesin
+        .dispatch(ata_ffi::FfiAction::Login {
+            user_id: vec![0x99u8; 16],
+            pin: "123456".to_owned(),
+        })
+        .expect("login owner");
 
     let _ = mesin
-        .simpan_barang_baru(barang_ffi(
-            140,
-            150,
-            "SKU-FFI-1",
-            "Gula FFI",
-            "899555001",
-            151,
-            152,
-        ))
+        .simpan_barang_baru(
+            barang_ffi(140, 150, "SKU-FFI-1", "Gula FFI", "899555001", 151, 152),
+            "123456".to_owned(),
+        )
         .expect("simpan barang 1");
     let _ = mesin
-        .simpan_barang_baru(barang_ffi(
-            141,
-            160,
-            "SKU-FFI-2",
-            "Beras FFI",
-            "899555002",
-            161,
-            162,
-        ))
+        .simpan_barang_baru(
+            barang_ffi(141, 160, "SKU-FFI-2", "Beras FFI", "899555002", 161, 162),
+            "123456".to_owned(),
+        )
         .expect("simpan barang 2");
 
     // ForbiddenCostField
     let (code, _) = kode_dan_detail(
         mesin
-            .simpan_barang_baru(barang_ffi(
-                42,
-                70,
-                "SKU-COST",
-                "Kopi harga_beli",
-                "899555003",
-                71,
-                72,
-            ))
+            .simpan_barang_baru(
+                barang_ffi(42, 70, "SKU-COST", "Kopi harga_beli", "899555003", 71, 72),
+                "123456".to_owned(),
+            )
             .expect_err("harga_beli wajib ditolak"),
     );
     assert_eq!(code, FfiUiErrorCode::ForbiddenCostField);
@@ -154,15 +155,10 @@ fn ffi_tujuh_kode_error_baru_dan_duplikat_sku_barcode() {
     // SKU kembar -> InvalidInput dengan detail jelas
     let (code_sku, detail_sku) = kode_dan_detail(
         mesin
-            .simpan_barang_baru(barang_ffi(
-                43,
-                73,
-                "SKU-FFI-1",
-                "Gula Duplikat",
-                "899555004",
-                74,
-                75,
-            ))
+            .simpan_barang_baru(
+                barang_ffi(43, 73, "SKU-FFI-1", "Gula Duplikat", "899555004", 74, 75),
+                "123456".to_owned(),
+            )
             .expect_err("SKU kembar wajib ditolak"),
     );
     assert_eq!(code_sku, FfiUiErrorCode::InvalidInput);
@@ -171,15 +167,18 @@ fn ffi_tujuh_kode_error_baru_dan_duplikat_sku_barcode() {
     // Barcode kembar -> InvalidInput dengan detail jelas
     let (code_bc, detail_bc) = kode_dan_detail(
         mesin
-            .simpan_barang_baru(barang_ffi(
-                44,
-                76,
-                "SKU-FFI-UNIK",
-                "Gula BC Duplikat",
-                "899555001",
-                77,
-                78,
-            ))
+            .simpan_barang_baru(
+                barang_ffi(
+                    44,
+                    76,
+                    "SKU-FFI-UNIK",
+                    "Gula BC Duplikat",
+                    "899555001",
+                    77,
+                    78,
+                ),
+                "123456".to_owned(),
+            )
             .expect_err("barcode kembar wajib ditolak"),
     );
     assert_eq!(code_bc, FfiUiErrorCode::InvalidInput);
@@ -191,6 +190,7 @@ fn ffi_tujuh_kode_error_baru_dan_duplikat_sku_barcode() {
             .simpan_barang_baru_isi_utuh(
                 barang_ffi(45, 79, "SKU-ISI", "Gula Isi Nol", "899555005", 80, 81),
                 vec![1, 0],
+                "123456".to_owned(),
             )
             .expect_err("isi 0 wajib ditolak"),
     );
@@ -356,17 +356,18 @@ fn ffi_tujuh_kode_error_baru_dan_duplikat_sku_barcode() {
         1,
     )
     .expect("buka ulang mesin db rusak");
+    mesin
+        .dispatch(ata_ffi::FfiAction::Login {
+            user_id: vec![0x99u8; 16],
+            pin: "123456".to_owned(),
+        })
+        .expect("login ulang owner");
     let (code_db, detail_db) = kode_dan_detail(
         mesin
-            .simpan_barang_baru(barang_ffi(
-                46,
-                85,
-                "SKU-DB-ERR",
-                "Teh DB",
-                "899555006",
-                86,
-                87,
-            ))
+            .simpan_barang_baru(
+                barang_ffi(46, 85, "SKU-DB-ERR", "Teh DB", "899555006", 86, 87),
+                "123456".to_owned(),
+            )
             .expect_err("tabel barcode hilang wajib DbError"),
     );
     assert_eq!(code_db, FfiUiErrorCode::DbError);

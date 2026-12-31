@@ -4,21 +4,55 @@
 //! - Memastikan error SQLite asli tetap menjadi `DbError`, bukan `InvalidInput`.
 //! - Memastikan `ProdukNonaktif` tetap `UiErrorCode::ProductInactive`.
 
-use ata_core::buat_barang::{InputSimpanBarangBaru, simpan_barang_baru};
+use ata_core::buat_barang::{
+    ErrorBuatBarang, HasilSimpanBarangBaru, InputSimpanBarangBaru, simpan_barang_baru,
+};
 use ata_core::db::{Database, KunciDb, buka_db};
 use ata_core::hitung_satuan::{SatuanBarang, hitung_beli_per_nominal};
+use ata_core::otorisasi::terbitkan_tiket_tambah_barang;
 use ata_core::penjualan::{
     InputBuatKeranjang, InputTambahBarangSatuan, InputUbahStatusKeranjang, buat_keranjang,
     lanjutkan_keranjang_segar, tahan_keranjang, tambah_barang_satuan,
 };
 use ata_core::perintah::{ProductCreateBody, ProductUnitDraft, hash_awal};
 use ata_core::pratinjau_satuan::konversi_isi_utuh_ke_milli;
-use ata_core::sesi::{InputBukaKasir, buka_kasir};
+use ata_core::sesi::{InputBukaKasir, PenggunaAktif, Peran, buat_hash_pin, buka_kasir};
+use ata_core::tanggal::tanggal_bisnis_wib_dari_ms;
 use ata_core::uang::Rupiah;
-use ata_core::ui::{UiErrorCode, peta_error_buat_barang, peta_error_penjualan, peta_error_satuan};
+use ata_core::ui::{
+    SumberJam, UiErrorCode, peta_error_buat_barang, peta_error_penjualan, peta_error_satuan,
+};
+
+struct JamUji(i64);
+
+impl SumberJam for JamUji {
+    fn sekarang_ms(&self) -> i64 {
+        self.0
+    }
+
+    fn tanggal_bisnis(&self) -> u32 {
+        tanggal_bisnis_wib_dari_ms(self.0)
+    }
+}
 
 fn id(n: u8) -> [u8; 16] {
     [n; 16]
+}
+
+fn simpan_ber_tiket(
+    db: &mut Database,
+    input: &InputSimpanBarangBaru,
+) -> Result<HasilSimpanBarangBaru, ErrorBuatBarang> {
+    let jam = JamUji(1_700_000_001_000);
+    let pemilik = PenggunaAktif {
+        user_id: id(10),
+        name: "Pemilik Uji".to_owned(),
+        role: Peran::Owner,
+        hanya_tutup_shift: false,
+    };
+    let tiket = terbitkan_tiket_tambah_barang(db, Some(&pemilik), "123456", &jam)
+        .map_err(ErrorBuatBarang::Otorisasi)?;
+    simpan_barang_baru(db, tiket, &jam, input)
 }
 
 fn siapkan_db(path: &std::path::Path) -> Result<Database, Box<dyn std::error::Error>> {
@@ -31,10 +65,11 @@ fn siapkan_db(path: &std::path::Path) -> Result<Database, Box<dyn std::error::Er
          VALUES (1, ?1, ?2, ?3, 'KSR1', 'TOKO', 1, ?4)",
         (&id(1)[..], &id(2)[..], &id(3)[..], &prev[..]),
     )?;
+    let pin_hash = buat_hash_pin("123456")?;
     db.conn_mut().execute(
         "INSERT INTO app_user (user_id, name, role, pin_hash)
-         VALUES (?1, 'Pemilik Uji', 'owner', 'hash-uji')",
-        [&id(10)[..]],
+         VALUES (?1, 'Pemilik Uji', 'owner', ?2)",
+        (&id(10)[..], &pin_hash),
     )?;
     buka_kasir(
         &mut db,
@@ -62,9 +97,6 @@ fn contoh_barang(
 ) -> InputSimpanBarangBaru {
     InputSimpanBarangBaru {
         command_id: id(command_id),
-        actor_user_id: id(10),
-        occurred_at_ms: 1_700_000_001_000,
-        business_date: 20261230,
         catalog_version: 1,
         body: ProductCreateBody {
             product_id: id(product_id).to_vec(),
@@ -111,11 +143,11 @@ fn tujuh_kode_error_baru_dan_produk_nonaktif_lewat_fungsi_asli()
     let dir = tempfile::tempdir()?;
     let mut db = siapkan_db(&dir.path().join("pr2_3_core.db"))?;
 
-    simpan_barang_baru(
+    simpan_ber_tiket(
         &mut db,
         &contoh_barang(30, 40, "SKU-A", "Gula Pasir", "899111001", 41, 42),
     )?;
-    simpan_barang_baru(
+    simpan_ber_tiket(
         &mut db,
         &contoh_barang(31, 50, "SKU-B", "Beras Pandan", "899111002", 51, 52),
     )?;
@@ -129,7 +161,7 @@ fn tujuh_kode_error_baru_dan_produk_nonaktif_lewat_fungsi_asli()
     )?;
 
     // 1. ForbiddenCostField
-    let err_modal = simpan_barang_baru(
+    let err_modal = simpan_ber_tiket(
         &mut db,
         &contoh_barang(
             32,
@@ -365,13 +397,13 @@ fn sku_dan_barcode_kembar_bukan_db_error_dengan_pesan_jelas()
     let dir = tempfile::tempdir()?;
     let mut db = siapkan_db(&dir.path().join("pr2_3_duplikat.db"))?;
 
-    simpan_barang_baru(
+    simpan_ber_tiket(
         &mut db,
         &contoh_barang(80, 90, "SKU-KEMBAR", "Garam Meja", "899222001", 91, 92),
     )?;
 
     let err_sku = peta_error_buat_barang(
-        simpan_barang_baru(
+        simpan_ber_tiket(
             &mut db,
             &contoh_barang(81, 93, "SKU-KEMBAR", "Garam Halus", "899222002", 94, 95),
         )
@@ -387,7 +419,7 @@ fn sku_dan_barcode_kembar_bukan_db_error_dengan_pesan_jelas()
     );
 
     let err_barcode = peta_error_buat_barang(
-        simpan_barang_baru(
+        simpan_ber_tiket(
             &mut db,
             &contoh_barang(82, 96, "SKU-UNIK", "Garam Kasar", "899222001", 97, 98),
         )
@@ -421,7 +453,7 @@ fn error_database_asli_tetap_db_error_bukan_invalid_input() -> Result<(), Box<dy
 
     db.conn_mut().execute("DROP TABLE barcode", [])?;
     let err_simpan = peta_error_buat_barang(
-        simpan_barang_baru(
+        simpan_ber_tiket(
             &mut db,
             &contoh_barang(102, 110, "SKU-DB", "Teh Celup", "899333001", 111, 112),
         )

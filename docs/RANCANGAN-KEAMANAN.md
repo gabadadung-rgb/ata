@@ -116,8 +116,10 @@ Legenda:
 
 ### 3. Urutan Perbaikan dalam PR Kecil (Paling Berbahaya Dulu)
 1. **PR-K1 (Pagar CI Pertama):** Tambah pagar CI anti-pintu-baru (dengan daftar utang lubang lama yang hanya boleh berkurang) dan pagar `ui-target.conf` untuk UI baru.
-2. **PR-K2 (Kritis — Tiket Izin):** Tambah tipe `TiketAksi<A>` (privat, satu orang, satu aksi, aturan idle 5 menit untuk jualan biasa, wajib PIN tiap kali untuk aksi berisiko, cek `generasi_sesi` + `active` + `role` di transaksi DB).
-3. **PR-K3 (Kritis — Tutup `dengan_db` tanpa memutus fitur):** Pindahkan seluruh **6 pemanggil `dengan_db`** di `ata-ffi` (termasuk `simpan_barang_baru`) menjadi metode pada `MesinKasir` di `ata-core`, terapkan `TiketAksi<TambahBarang>` pada `simpan_barang_baru` (hanya Pemilik atau staf berizin Pemilik), lalu ubah `dengan_db` dan `Database::conn`/`conn_mut` menjadi `pub(crate)`.
+2. **PR-K2 (Kritis — Tiket Izin):** Tambah tipe `TiketAksi<A>` (privat, satu orang, satu aksi, sekali pakai, berumur pendek 60 detik, cek ulang `active` + `role` + `tenant_id` + `device_id` di transaksi DB) dan langsung dipakai di `simpan_barang_baru`.
+   - **Keputusan sementara PR-K2 (Opsi A):** khusus `Peran::Owner`; peran lain ditolak.
+   - **Pekerjaan menyusul (PR terpisah):** delegasi **izin staf dari Pemilik** per aksi (tambah barang, ubah harga, kasbon, diskon manual, batal transaksi, kas keluar) beserta RFC/ADR, migrasi skema SQLite + PostgreSQL, dan sinkronisasi turun.
+3. **PR-K3 (Kritis — Tutup `dengan_db` tanpa memutus fitur):** Pindahkan seluruh **6 pemanggil `dengan_db`** di `ata-ffi` (termasuk `simpan_barang_baru`) menjadi metode pada `MesinKasir` di `ata-core`, lalu ubah `dengan_db` dan `Database::conn`/`conn_mut` menjadi `pub(crate)`.
 4. **PR-K4 (Tinggi — Sesi & Penjualan Ber-tiket):** Pindahkan `buka_kasir`, `catat_kas`, `tutup_kasir`, `buka_kunci_pengguna`, dan seluruh fungsi tulis `penjualan.rs` ke `TiketAksi<A>` (termasuk wajib PIN Pemilik/staf berizin untuk kasbon, diskon manual, batal transaksi, dan kas keluar, serta pengecualian tutup shift saja bila peran dicabut saat shift buka).
 5. **PR-K5 (Tinggi — Verifikasi Server & Autentikasi Perangkat):**
    - Verifikasi ulang `actor_user_id`/peran dan bandingkan harga satuan dengan **harga yang berlaku saat `occurred_at_ms` transaksi terjadi** (bila beda: tetap disimpan dan diberi tanda periksa pemilik).

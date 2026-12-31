@@ -13,7 +13,6 @@ UTANG-TIKET:crates/ata-core/src/ui/mod.rs:MesinKasir::dengan_db
 UTANG-TIKET:crates/ata-core/src/ui/mod.rs:MesinKasir::picu_unduh
 UTANG-TIKET:crates/ata-core/src/ui/mod.rs:MesinKasir::picu_unduh_dengan_pemicu
 UTANG-TIKET:crates/ata-core/src/ui/mod.rs:MesinKasir::pilih_keranjang_aktif
-UTANG-TIKET:crates/ata-core/src/buat_barang.rs:simpan_barang_baru
 UTANG-TIKET:crates/ata-core/src/db.rs:buka_db
 UTANG-TIKET:crates/ata-core/src/db.rs:buka_db_memori
 UTANG-TIKET:crates/ata-core/src/enkripsi_sesi_dan_rotasi.rs:SesiPemilik::buka
