@@ -1,0 +1,121 @@
+# Daftar utang lubang keamanan lama (PR-K1).
+# ATURAN KERAS: daftar ini HANYA BOLEH BERKURANG.
+# Menambah baris baru dibanding main membuat CI merah (cek-perubahan-penjaga.sh).
+# Format:
+#   PINTU-DB:<path>:<nama_fungsi>
+#   PINTU-CORE:<path>:<nama_fungsi>
+#   PINTU-FFI:<path>:<nama_fungsi>
+#   PINTU-SERVER:<path>:<route>
+
+# --- Jalan belakang akses DB langsung ---
+PINTU-DB:crates/ata-core/src/db.rs:conn
+PINTU-DB:crates/ata-core/src/db.rs:conn_mut
+PINTU-DB:crates/ata-core/src/ui/mod.rs:dengan_db
+
+# --- Fungsi mutasi ata-core tanpa TiketAksi ---
+PINTU-CORE:crates/ata-core/src/buat_barang.rs:simpan_barang_baru
+PINTU-CORE:crates/ata-core/src/penjualan.rs:buat_keranjang
+PINTU-CORE:crates/ata-core/src/penjualan.rs:tambah_barang
+PINTU-CORE:crates/ata-core/src/penjualan.rs:tambah_barang_satuan
+PINTU-CORE:crates/ata-core/src/penjualan.rs:ubah_jumlah_baris
+PINTU-CORE:crates/ata-core/src/penjualan.rs:hapus_baris
+PINTU-CORE:crates/ata-core/src/penjualan.rs:atur_diskon_baris
+PINTU-CORE:crates/ata-core/src/penjualan.rs:atur_diskon_keranjang
+PINTU-CORE:crates/ata-core/src/penjualan.rs:tahan_keranjang
+PINTU-CORE:crates/ata-core/src/penjualan.rs:lanjutkan_keranjang
+PINTU-CORE:crates/ata-core/src/penjualan.rs:lanjutkan_keranjang_segar
+PINTU-CORE:crates/ata-core/src/penjualan.rs:batalkan_keranjang
+PINTU-CORE:crates/ata-core/src/penjualan.rs:bayar_tunai
+PINTU-CORE:crates/ata-core/src/pratinjau_satuan.rs:ubah_qty_baris_stepper_db
+PINTU-CORE:crates/ata-core/src/sesi.rs:login_pin
+PINTU-CORE:crates/ata-core/src/sesi.rs:buka_kunci_pengguna
+PINTU-CORE:crates/ata-core/src/sesi.rs:buka_kasir
+PINTU-CORE:crates/ata-core/src/sesi.rs:catat_kas
+PINTU-CORE:crates/ata-core/src/sesi.rs:tutup_kasir
+PINTU-CORE:crates/ata-core/src/sinkron_naik.rs:jalankan_sinkron
+PINTU-CORE:crates/ata-core/src/sinkron_turun.rs:terapkan_paket_unduh_bytes
+PINTU-CORE:crates/ata-core/src/sinkron_turun.rs:terapkan_paket_unduh
+PINTU-CORE:crates/ata-core/src/sinkron_turun.rs:simpan_identitas_perangkat
+PINTU-CORE:crates/ata-core/src/sinkron_turun.rs:simpan_identitas_perangkat_dengan_trust_anchor
+PINTU-CORE:crates/ata-core/src/sinkron_turun.rs:terapkan_unduh_online
+PINTU-CORE:crates/ata-core/src/sinkron_turun.rs:mulai_atau_ulang_unduh_ulang
+PINTU-CORE:crates/ata-core/src/sinkron_turun.rs:terapkan_paket_staging_bytes
+PINTU-CORE:crates/ata-core/src/sinkron_turun.rs:terapkan_paket_staging
+PINTU-CORE:crates/ata-core/src/ui/mod.rs:dengan_db
+
+# --- Pintu ekspor ata-ffi saat ini ---
+PINTU-FFI:crates/ata-ffi/src/barang_satuan.rs:hitung_beli_nominal_ffi
+PINTU-FFI:crates/ata-ffi/src/barang_satuan.rs:simpan_barang_baru
+PINTU-FFI:crates/ata-ffi/src/barang_satuan.rs:daftar_barang_dengan_satuan
+PINTU-FFI:crates/ata-ffi/src/barang_satuan.rs:tambah_baris_jual_satuan
+PINTU-FFI:crates/ata-ffi/src/barang_satuan.rs:buat_keranjang_satuan
+PINTU-FFI:crates/ata-ffi/src/json_protokol.rs:susun_json_kirim_perintah_ffi
+PINTU-FFI:crates/ata-ffi/src/json_protokol.rs:susun_json_daftar_perangkat_ffi
+PINTU-FFI:crates/ata-ffi/src/json_protokol.rs:urai_balasan_trust_anchor_ok_ffi
+PINTU-FFI:crates/ata-ffi/src/json_protokol.rs:urai_error_sederhana_aman_ffi
+PINTU-FFI:crates/ata-ffi/src/json_protokol.rs:urai_error_sederhana_ketat_ffi
+PINTU-FFI:crates/ata-ffi/src/json_protokol.rs:urai_balasan_downlink_409_ffi
+PINTU-FFI:crates/ata-ffi/src/json_protokol.rs:urai_balasan_status_perangkat_ffi
+PINTU-FFI:crates/ata-ffi/src/json_protokol.rs:urai_balasan_kirim_perintah_ffi
+PINTU-FFI:crates/ata-ffi/src/json_protokol.rs:urai_balasan_daftar_ok_ffi
+PINTU-FFI:crates/ata-ffi/src/lib.rs:versi_core
+PINTU-FFI:crates/ata-ffi/src/lib.rs:detail
+PINTU-FFI:crates/ata-ffi/src/lib.rs:buka
+PINTU-FFI:crates/ata-ffi/src/lib.rs:state_saat_ini
+PINTU-FFI:crates/ata-ffi/src/lib.rs:dispatch
+PINTU-FFI:crates/ata-ffi/src/lib.rs:isi_data_contoh_dev
+PINTU-FFI:crates/ata-ffi/src/lib.rs:buat_bukti_daftar_ed25519
+PINTU-FFI:crates/ata-ffi/src/lib.rs:ed25519_public_key
+PINTU-FFI:crates/ata-ffi/src/lib.rs:ed25519_sign
+PINTU-FFI:crates/ata-ffi/src/lib.rs:simpan_identitas_perangkat
+PINTU-FFI:crates/ata-ffi/src/lib.rs:simpan_identitas_perangkat_dengan_trust_anchor
+PINTU-FFI:crates/ata-ffi/src/lib.rs:terapkan_paket_unduh
+PINTU-FFI:crates/ata-ffi/src/lib.rs:pasang_pengunduh_sinkron
+PINTU-FFI:crates/ata-ffi/src/lib.rs:picu_unduh
+PINTU-FFI:crates/ata-ffi/src/lib.rs:picu_unduh_aplikasi_dibuka
+PINTU-FFI:crates/ata-ffi/src/lib.rs:jeda_unduh
+PINTU-FFI:crates/ata-ffi/src/lib.rs:lanjutkan_unduh
+PINTU-FFI:crates/ata-ffi/src/lib.rs:tunggu_unduh_selesai
+PINTU-FFI:crates/ata-ffi/src/lib.rs:pasang_pengirim_sinkron
+PINTU-FFI:crates/ata-ffi/src/lib.rs:picu_sinkron
+PINTU-FFI:crates/ata-ffi/src/lib.rs:subscribe
+PINTU-FFI:crates/ata-ffi/src/lib.rs:unsubscribe
+PINTU-FFI:crates/ata-ffi/src/lib.rs:tunggu_sinkron_selesai
+PINTU-FFI:crates/ata-ffi/src/lib.rs:minta_berhenti
+PINTU-FFI:crates/ata-ffi/src/qr_dan_status_daftar.rs:parse_qr_daftar_ffi
+PINTU-FFI:crates/ata-ffi/src/qr_dan_status_daftar.rs:parse_uuid_ke_bytes_ffi
+PINTU-FFI:crates/ata-ffi/src/qr_dan_status_daftar.rs:mode_aplikasi_dari_teks_ffi
+PINTU-FFI:crates/ata-ffi/src/qr_dan_status_daftar.rs:status_daftar_dari_teks_ffi
+PINTU-FFI:crates/ata-ffi/src/qr_dan_status_daftar.rs:parse_status_daftar_json_ffi
+PINTU-FFI:crates/ata-ffi/src/qr_dan_status_daftar.rs:format_status_daftar_json_ffi
+PINTU-FFI:crates/ata-ffi/src/qr_dan_status_daftar.rs:rencana_saat_dibuka_ffi
+PINTU-FFI:crates/ata-ffi/src/qr_dan_status_daftar.rs:pesan_hasil_daftar_peringatan_ffi
+PINTU-FFI:crates/ata-ffi/src/tampilan_thin_ui.rs:mode_jual_yang_diizinkan_ffi
+PINTU-FFI:crates/ata-ffi/src/tampilan_thin_ui.rs:boleh_kembali_ke_pilihan_awal_di_layar_ffi
+PINTU-FFI:crates/ata-ffi/src/tampilan_thin_ui.rs:harus_keluar_menyiapkan_data_toko_ffi
+PINTU-FFI:crates/ata-ffi/src/tampilan_thin_ui.rs:validasi_input_pin_ffi
+PINTU-FFI:crates/ata-ffi/src/tampilan_thin_ui.rs:buat_uuid_v7_baru_ffi
+PINTU-FFI:crates/ata-ffi/src/tampilan_thin_ui.rs:satuan_bawaan_ffi
+PINTU-FFI:crates/ata-ffi/src/tampilan_thin_ui.rs:format_qty_milli_ffi
+PINTU-FFI:crates/ata-ffi/src/tampilan_thin_ui.rs:tanggal_bisnis_wib_ffi
+PINTU-FFI:crates/ata-ffi/src/tampilan_thin_ui.rs:parse_rupiah_non_negatif_ffi
+PINTU-FFI:crates/ata-ffi/src/tampilan_thin_ui.rs:boleh_pasang_klien_sinkron_ffi
+PINTU-FFI:crates/ata-ffi/src/tampilan_thin_ui.rs:validasi_satuan_tambahan_ffi
+PINTU-FFI:crates/ata-ffi/src/tampilan_thin_ui.rs:validasi_form_barang_ffi
+PINTU-FFI:crates/ata-ffi/src/tampilan_thin_ui.rs:pratinjau_jual_satuan
+PINTU-FFI:crates/ata-ffi/src/tampilan_thin_ui.rs:langkah_jumlah_baris
+PINTU-FFI:crates/ata-ffi/src/tampilan_thin_ui.rs:tambah_satu_produk
+PINTU-FFI:crates/ata-ffi/src/tampilan_thin_ui.rs:simpan_barang_baru_isi_utuh
+PINTU-FFI:crates/ata-ffi/src/uji_runtime.rs:uji_runtime_kripto_dan_sqlcipher
+PINTU-FFI:crates/ata-ffi/src/url_uuid_hex.rs:validasi_base_url_https_ffi
+PINTU-FFI:crates/ata-ffi/src/url_uuid_hex.rs:format_uuid_dari_bytes_ffi
+PINTU-FFI:crates/ata-ffi/src/url_uuid_hex.rs:ke_hex_kecil_ffi
+PINTU-FFI:crates/ata-ffi/src/url_uuid_hex.rs:parse_hex_32_bytes_ffi
+
+# --- Route HTTP ata-server saat ini ---
+PINTU-SERVER:crates/ata-server/src/handler.rs:/healthz
+PINTU-SERVER:crates/ata-server/src/handler.rs:/v1/commands
+PINTU-SERVER:crates/ata-server/src/handler.rs:/v1/devices/enroll
+PINTU-SERVER:crates/ata-server/src/handler.rs:/v1/devices/status
+PINTU-SERVER:crates/ata-server/src/handler.rs:/v1/devices/trust-anchor
+PINTU-SERVER:crates/ata-server/src/handler.rs:/v1/sync/downlink
