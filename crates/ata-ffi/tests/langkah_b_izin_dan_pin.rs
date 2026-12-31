@@ -174,7 +174,10 @@ fn lima_celah_ffi_ditolak_tanpa_login_dan_saat_hanya_tutup_shift() {
     {
         let db = buka_db(&jalur, &KunciDb::dari_bytes([0x61u8; 32])).expect("buka db");
         db.conn()
-            .execute("UPDATE app_user SET active = 0 WHERE user_id = ?1", [&id(10)[..]])
+            .execute(
+                "UPDATE app_user SET active = 0 WHERE user_id = ?1",
+                [&id(10)[..]],
+            )
             .expect("nonaktifkan kasir");
     }
 

@@ -577,7 +577,7 @@ async fn siapkan_fixture_toko(
     let p_teh = *produk_teh_id.as_bytes();
     let p_beras = *produk_beras_id.as_bytes();
     let hash_pin =
-        ata_core::sesi::buat_hash_pin("1234").map_err(|e| format!("gagal hash PIN: {e:?}"))?;
+        ata_core::sesi::buat_hash_pin("123456").map_err(|e| format!("gagal hash PIN: {e:?}"))?;
 
     mesin
         .dengan_db(|db| {
@@ -987,7 +987,7 @@ async fn skenario_1_internet_putus_lalu_nyambung() {
     f.mesin
         .dispatch(Action::Login {
             user_id: *f.user_id.as_bytes(),
-            pin: "1234".to_owned(),
+            pin: "123456".to_owned(),
         })
         .unwrap();
     f.mesin
@@ -1045,7 +1045,7 @@ async fn skenario_1_internet_putus_lalu_nyambung() {
         .dispatch(Action::CloseSession {
             counted_cash: 100_000,
             deposited_cash: 50_000,
-            pin: "1234".to_owned(),
+            pin: "123456".to_owned(),
         })
         .unwrap();
 
@@ -1087,7 +1087,7 @@ async fn skenario_2_balasan_hilang_menjadi_duplikat() {
     f.mesin
         .dispatch(Action::Login {
             user_id: *f.user_id.as_bytes(),
-            pin: "1234".to_owned(),
+            pin: "123456".to_owned(),
         })
         .unwrap();
     f.mesin
@@ -1192,7 +1192,7 @@ async fn skenario_3_kiriman_acak_ganda_dan_gap_selesai_siklus_berikutnya() {
     f.mesin
         .dispatch(Action::Login {
             user_id: *f.user_id.as_bytes(),
-            pin: "1234".to_owned(),
+            pin: "123456".to_owned(),
         })
         .unwrap();
     f.mesin
@@ -1311,7 +1311,7 @@ async fn skenario_5_perintah_rusak_hash_meleset_ditahan_kasir_tetap_jualan() {
     f.mesin
         .dispatch(Action::Login {
             user_id: *f.user_id.as_bytes(),
-            pin: "1234".to_owned(),
+            pin: "123456".to_owned(),
         })
         .unwrap();
     f.mesin
@@ -1450,7 +1450,7 @@ async fn skenario_6_isolasi_lintas_tenant_dan_balasan_server_nakal() {
     fa.mesin
         .dispatch(Action::Login {
             user_id: *fa.user_id.as_bytes(),
-            pin: "1234".to_owned(),
+            pin: "123456".to_owned(),
         })
         .unwrap();
 

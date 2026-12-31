@@ -1,8 +1,8 @@
 # RFC-0025: Standar PIN 6 Digit dan Pembatasan Panjang di `buat_hash_pin`
 
 - **Tanggal:** 2026-12-31
-- **Status:** Usulan (**menunggu persetujuan pemilik** sebelum membuat `docs/adr/ADR-0046-*.md`)
-- **Terkait:** PR #135 (`pr-b-tutup-celah-izin-dan-pin-6`), PR #133 (`docs-adr-0046-0047`), `docs/adr/ADR-0004-login-pin-dan-sesi-kasir.md`, `docs/adr/ADR-0025-validasi-bootstrap-toko.md`
+- **Status:** Disetujui — **Opsi B** (tanpa masa transisi; `login_pin` tidak diubah). Dicatat di `docs/adr/ADR-0048-pembatasan-panjang-buat-hash-pin.md`.
+- **Terkait:** PR #135 (`pr-b-tutup-celah-izin-dan-pin-6`), PR #133 (`docs-adr-0046-0047`), `docs/adr/ADR-0004-login-pin-dan-sesi-kasir.md`, `docs/adr/ADR-0025-validasi-bootstrap-toko.md`, `docs/adr/ADR-0048-pembatasan-panjang-buat-hash-pin.md`
 
 ---
 

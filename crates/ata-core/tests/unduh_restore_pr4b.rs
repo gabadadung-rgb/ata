@@ -256,7 +256,7 @@ fn tunggu_sampai(mesin: &MesinKasir, pred: impl Fn(&ViewState) -> bool) -> bool 
 #[test]
 fn pekerja_unduh_409_resync_required_memicu_staging_sampai_selesai() -> TestResult {
     let (_dir, mesin, _) = buat_mesin_siap(5, Some(EPOCH_1), Some(TOKEN_1), true)?;
-    let hash = buat_hash_pin("1234")?;
+    let hash = buat_hash_pin("123456")?;
     let p_full = paket_bytes(
         0,
         4,
@@ -296,7 +296,7 @@ fn pekerja_unduh_409_resync_required_memicu_staging_sampai_selesai() -> TestResu
 #[test]
 fn pekerja_unduh_hp_lama_tanpa_epoch_langsung_unduh_ulang_dari_nol() -> TestResult {
     let (_dir, mesin, _) = buat_mesin_siap(7, None, None, true)?;
-    let hash = buat_hash_pin("1234")?;
+    let hash = buat_hash_pin("123456")?;
     let p1 = paket_bytes(
         0,
         2,
@@ -480,8 +480,8 @@ fn adr0036_login_terbatas_daftar_pengguna_dan_tutup_shift_dengan_keranjang() -> 
             &TOKEN_1[..],
         ],
     )?;
-    let hash1 = buat_hash_pin("1234")?;
-    let hash2 = buat_hash_pin("5678")?;
+    let hash1 = buat_hash_pin("123456")?;
+    let hash2 = buat_hash_pin("654321")?;
     db.conn().execute(
         "INSERT INTO app_user (user_id, name, role, pin_hash, active) VALUES (?1, 'Budi', 'cashier', ?2, 1)",
         params![&USER_KASIR_1[..], hash1],
@@ -527,7 +527,7 @@ fn adr0036_login_terbatas_daftar_pengguna_dan_tutup_shift_dengan_keranjang() -> 
     let err_unlock = buka_kunci_pengguna(
         &mut db,
         &USER_KASIR_1,
-        "1234",
+        "123456",
         &USER_SUPERVISOR,
         WAKTU_AWAL_MS + 10,
     )
@@ -555,7 +555,7 @@ fn adr0036_login_terbatas_daftar_pengguna_dan_tutup_shift_dengan_keranjang() -> 
     // 2. Login berhasil dalam mode terbatas, langsung ke Screen::TutupKasir.
     let view_login = mesin.dispatch(Action::Login {
         user_id: USER_KASIR_1,
-        pin: "1234".to_owned(),
+        pin: "123456".to_owned(),
     })?;
     assert_eq!(view_login.screen, Screen::TutupKasir);
     let kasir = view_login.cashier.ok_or("cashier kosong")?;
@@ -602,7 +602,7 @@ fn adr0036_login_terbatas_daftar_pengguna_dan_tutup_shift_dengan_keranjang() -> 
     let view_tutup = mesin.dispatch(Action::CloseSession {
         counted_cash: 50_000,
         deposited_cash: 0,
-        pin: "1234".to_owned(),
+        pin: "123456".to_owned(),
     })?;
     assert!(view_tutup.cashier.is_none());
     assert_eq!(view_tutup.screen, Screen::Masuk);
@@ -616,7 +616,7 @@ fn adr0036_login_terbatas_daftar_pengguna_dan_tutup_shift_dengan_keranjang() -> 
         mesin
             .dispatch(Action::Login {
                 user_id: USER_KASIR_1,
-                pin: "1234".to_owned(),
+                pin: "123456".to_owned(),
             })
             .err()
             .map(|e| e.code),
@@ -628,7 +628,7 @@ fn adr0036_login_terbatas_daftar_pengguna_dan_tutup_shift_dengan_keranjang() -> 
 #[test]
 fn pekerja_unduh_staging_lebih_dari_50_halaman_lanjut_otomatis() -> TestResult {
     let (_dir, mesin, _) = buat_mesin_siap(5, Some(EPOCH_1), Some(TOKEN_1), true)?;
-    let hash = buat_hash_pin("1234")?;
+    let hash = buat_hash_pin("123456")?;
     let mut antrean = Vec::new();
     antrean.push(Err(ErrorUnduhJaringan::ResyncRequired {
         server_epoch: EPOCH_2,
@@ -677,7 +677,7 @@ fn pekerja_unduh_staging_lebih_dari_50_halaman_lanjut_otomatis() -> TestResult {
 #[test]
 fn kasir_nonaktif_di_tengah_sesi_otomatis_masuk_mode_terbatas_atau_logout() -> TestResult {
     let (_dir, mesin, _) = buat_mesin_siap(5, Some(EPOCH_1), Some(TOKEN_1), true)?;
-    let hash = buat_hash_pin("1234")?;
+    let hash = buat_hash_pin("123456")?;
     let p_init = paket_bytes(
         5,
         9,
@@ -706,7 +706,7 @@ fn kasir_nonaktif_di_tengah_sesi_otomatis_masuk_mode_terbatas_atau_logout() -> T
 
     mesin.dispatch(Action::Login {
         user_id: USER_KASIR_1,
-        pin: "1234".to_owned(),
+        pin: "123456".to_owned(),
     })?;
     mesin.dispatch(Action::OpenSession {
         opening_cash: 50_000,
@@ -725,7 +725,7 @@ fn kasir_nonaktif_di_tengah_sesi_otomatis_masuk_mode_terbatas_atau_logout() -> T
     let v_tutup = mesin.dispatch(Action::CloseSession {
         counted_cash: 50_000,
         deposited_cash: 0,
-        pin: "1234".to_owned(),
+        pin: "123456".to_owned(),
     })?;
     assert!(v_tutup.cashier.is_none());
     assert_eq!(v_tutup.screen, Screen::Masuk);
@@ -735,7 +735,7 @@ fn kasir_nonaktif_di_tengah_sesi_otomatis_masuk_mode_terbatas_atau_logout() -> T
 #[test]
 fn kasir_login_lalu_dinonaktifkan_tanpa_shift_langsung_logout() -> TestResult {
     let (_dir, mesin, _) = buat_mesin_siap(5, Some(EPOCH_1), Some(TOKEN_1), true)?;
-    let hash = buat_hash_pin("1234")?;
+    let hash = buat_hash_pin("123456")?;
     let p_init = paket_bytes(
         5,
         7,
@@ -762,7 +762,7 @@ fn kasir_login_lalu_dinonaktifkan_tanpa_shift_langsung_logout() -> TestResult {
 
     mesin.dispatch(Action::Login {
         user_id: USER_KASIR_1,
-        pin: "1234".to_owned(),
+        pin: "123456".to_owned(),
     })?;
     mesin.picu_unduh_dengan_pemicu(PemicuUnduh::AplikasiDibuka)?;
     assert!(
@@ -775,7 +775,7 @@ fn kasir_login_lalu_dinonaktifkan_tanpa_shift_langsung_logout() -> TestResult {
 #[test]
 fn jualan_paralel_saat_staging_dan_atomic_swap_tidak_deadlock() -> TestResult {
     let (_dir, mesin, _) = buat_mesin_siap(5, Some(EPOCH_1), Some(TOKEN_1), true)?;
-    let hash = buat_hash_pin("1234")?;
+    let hash = buat_hash_pin("123456")?;
     let p_init = paket_bytes(
         5,
         10,
@@ -818,7 +818,7 @@ fn jualan_paralel_saat_staging_dan_atomic_swap_tidak_deadlock() -> TestResult {
 
     mesin.dispatch(Action::Login {
         user_id: USER_KASIR_1,
-        pin: "1234".to_owned(),
+        pin: "123456".to_owned(),
     })?;
     mesin.dispatch(Action::OpenSession {
         opening_cash: 50_000,
