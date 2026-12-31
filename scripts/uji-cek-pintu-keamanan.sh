@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
-# Tes jebakan otomatis untuk cek-daftar-izin-berkas.sh dan cek-pintu-keamanan.sh (PR-K1).
+# Tes jebakan otomatis untuk daftar izin berkas/UI, ata-cek-ast (syn), dan ekspor UniFFI (PR-K1).
+# Mencakup SELURUH cara tembus yang dilaporkan pemilik + makro + pub use + gagal keras.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CEK_IZIN="${ROOT}/scripts/cek-daftar-izin-berkas.sh"
-CEK_PINTU="${ROOT}/scripts/cek-pintu-keamanan.sh"
+CEK_AST="${ROOT}/target/debug/ata-cek-ast"
 CONF="${ROOT}/scripts/ui-target.conf"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
+
+if [[ ! -x "$CEK_AST" ]]; then
+  cargo build --locked -p ata-cek-ast >/dev/null
+fi
 
 # --- 1) Tes jebakan daftar izin UI/folder/jenis berkas ---
 wajib_tolak_file() {
@@ -30,75 +35,122 @@ wajib_tolak_file "html" "docs/index.html"
 wajib_tolak_file "folder_baru" "frontend/app.rs"
 wajib_tolak_file "berkas_akar_baru" "random.md"
 
-# Uji positif daftar izin
 DAFTAR_OK="${TMP_DIR}/daftar_ok.txt"
 printf '%s\n' "crates/ata-core/src/lib.rs" "docs/PETA-ATURAN.md" ".githooks/pre-commit" > "$DAFTAR_OK"
 "$CEK_IZIN" "$CONF" "$DAFTAR_OK" >/dev/null
 echo "  [OK] daftar izin positif lolos"
 
-# --- 2) Tes jebakan pintu keamanan baru ---
 UTANG_KOSONG="${TMP_DIR}/utang_kosong.txt"
 : > "$UTANG_KOSONG"
 
-# 2a) PINTU-DB baru
-SUB_DB="${TMP_DIR}/db"
-mkdir -p "${SUB_DB}/crates/ata-core/src"
-printf '%s\n' 'pub fn conn(&self) {}' > "${SUB_DB}/crates/ata-core/src/db.rs"
-if "$CEK_PINTU" "$SUB_DB" "$UTANG_KOSONG" >/dev/null 2>&1; then
-  echo "GAGAL TES JEBAKAN [PINTU-DB]: seharusnya menolak pub fn conn!" >&2
+wajib_tolak_core() {
+  local label="$1"
+  local kode="$2"
+  local sub="${TMP_DIR}/core_${label}"
+  mkdir -p "${sub}/src" "${sub}/tests"
+  printf '%s\n' "$kode" > "${sub}/src/uji.rs"
+  if "$CEK_AST" core "${sub}/src" "${sub}/tests" "$UTANG_KOSONG" >/dev/null 2>&1; then
+    echo "GAGAL TES JEBAKAN [core:${label}]: seharusnya DITOLAK!" >&2
+    exit 1
+  fi
+  echo "  [OK] core tolak ${label}"
+}
+
+# --- 2) Jebakan cara tembus ata-core ---
+wajib_tolak_core "pub_async_fn" 'pub async fn pintu_async() {}'
+wajib_tolak_core "metode_ref_self" 'impl MesinKasir { pub fn baca_rahasia(&self) {} }'
+wajib_tolak_core "penerima_ref_conn" 'pub fn baca_db(conn: &Connection) {}'
+wajib_tolak_core "penerima_mut_tx" "pub fn tulis_tx(tx: &mut Transaction<'_>) {}"
+wajib_tolak_core "pub_use_reexport" 'pub use crate::rahasia::fungsi_dalam;'
+wajib_tolak_core "fungsi_buatan_makro" 'buat_pintu_otomatis!(pintu_tersembunyi);'
+wajib_tolak_core "gagal_parse_rusak" 'pub fn rusak( {'
+
+# Daftar kosong wajib gagal keras
+SUB_KOSONG="${TMP_DIR}/core_kosong"
+mkdir -p "${SUB_KOSONG}/src" "${SUB_KOSONG}/tests"
+printf '// kosong\n' > "${SUB_KOSONG}/src/kosong.rs"
+if "$CEK_AST" core "${SUB_KOSONG}/src" "${SUB_KOSONG}/tests" "$UTANG_KOSONG" >/dev/null 2>&1; then
+  echo "GAGAL TES JEBAKAN [core_kosong]: daftar kosong seharusnya GAGAL!" >&2
   exit 1
 fi
-echo "  [OK] tolak PINTU-DB baru"
+echo "  [OK] core gagal keras saat daftar fungsi kosong"
 
-# 2b) PINTU-CORE tanpa TiketAksi
-SUB_CORE="${TMP_DIR}/core_no_ticket"
-mkdir -p "${SUB_CORE}/crates/ata-core/src"
-printf '%s\n' 'pub fn ubah_harga(db: &mut Database) {}' > "${SUB_CORE}/crates/ata-core/src/harga.rs"
-if "$CEK_PINTU" "$SUB_CORE" "$UTANG_KOSONG" >/dev/null 2>&1; then
-  echo "GAGAL TES JEBAKAN [PINTU-CORE tanpa tiket]: seharusnya ditolak!" >&2
-  exit 1
-fi
-echo "  [OK] tolak PINTU-CORE tanpa TiketAksi"
-
-# 2c) PINTU-CORE dengan TiketAksi tetapi tanpa tes
-SUB_CORE_NOTEST="${TMP_DIR}/core_no_test"
-mkdir -p "${SUB_CORE_NOTEST}/crates/ata-core/src"
-printf '%s\n' 'pub fn ubah_harga(db: &mut Database, tiket: TiketAksi<UbahHarga>) {}' > "${SUB_CORE_NOTEST}/crates/ata-core/src/harga.rs"
-if "$CEK_PINTU" "$SUB_CORE_NOTEST" "$UTANG_KOSONG" >/dev/null 2>&1; then
-  echo "GAGAL TES JEBAKAN [PINTU-CORE tanpa tes]: seharusnya ditolak!" >&2
-  exit 1
-fi
-echo "  [OK] tolak PINTU-CORE ber-tiket tanpa tes serangan"
-
-# 2d) PINTU-CORE dengan TiketAksi DAN tes -> wajib LOLOS
+# Uji positif: TULIS ber-tiket dengan #[test] menyebut nama fungsi wajib lolos
 SUB_CORE_OK="${TMP_DIR}/core_ok"
-mkdir -p "${SUB_CORE_OK}/crates/ata-core/src" "${SUB_CORE_OK}/crates/ata-core/tests"
-printf '%s\n' 'pub fn ubah_harga(db: &mut Database, tiket: TiketAksi<UbahHarga>) {}' > "${SUB_CORE_OK}/crates/ata-core/src/harga.rs"
-printf '%s\n' '#[test] fn serang_ubah_harga_ditolak() {}' > "${SUB_CORE_OK}/crates/ata-core/tests/serang.rs"
-"$CEK_PINTU" "$SUB_CORE_OK" "$UTANG_KOSONG" >/dev/null
-echo "  [OK] terima PINTU-CORE ber-tiket lengkap dengan tes"
+mkdir -p "${SUB_CORE_OK}/src" "${SUB_CORE_OK}/tests"
+printf 'pub fn ubah_harga(db: &mut Database, tiket: TiketAksi<UbahHarga>) {}\n' > "${SUB_CORE_OK}/src/harga.rs"
+printf '#[test] fn serang_ubah_harga_tanpa_izin() {}\n' > "${SUB_CORE_OK}/tests/serang.rs"
+DAFTAR_CORE_OK="${TMP_DIR}/daftar_core_ok.txt"
+printf 'TULIS:%s/src/harga.rs:ubah_harga\n' "$SUB_CORE_OK" > "$DAFTAR_CORE_OK"
+"$CEK_AST" core "${SUB_CORE_OK}/src" "${SUB_CORE_OK}/tests" "$DAFTAR_CORE_OK" >/dev/null
+echo "  [OK] core terima TULIS ber-tiket + tes serangan"
 
-# 2e) PINTU-FFI baru
-SUB_FFI="${TMP_DIR}/ffi"
-mkdir -p "${SUB_FFI}/crates/ata-ffi/src"
-printf '%s\n' 'pub fn pintu_rahasia_ffi() {}' > "${SUB_FFI}/crates/ata-ffi/src/baru.rs"
-if "$CEK_PINTU" "$SUB_FFI" "$UTANG_KOSONG" >/dev/null 2>&1; then
-  echo "GAGAL TES JEBAKAN [PINTU-FFI]: seharusnya ditolak!" >&2
+# --- 3) Jebakan cara tembus ata-server ---
+wajib_tolak_server() {
+  local label="$1"
+  local kode="$2"
+  local sub="${TMP_DIR}/srv_${label}"
+  mkdir -p "${sub}/src"
+  printf '%s\n' "$kode" > "${sub}/src/handler.rs"
+  if "$CEK_AST" server "${sub}/src" "$UTANG_KOSONG" >/dev/null 2>&1; then
+    echo "GAGAL TES JEBAKAN [server:${label}]: seharusnya DITOLAK!" >&2
+    exit 1
+  fi
+  echo "  [OK] server tolak ${label}"
+}
+
+wajib_tolak_server "route" 'fn r() { Router::new().route("/v1/a", get(h)); }'
+wajib_tolak_server "route_service" 'fn r() { Router::new().route_service("/v1/svc", s); }'
+wajib_tolak_server "nest" 'fn r() { Router::new().nest("/admin", sub); }'
+wajib_tolak_server "nest_service" 'fn r() { Router::new().nest_service("/files", svc); }'
+wajib_tolak_server "merge" 'fn r() { Router::new().merge(other); }'
+wajib_tolak_server "fallback" 'fn r() { Router::new().fallback(h); }'
+wajib_tolak_server "fallback_service" 'fn r() { Router::new().fallback_service(svc); }'
+wajib_tolak_server "route_dinamis" 'fn r(p: &str) { Router::new().route(p, get(h)); }'
+
+# --- 4) Jebakan ekspor UniFFI nyata (termasuk pub async fn dan metode non-pub) ---
+PIPE_TRAP="${TMP_DIR}/pipe_trap.txt"
+cat > "$PIPE_TRAP" <<'EOF'
+Function {
+    callable: Callable {
+        name: "pintu_async_tanpa_izin",
+        async_data: Some(AsyncData {}),
+        kind: Function,
+    }
+}
+EOF
+if "$CEK_AST" ffi-exports "$PIPE_TRAP" "$UTANG_KOSONG" >/dev/null 2>&1; then
+  echo "GAGAL TES JEBAKAN [ffi:async]: seharusnya DITOLAK!" >&2
   exit 1
 fi
-echo "  [OK] tolak PINTU-FFI baru"
+echo "  [OK] ffi-exports tolak Function async baru"
 
-# 2f) PINTU-SERVER baru
-SUB_SRV="${TMP_DIR}/srv"
-mkdir -p "${SUB_SRV}/crates/ata-server/src"
-printf '%s\n' 'Router::new().route("/v1/rahasia", post(x));' > "${SUB_SRV}/crates/ata-server/src/handler.rs"
-if "$CEK_PINTU" "$SUB_SRV" "$UTANG_KOSONG" >/dev/null 2>&1; then
-  echo "GAGAL TES JEBAKAN [PINTU-SERVER]: seharusnya ditolak!" >&2
+PIPE_METHOD="${TMP_DIR}/pipe_method.txt"
+cat > "$PIPE_METHOD" <<'EOF'
+Method {
+    callable: Callable {
+        name: "metode_non_pub_di_uniffi",
+        async_data: None,
+        kind: Method {
+            self_type: TypeNode {
+                type_name: "FfiMesinKasir",
+            }
+        }
+    }
+}
+EOF
+if "$CEK_AST" ffi-exports "$PIPE_METHOD" "$UTANG_KOSONG" >/dev/null 2>&1; then
+  echo "GAGAL TES JEBAKAN [ffi:method]: seharusnya DITOLAK!" >&2
   exit 1
 fi
-echo "  [OK] tolak PINTU-SERVER baru"
+echo "  [OK] ffi-exports tolak Method non-pub baru di blok uniffi::export"
 
-# --- 3) Uji terhadap repositori asli ---
-"$CEK_IZIN" >/dev/null
-"$CEK_PINTU" >/dev/null
-echo "OK: seluruh tes jebakan PR-K1 lulus."
+PIPE_KOSONG="${TMP_DIR}/pipe_kosong.txt"
+: > "$PIPE_KOSONG"
+if "$CEK_AST" ffi-exports "$PIPE_KOSONG" "$UTANG_KOSONG" >/dev/null 2>&1; then
+  echo "GAGAL TES JEBAKAN [ffi:kosong]: output kosong seharusnya GAGAL!" >&2
+  exit 1
+fi
+echo "  [OK] ffi-exports gagal keras saat output pipeline kosong"
+
+echo "OK: seluruh tes jebakan AST syn & UniFFI PR-K1 lulus."

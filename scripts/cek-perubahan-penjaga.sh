@@ -56,8 +56,8 @@ fi
 FILE_UTANG_KEAMANAN="scripts/utang-keamanan.txt"
 if git cat-file -e "${BASIS}:${FILE_UTANG_KEAMANAN}" 2>/dev/null; then
   if [[ -f "$FILE_UTANG_KEAMANAN" ]]; then
-    keam_lama="$(git show "${BASIS}:${FILE_UTANG_KEAMANAN}" | grep -E '^PINTU-(DB|CORE|FFI|SERVER):' | sort -u || true)"
-    keam_baru="$(grep -E '^PINTU-(DB|CORE|FFI|SERVER):' "$FILE_UTANG_KEAMANAN" | sort -u || true)"
+    keam_lama="$(git show "${BASIS}:${FILE_UTANG_KEAMANAN}" | grep -E '^(PINTU-(DB|CORE|FFI|SERVER)|BACA|TULIS|UTANG-TIKET|REEXPORT|MAKRO):' | sort -u || true)"
+    keam_baru="$(grep -E '^(PINTU-(DB|CORE|FFI|SERVER)|BACA|TULIS|UTANG-TIKET|REEXPORT|MAKRO):' "$FILE_UTANG_KEAMANAN" | sort -u || true)"
     tambahan_keam="$(comm -13 <(printf '%s\n' "$keam_lama") <(printf '%s\n' "$keam_baru") | sed '/^$/d' || true)"
     if [[ -n "$tambahan_keam" ]]; then
       echo "GAGAL: daftar utang ${FILE_UTANG_KEAMANAN} BERTAMBAH dibanding basis ${BASIS:0:12}:" >&2
@@ -84,6 +84,7 @@ daftar_berubah="$(git diff --name-only "$BASIS" HEAD -- \
   scripts/cek-pintu-keamanan.sh \
   scripts/uji-cek-pintu-keamanan.sh \
   scripts/utang-keamanan.txt \
+  crates/ata-cek-ast/ \
   gate.sh \
   AGENTS.md \
   .github/workflows/ || true)"
