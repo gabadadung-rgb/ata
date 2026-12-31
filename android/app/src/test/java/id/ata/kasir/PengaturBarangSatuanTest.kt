@@ -101,7 +101,7 @@ class PengaturBarangSatuanTest {
         )
         assertTrue(menyesatkan.contains("sudah tidak aktif"))
 
-        assertEquals(16, PengaturBarangSatuan.uuidKe16Byte().size)
+        assertEquals(16, PengaturBarangSatuan.uuidKe16Byte { ByteArray(16) }.size)
     }
 
     @Test

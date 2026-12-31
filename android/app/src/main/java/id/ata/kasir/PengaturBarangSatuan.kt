@@ -1,7 +1,5 @@
 package id.ata.kasir
 
-import java.nio.ByteBuffer
-import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import uniffi.ata_ffi.FfiUiErrorCode
 
@@ -92,13 +90,12 @@ object PengaturBarangSatuan {
     fun pesanGagalUmumSatuan(): String =
         "Belum bisa menyimpan perubahan barang atau satuan. Periksa kembali isian Anda lalu coba lagi."
 
-    /** Mengubah UUID menjadi tepat 16 byte untuk `ata-ffi`. */
-    fun uuidKe16Byte(uuid: UUID = UUID.randomUUID()): ByteArray {
-        val buf = ByteBuffer.allocate(16)
-        buf.putLong(uuid.mostSignificantBits)
-        buf.putLong(uuid.leastSignificantBits)
-        return buf.array()
-    }
+    /** Membuat ID UUIDv7 tepat 16 byte dari `ata-core` untuk `ata-ffi`. */
+    fun uuidKe16Byte(
+        pembuat: () -> ByteArray = {
+            uniffi.ata_ffi.buatUuidV7BaruFfi(System.currentTimeMillis())
+        },
+    ): ByteArray = pembuat()
 }
 
 /** Penjaga agar tombol "Simpan" tidak menjalankan dua penyimpanan bersamaan saat diketuk ganda. */

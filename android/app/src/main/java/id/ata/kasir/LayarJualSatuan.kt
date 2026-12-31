@@ -71,7 +71,14 @@ fun LayarJualSatuan(
 ) {
     var indeksSatuan by remember { mutableIntStateOf(0) }
     val satuan = barang.satuanList.getOrElse(indeksSatuan) {
-        SatuanLatihan(nama = "Kg", isiDasar = 1L, hargaJualRp = 18_000L, adalahDasar = true, bolehPecahan = true)
+        val bawaan = uniffi.ata_ffi.satuanBawaanFfi()
+        SatuanLatihan(
+            nama = bawaan.nama,
+            isiDasar = bawaan.isiDasar,
+            hargaJualRp = bawaan.hargaJualRp,
+            adalahDasar = bawaan.adalahDasar,
+            bolehPecahan = bawaan.bolehPecahan,
+        )
     }
     var mode by remember {
         mutableStateOf(uniffi.ata_ffi.modeJualYangDiizinkanFfi(modeAwal.keFfi(), satuan.bolehPecahan).keUi())
