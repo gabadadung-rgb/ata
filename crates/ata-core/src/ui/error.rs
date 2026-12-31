@@ -91,12 +91,21 @@ pub struct UiError {
     pub code: UiErrorCode,
     /// Detail teknis opsional (bukan kalimat terjemahan UI).
     pub detail: Option<String>,
+    /// Sisa percobaan PIN sebelum akun terkunci (diisi untuk `InvalidPin`).
+    pub sisa_percobaan: Option<i64>,
+    /// Waktu kunci akun berakhir dalam epoch ms UTC (diisi untuk `UserLocked`).
+    pub locked_until_ms: Option<i64>,
 }
 
 impl UiError {
     #[must_use]
     pub(super) const fn kode(code: UiErrorCode) -> Self {
-        Self { code, detail: None }
+        Self {
+            code,
+            detail: None,
+            sisa_percobaan: None,
+            locked_until_ms: None,
+        }
     }
 
     #[must_use]
@@ -104,6 +113,8 @@ impl UiError {
         Self {
             code,
             detail: Some(detail),
+            sisa_percobaan: None,
+            locked_until_ms: None,
         }
     }
 }
@@ -129,16 +140,20 @@ pub(super) fn peta_error_sqlite(err: rusqlite::Error) -> UiError {
 
 pub(super) fn peta_error_sesi(err: ErrorSesi) -> UiError {
     match err {
-        ErrorSesi::PinSalah { sisa_percobaan } => UiError::dengan_detail(
-            UiErrorCode::InvalidPin,
-            format!("sisa_percobaan={sisa_percobaan}"),
-        ),
+        ErrorSesi::PinSalah { sisa_percobaan } => UiError {
+            code: UiErrorCode::InvalidPin,
+            detail: Some(format!("sisa_percobaan={sisa_percobaan}")),
+            sisa_percobaan: Some(sisa_percobaan),
+            locked_until_ms: None,
+        },
         ErrorSesi::PenggunaTidakDitemukan => UiError::kode(UiErrorCode::UserNotFound),
         ErrorSesi::AkunNonaktif => UiError::kode(UiErrorCode::UserInactive),
-        ErrorSesi::AkunTerkunci { terkunci_sampai_ms } => UiError::dengan_detail(
-            UiErrorCode::UserLocked,
-            format!("locked_until_ms={terkunci_sampai_ms}"),
-        ),
+        ErrorSesi::AkunTerkunci { terkunci_sampai_ms } => UiError {
+            code: UiErrorCode::UserLocked,
+            detail: Some(format!("locked_until_ms={terkunci_sampai_ms}")),
+            sisa_percobaan: None,
+            locked_until_ms: Some(terkunci_sampai_ms),
+        },
         ErrorSesi::IzinDitolak | ErrorSesi::TidakBolehBukaKunciSendiri => {
             UiError::kode(UiErrorCode::Unauthorized)
         }

@@ -596,14 +596,14 @@ async fn siapkan_fixture_toko(
                         &head[..],
                     ),
                 )
-                .map_err(|e| UiError { code: UiErrorCode::DbError, detail: Some(e.to_string()) })?;
+                .map_err(|e| UiError { code: UiErrorCode::DbError, detail: Some(e.to_string()), sisa_percobaan: None, locked_until_ms: None })?;
             db.conn()
                 .execute(
                     "INSERT INTO app_user (user_id, name, role, pin_hash, active)
                      VALUES (?1, 'Siti', 'cashier', ?2, 1)",
                     (&uid[..], hash_pin),
                 )
-                .map_err(|e| UiError { code: UiErrorCode::DbError, detail: Some(e.to_string()) })?;
+                .map_err(|e| UiError { code: UiErrorCode::DbError, detail: Some(e.to_string()), sisa_percobaan: None, locked_until_ms: None })?;
             db.conn()
                 .execute(
                     "INSERT INTO product (product_id, sku, name, active)
@@ -615,7 +615,7 @@ async fn siapkan_fixture_toko(
                         format!("SKU-BRS-{kode}"),
                     ),
                 )
-                .map_err(|e| UiError { code: UiErrorCode::DbError, detail: Some(e.to_string()) })?;
+                .map_err(|e| UiError { code: UiErrorCode::DbError, detail: Some(e.to_string()), sisa_percobaan: None, locked_until_ms: None })?;
             // Harga Beras 3.333 × 1,5 kg = 5.000 (pembulatan setengah ke atas).
             db.conn()
                 .execute(
@@ -623,7 +623,7 @@ async fn siapkan_fixture_toko(
                      VALUES (?1, 0, NULL, 5000), (?2, 0, NULL, 3333)",
                     (&p_teh[..], &p_beras[..]),
                 )
-                .map_err(|e| UiError { code: UiErrorCode::DbError, detail: Some(e.to_string()) })?;
+                .map_err(|e| UiError { code: UiErrorCode::DbError, detail: Some(e.to_string()), sisa_percobaan: None, locked_until_ms: None })?;
             Ok(())
         })
         .map_err(|e| format!("gagal isi fixture lokal: {e:?}"))?;
@@ -688,6 +688,8 @@ async fn verifikasi_rekonsiliasi_kasir_vs_server(
     let db_err = |msg: String| UiError {
         code: UiErrorCode::DbError,
         detail: Some(msg),
+        sisa_percobaan: None,
+        locked_until_ms: None,
     };
 
     // 1. Baca seluruh ringkasan dari SQLite lokal kasir.

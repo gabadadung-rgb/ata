@@ -123,6 +123,9 @@ pub enum Action {
         counted_cash: i64,
         deposited_cash: i64,
     },
+    /// Menutup layar ringkasan hasil tutup kasir tanpa mengubah data kas atau sesi.
+    /// Diabaikan jika sedang tidak berada di layar `Screen::BukaKasir`.
+    DismissLastClose,
     Reprint {
         sale_id: [u8; PANJANG_ID],
     },
@@ -151,6 +154,7 @@ pub struct CashierView {
     pub name: String,
     pub role: Peran,
     pub hanya_tutup_shift: bool,
+    pub boleh_kembali_ke_jual: bool,
 }
 
 /// Informasi sesi kasir yang sedang terbuka.

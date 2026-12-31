@@ -56,6 +56,8 @@ class LayarTambahBarangValidasiTest {
                     uniffi.ata_ffi.FfiUiException.Kode(
                         code = uniffi.ata_ffi.FfiUiErrorCode.INVALID_INPUT,
                         detail = "Pengingat kedaluwarsa harus antara 0 sampai 3650 hari.",
+                        sisaPercobaan = null,
+                        lockedUntilMs = null,
                     ),
                 )
             },
@@ -84,6 +86,8 @@ class LayarTambahBarangValidasiTest {
         val errAsli = uniffi.ata_ffi.FfiUiException.Kode(
             code = uniffi.ata_ffi.FfiUiErrorCode.INVALID_INPUT,
             detail = "Kode barang tidak boleh kosong",
+            sisaPercobaan = null,
+            lockedUntilMs = null,
         )
         // Pastikan format bawaan UniFFI memang memuat prefix teknis.
         assertTrue(errAsli.message.orEmpty().contains("code="))
@@ -118,6 +122,8 @@ class LayarTambahBarangValidasiTest {
                     uniffi.ata_ffi.FfiUiException.Kode(
                         code = uniffi.ata_ffi.FfiUiErrorCode.INVALID_INPUT,
                         detail = "Nama satuan tidak boleh kosong",
+                        sisaPercobaan = null,
+                        lockedUntilMs = null,
                     ),
                 )
             },
@@ -137,6 +143,8 @@ class LayarTambahBarangValidasiTest {
         val errAsli = uniffi.ata_ffi.FfiUiException.Kode(
             code = uniffi.ata_ffi.FfiUiErrorCode.INVALID_INPUT,
             detail = "Masukkan uang diterima berupa angka bulat rupiah.",
+            sisaPercobaan = null,
+            lockedUntilMs = null,
         )
         assertTrue(errAsli.message.orEmpty().contains("code="))
         assertTrue(errAsli.message.orEmpty().contains("detail="))
@@ -145,5 +153,54 @@ class LayarTambahBarangValidasiTest {
         assertEquals("Masukkan uang diterima berupa angka bulat rupiah.", tampil)
         assertFalse(tampil.contains("code="))
         assertFalse(tampil.contains("detail="))
+    }
+
+    @Test
+    fun pesanPinSalahDanTerkunciSamaPersisDenganSebelumnya() {
+        // INVALID_PIN dengan sisaPercobaan terstruktur (detail sengaja kosong agar terbukti tidak diurai).
+        val pinDenganSisa = uniffi.ata_ffi.FfiUiException.Kode(
+            code = uniffi.ata_ffi.FfiUiErrorCode.INVALID_PIN,
+            detail = null,
+            sisaPercobaan = 4L,
+            lockedUntilMs = null,
+        )
+        assertEquals(
+            "PIN salah. Sisa percobaan sebelum terkunci: 4.",
+            KasirViewModel.terjemahkanError(pinDenganSisa),
+        )
+
+        val pinTanpaSisa = uniffi.ata_ffi.FfiUiException.Kode(
+            code = uniffi.ata_ffi.FfiUiErrorCode.INVALID_PIN,
+            detail = null,
+            sisaPercobaan = null,
+            lockedUntilMs = null,
+        )
+        assertEquals("PIN salah.", KasirViewModel.terjemahkanError(pinTanpaSisa))
+
+        val epochMs = 1_700_000_300_000L
+        val jamHarapan = java.time.Instant.ofEpochMilli(epochMs)
+            .atZone(java.time.ZoneId.systemDefault())
+            .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+        val terkunciDenganJam = uniffi.ata_ffi.FfiUiException.Kode(
+            code = uniffi.ata_ffi.FfiUiErrorCode.USER_LOCKED,
+            detail = null,
+            sisaPercobaan = null,
+            lockedUntilMs = epochMs,
+        )
+        assertEquals(
+            "Akun terkunci sementara sampai pukul $jamHarapan.",
+            KasirViewModel.terjemahkanError(terkunciDenganJam),
+        )
+
+        val terkunciTanpaJam = uniffi.ata_ffi.FfiUiException.Kode(
+            code = uniffi.ata_ffi.FfiUiErrorCode.USER_LOCKED,
+            detail = null,
+            sisaPercobaan = null,
+            lockedUntilMs = null,
+        )
+        assertEquals(
+            "Akun terkunci sementara karena terlalu banyak salah PIN.",
+            KasirViewModel.terjemahkanError(terkunciTanpaJam),
+        )
     }
 }

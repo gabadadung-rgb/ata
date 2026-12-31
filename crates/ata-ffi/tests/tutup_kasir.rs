@@ -223,4 +223,22 @@ fn tutup_kasir_normal_kurang_lebih_dan_validasi() {
     assert_eq!(hasil3.difference_label, "Lebih");
     assert_eq!(hasil3.difference_text, "+Rp 2.000");
     assert_eq!(hasil3.deposited_cash, 20_000);
+    assert!(st_tutup3.cashier.as_ref().unwrap().boleh_kembali_ke_jual);
+
+    // DismissLastClose di layar BukaKasir hanya membersihkan last_close, tanpa mengubah kas/sesi.
+    let st_dismiss = mesin.dispatch(FfiAction::DismissLastClose).unwrap();
+    assert_eq!(st_dismiss.screen, FfiScreen::BukaKasir);
+    assert!(st_dismiss.last_close.is_none());
+    assert!(st_dismiss.session.is_none());
+
+    // DismissLastClose di layar lain (mis. StatusSinkron) diabaikan tanpa mengubah state.
+    let st_status = mesin
+        .dispatch(FfiAction::Navigate {
+            screen: FfiScreen::StatusSinkron,
+        })
+        .unwrap();
+    let st_dismiss_lain = mesin.dispatch(FfiAction::DismissLastClose).unwrap();
+    assert_eq!(st_dismiss_lain.screen, FfiScreen::StatusSinkron);
+    assert_eq!(st_dismiss_lain.last_close, st_status.last_close);
+    assert_eq!(st_dismiss_lain.session, st_status.session);
 }

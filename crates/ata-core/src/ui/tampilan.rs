@@ -22,6 +22,7 @@ pub(super) fn susun_view_state(
         name: p.name.clone(),
         role: p.role,
         hanya_tutup_shift: p.hanya_tutup_shift,
+        boleh_kembali_ke_jual: !p.hanya_tutup_shift,
     });
     let session = baca_sesi_view(conn)?;
     let cart = match dalam.active_cart_id {

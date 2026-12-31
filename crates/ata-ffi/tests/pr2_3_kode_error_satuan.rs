@@ -91,7 +91,7 @@ fn barang_ffi(
 
 fn kode_dan_detail(err: FfiUiError) -> (FfiUiErrorCode, Option<String>) {
     match err {
-        FfiUiError::Kode { code, detail } => (code, detail),
+        FfiUiError::Kode { code, detail, .. } => (code, detail),
     }
 }
 

@@ -165,13 +165,20 @@ pub enum FfiUiError {
     Kode {
         code: FfiUiErrorCode,
         detail: Option<String>,
+        sisa_percobaan: Option<i64>,
+        locked_until_ms: Option<i64>,
     },
 }
 
 impl FfiUiError {
     #[must_use]
     const fn dari(code: FfiUiErrorCode, detail: Option<String>) -> Self {
-        Self::Kode { code, detail }
+        Self::Kode {
+            code,
+            detail,
+            sisa_percobaan: None,
+            locked_until_ms: None,
+        }
     }
 
     #[must_use]
@@ -187,6 +194,22 @@ impl FfiUiError {
             Self::Kode { detail, .. } => detail.as_deref(),
         }
     }
+
+    #[must_use]
+    pub const fn sisa_percobaan(&self) -> Option<i64> {
+        match self {
+            Self::Kode { sisa_percobaan, .. } => *sisa_percobaan,
+        }
+    }
+
+    #[must_use]
+    pub const fn locked_until_ms(&self) -> Option<i64> {
+        match self {
+            Self::Kode {
+                locked_until_ms, ..
+            } => *locked_until_ms,
+        }
+    }
 }
 
 impl fmt::Display for FfiUiError {
@@ -195,8 +218,11 @@ impl fmt::Display for FfiUiError {
             Self::Kode {
                 code,
                 detail: Some(detail),
+                ..
             } => write!(f, "{code:?}: {detail}"),
-            Self::Kode { code, detail: None } => write!(f, "{code:?}"),
+            Self::Kode {
+                code, detail: None, ..
+            } => write!(f, "{code:?}"),
         }
     }
 }
@@ -258,6 +284,8 @@ pub enum FfiAction {
         counted_cash: i64,
         deposited_cash: i64,
     },
+    /// Menutup layar ringkasan hasil tutup kasir tanpa mengubah data kas atau sesi.
+    DismissLastClose,
 }
 
 /// Status keranjang yang diekspor ke UI platform.
@@ -347,6 +375,7 @@ pub struct FfiCashierView {
     pub name: String,
     pub role: FfiPeran,
     pub hanya_tutup_shift: bool,
+    pub boleh_kembali_ke_jual: bool,
 }
 
 /// Informasi sesi kasir yang sedang terbuka.
@@ -596,6 +625,7 @@ impl FfiMesinKasir {
                 counted_cash,
                 deposited_cash,
             },
+            FfiAction::DismissLastClose => Action::DismissLastClose,
         };
 
         self.mesin
@@ -824,6 +854,7 @@ fn peta_cashier(c: CashierView) -> FfiCashierView {
         name: c.name,
         role: peta_peran(c.role),
         hanya_tutup_shift: c.hanya_tutup_shift,
+        boleh_kembali_ke_jual: c.boleh_kembali_ke_jual,
     }
 }
 
@@ -935,7 +966,12 @@ fn peta_error(err: UiError) -> FfiUiError {
         err.detail
     };
 
-    FfiUiError::dari(code, detail)
+    FfiUiError::Kode {
+        code,
+        detail,
+        sisa_percobaan: err.sisa_percobaan,
+        locked_until_ms: err.locked_until_ms,
+    }
 }
 
 /// Hasil pembuatan bukti pendaftaran perangkat (`public_key` 32 byte dan `proof_signature` 64 byte).

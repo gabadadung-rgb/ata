@@ -61,7 +61,7 @@ internal fun LayarTutupKasir(
 ) {
     val kasir = state.cashier
     val sesi = state.session
-    val hanyaTutupShift = kasir?.hanyaTutupShift == true
+    val bolehKembaliKeJual = kasir?.bolehKembaliKeJual == true
 
     var teksDihitung by remember { mutableStateOf("") }
     var teksDisetor by remember { mutableStateOf("") }
@@ -363,7 +363,7 @@ internal fun LayarTutupKasir(
                         enabled = sesi != null && teksDihitung.isNotEmpty() && teksDisetor.isNotEmpty(),
                         onClick = { tampilKonfirmasi = true },
                     )
-                    if (hanyaTutupShift) {
+                    if (!bolehKembaliKeJual) {
                         TombolSekunder(
                             teks = "Keluar (Logout)",
                             enabled = !sibuk,

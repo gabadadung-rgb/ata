@@ -841,18 +841,16 @@ class MainActivity : ComponentActivity() {
 
                                     FfiScreen.BUKA_KASIR -> {
                                         val lastClose = s.viewState.lastClose
-                                        val sessionKey = lastClose?.sessionId?.contentHashCode()
-                                        var sesiDitutupDilewati by remember(sessionKey) {
-                                            mutableStateOf(false)
-                                        }
-                                        if (lastClose != null && !sesiDitutupDilewati) {
+                                        if (lastClose != null) {
                                             LayarHasilTutupKasir(
                                                 state = s.viewState,
                                                 lastClose = lastClose,
                                                 sibuk = s.sibuk,
                                                 pesanError = s.pesanError,
                                                 versiCore = versi,
-                                                onBukaSesiBaru = { sesiDitutupDilewati = true },
+                                                onBukaSesiBaru = {
+                                                    scope.launch { viewModel.bukaSesiBaruSetelahTutup() }
+                                                },
                                                 onLogout = {
                                                     scope.launch { viewModel.logout() }
                                                 },
