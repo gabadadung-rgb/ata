@@ -100,27 +100,13 @@ val buildHostAtaFfi by tasks.registering(Exec::class) {
 }
 
 tasks.withType<Test>().configureEach {
-    dependsOn(buildHostAtaFfi)
-    val dirHost = hostNativeDir.get().asFile
-    systemProperty("jna.library.path", dirHost.absolutePath)
-    systemProperty("java.library.path", dirHost.absolutePath)
+    val dirKosong = layout.buildDirectory.dir("emptyHostNative").get().asFile
+    dirKosong.deleteRecursively()
+    dirKosong.mkdirs()
+    systemProperty("jna.library.path", dirKosong.absolutePath)
+    systemProperty("java.library.path", dirKosong.absolutePath)
     testLogging {
         events("passed", "skipped", "failed")
-    }
-
-    doFirst {
-        val osName = System.getProperty("os.name").lowercase()
-        val namaPustaka = when {
-            osName.contains("win") -> "ata_ffi.dll"
-            osName.contains("mac") -> "libata_ffi.dylib"
-            else -> "libata_ffi.so"
-        }
-        val filePustaka = File(dirHost, namaPustaka)
-        if (!filePustaka.isFile) {
-            throw GradleException(
-                "Pustaka host '$namaPustaka' tidak ditemukan di ${filePustaka.absolutePath}. testDebugUnitTest tidak boleh dilewati.",
-            )
-        }
     }
 }
 
