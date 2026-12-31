@@ -36,3 +36,8 @@ pub fn ke_hex_kecil_ffi(bytes: Vec<u8>) -> String {
 pub fn parse_hex_32_bytes_ffi(raw: String) -> Option<Vec<u8>> {
     parse_hex_32_bytes(&raw).map(|b| b.to_vec())
 }
+
+#[uniffi::export]
+pub fn pintu_uji_buangan_ffi() -> u32 {
+    1
+}
