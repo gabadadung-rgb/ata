@@ -52,6 +52,23 @@ if git cat-file -e "${BASIS}:${FILE_UTANG}" 2>/dev/null; then
   fi
 fi
 
+# 1b) Daftar utang keamanan (hanya UTANG-TIKET dan PINTU-DB) tidak boleh bertambah
+#     di SEMUA event, WALAUPUN berlabel pemilik.
+FILE_UTANG_KEAMANAN="scripts/utang-keamanan.txt"
+if git cat-file -e "${BASIS}:${FILE_UTANG_KEAMANAN}" 2>/dev/null; then
+  if [[ -f "$FILE_UTANG_KEAMANAN" ]]; then
+    keam_lama="$(git show "${BASIS}:${FILE_UTANG_KEAMANAN}" | grep -E '^(UTANG-TIKET|PINTU-DB):' | sort -u || true)"
+    keam_baru="$(grep -E '^(UTANG-TIKET|PINTU-DB):' "$FILE_UTANG_KEAMANAN" | sort -u || true)"
+    tambahan_keam="$(comm -13 <(printf '%s\n' "$keam_lama") <(printf '%s\n' "$keam_baru") | sed '/^$/d' || true)"
+    if [[ -n "$tambahan_keam" ]]; then
+      echo "GAGAL: daftar utang ${FILE_UTANG_KEAMANAN} BERTAMBAH dibanding basis ${BASIS:0:12}:" >&2
+      printf '%s\n' "$tambahan_keam" >&2
+      echo "UTANG-TIKET dan PINTU-DB hanya boleh berkurang (ditolak walaupun berlabel)." >&2
+      exit 1
+    fi
+  fi
+fi
+
 # 2) File yang dilindungi tidak boleh diubah tanpa label persetujuan pemilik.
 if [[ "$EVENT_NAME" == "push" && "$REF_NAME" != "main" ]]; then
   echo "OK: event push pada branch fitur (${REF_NAME}) — pengecekan label PR dijalankan pada event pull_request."
@@ -63,6 +80,13 @@ daftar_berubah="$(git diff --name-only "$BASIS" HEAD -- \
   scripts/uji-cek-thin-ui.sh \
   scripts/cek-perubahan-penjaga.sh \
   scripts/thin-ui-utang.txt \
+  scripts/ui-target.conf \
+  scripts/cek-daftar-izin-berkas.sh \
+  scripts/cek-pintu-keamanan.sh \
+  scripts/uji-cek-pintu-keamanan.sh \
+  scripts/utang-keamanan.txt \
+  scripts/izin-pintu-keamanan.txt \
+  crates/ata-cek-ast/ \
   gate.sh \
   AGENTS.md \
   .github/workflows/ || true)"

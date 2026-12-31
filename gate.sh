@@ -119,6 +119,11 @@ jalankan_penuh() {
   "${ROOT}/scripts/uji-cek-thin-ui.sh"
   "${ROOT}/scripts/cek-perubahan-penjaga.sh"
 
+  echo "==> [8c/10] Memeriksa daftar izin berkas/UI dan pagar pintu keamanan beserta tes jebakannya..."
+  "${ROOT}/scripts/cek-daftar-izin-berkas.sh"
+  "${ROOT}/scripts/cek-pintu-keamanan.sh"
+  "${ROOT}/scripts/uji-cek-pintu-keamanan.sh"
+
   echo "==> [9/10] Memeriksa agar file migrasi database lama tidak diedit atau dihapus..."
   "${ROOT}/scripts/cek-migrasi-lama.sh"
 
