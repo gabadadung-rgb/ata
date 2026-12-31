@@ -19,7 +19,9 @@ object PengaturBarangSatuan {
     fun bolehPasangKlienSinkron(
         sedangModeLatihan: Boolean,
         deviceRegistered: Boolean,
-        aturanRust: (Boolean, Boolean) -> Boolean = uniffi.ata_ffi::bolehPasangKlienSinkronFfi,
+        aturanRust: (Boolean, Boolean) -> Boolean = { latihan, terdaftar ->
+            uniffi.ata_ffi.bolehPasangKlienSinkronFfi(latihan, terdaftar)
+        },
     ): Boolean = aturanRust(sedangModeLatihan, deviceRegistered)
 
     /**
