@@ -101,6 +101,9 @@ pub(super) async fn terapkan_product_create(
         ErrorBuatBarang::PesanTidakValid(msg) => {
             ErrorDomain::Permanen(format!("INVALID_PRODUCT_CREATE: {msg}"))
         }
+        ErrorBuatBarang::Otorisasi(err) => {
+            ErrorDomain::Permanen(format!("UNAUTHORIZED_PRODUCT_CREATE: {err}"))
+        }
         ErrorBuatBarang::Database(msg) => ErrorDomain::TidakDikenal(format!("DB_ERROR: {msg}")),
     })?;
 
