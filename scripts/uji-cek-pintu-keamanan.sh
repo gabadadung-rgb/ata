@@ -251,4 +251,50 @@ echo "  [OK] izin baru tanpa label = MERAH"
 (cd "$SUB_GIT" && ATA_MIGRATION_BASE="$BASIS_UJI" ATA_EVENT_NAME="pull_request" ATA_PENJAGA_DISETUJUI="true" ./scripts/cek-perubahan-penjaga.sh >/dev/null)
 echo "  [OK] izin baru berlabel = LOLOS"
 
+# --- 9) Jebakan penjaga crates/ata-core/src/otorisasi.rs (PR-G1) ---
+git -C "$SUB_GIT" reset -q --hard "$BASIS_UJI"
+mkdir -p "${SUB_GIT}/crates/ata-core/src"
+printf '// otorisasi awal\n' > "${SUB_GIT}/crates/ata-core/src/otorisasi.rs"
+git -C "$SUB_GIT" add crates/ata-core/src/otorisasi.rs
+git -C "$SUB_GIT" commit -q -m "tambah otorisasi"
+BASIS_OTO="$(git -C "$SUB_GIT" rev-parse HEAD)"
+
+# 9a) Diubah tanpa label -> WAJIB MERAH
+printf '// diubah\n' >> "${SUB_GIT}/crates/ata-core/src/otorisasi.rs"
+git -C "$SUB_GIT" add crates/ata-core/src/otorisasi.rs
+git -C "$SUB_GIT" commit -q -m "ubah otorisasi"
+if (cd "$SUB_GIT" && ATA_MIGRATION_BASE="$BASIS_OTO" ATA_EVENT_NAME="pull_request" ATA_PENJAGA_DISETUJUI="false" ./scripts/cek-perubahan-penjaga.sh >/dev/null 2>&1); then
+  echo "GAGAL TES JEBAKAN [otorisasi_ubah]: otorisasi.rs diubah tanpa label harus MERAH!" >&2
+  exit 1
+fi
+echo "  [OK] otorisasi.rs diubah tanpa label = MERAH"
+
+# 9b) Dihapus tanpa label -> WAJIB MERAH
+git -C "$SUB_GIT" reset -q --hard "$BASIS_OTO"
+git -C "$SUB_GIT" rm -q crates/ata-core/src/otorisasi.rs
+git -C "$SUB_GIT" commit -q -m "hapus otorisasi"
+if (cd "$SUB_GIT" && ATA_MIGRATION_BASE="$BASIS_OTO" ATA_EVENT_NAME="pull_request" ATA_PENJAGA_DISETUJUI="false" ./scripts/cek-perubahan-penjaga.sh >/dev/null 2>&1); then
+  echo "GAGAL TES JEBAKAN [otorisasi_hapus]: otorisasi.rs dihapus tanpa label harus MERAH!" >&2
+  exit 1
+fi
+echo "  [OK] otorisasi.rs dihapus tanpa label = MERAH"
+
+# 9c) Dipindah/diganti nama tanpa label -> WAJIB MERAH
+git -C "$SUB_GIT" reset -q --hard "$BASIS_OTO"
+git -C "$SUB_GIT" mv crates/ata-core/src/otorisasi.rs crates/ata-core/src/otorisasi_pindah.rs
+git -C "$SUB_GIT" commit -q -m "pindah otorisasi"
+if (cd "$SUB_GIT" && ATA_MIGRATION_BASE="$BASIS_OTO" ATA_EVENT_NAME="pull_request" ATA_PENJAGA_DISETUJUI="false" ./scripts/cek-perubahan-penjaga.sh >/dev/null 2>&1); then
+  echo "GAGAL TES JEBAKAN [otorisasi_pindah]: otorisasi.rs dipindah/diganti nama tanpa label harus MERAH!" >&2
+  exit 1
+fi
+echo "  [OK] otorisasi.rs dipindah/diganti nama tanpa label = MERAH"
+
+# 9d) Diubah dengan label pemilik -> WAJIB LOLOS
+git -C "$SUB_GIT" reset -q --hard "$BASIS_OTO"
+printf '// diubah dengan izin\n' >> "${SUB_GIT}/crates/ata-core/src/otorisasi.rs"
+git -C "$SUB_GIT" add crates/ata-core/src/otorisasi.rs
+git -C "$SUB_GIT" commit -q -m "ubah otorisasi berlabel"
+(cd "$SUB_GIT" && ATA_MIGRATION_BASE="$BASIS_OTO" ATA_EVENT_NAME="pull_request" ATA_PENJAGA_DISETUJUI="true" ./scripts/cek-perubahan-penjaga.sh >/dev/null)
+echo "  [OK] otorisasi.rs diubah berlabel = LOLOS"
+
 echo "OK: seluruh tes jebakan AST syn & UniFFI PR-K1 lulus."
