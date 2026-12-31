@@ -380,16 +380,41 @@ mod tests {
     #[test]
     fn teks_koneksi_dan_held_sesuai_urutan_prioritas() {
         // Prioritas 1: !connected mengalahkan held_status, last_sync_at_ms, dan online.
+        // Catatan Kotlin origin/main LayarStatusSinkron.kt:140 (connection_positive)
+        // dan :164 (show_connection_error_hint) TIDAK memeriksa sync.connected.
         let mut s = dasar_sync();
         s.connected = false;
         s.held_status = Some("DEVICE_REJECTED");
+        s.last_error_code = Some("TIMEOUT");
         let h = super::susun_teks_status_sinkron(s);
         assert_eq!(h.connection_label, "Belum terhubung ke pusat Ata");
         assert!(h.connection_positive);
+        assert!(!h.show_connection_error_hint);
         assert_eq!(
             h.held_message.as_deref(),
             Some("Perangkat perlu didaftarkan ulang. Data di HP tetap aman dan tidak hilang.")
         );
+
+        // !connected + last_error_code + tanpa held_status -> hint error tetap muncul (sama dengan Kotlin :164).
+        let mut s = dasar_sync();
+        s.connected = false;
+        s.last_error_code = Some("TIMEOUT");
+        let h = super::susun_teks_status_sinkron(s);
+        assert_eq!(h.connection_label, "Belum terhubung ke pusat Ata");
+        assert!(h.connection_positive);
+        assert!(h.show_connection_error_hint);
+        assert_eq!(h.held_message, None);
+
+        // !connected + online=false + last_sync_at_ms=None.
+        let mut s = dasar_sync();
+        s.connected = false;
+        s.online = false;
+        s.last_sync_at_ms = None;
+        let h = super::susun_teks_status_sinkron(s);
+        assert_eq!(h.connection_label, "Belum terhubung ke pusat Ata");
+        assert!(!h.connection_positive);
+        assert!(!h.show_connection_error_hint);
+        assert_eq!(h.held_message, None);
 
         // Prioritas 2: held_status mengalahkan last_sync_at_ms == None & online.
         let mut s = dasar_sync();
@@ -405,10 +430,11 @@ mod tests {
             Some("Aplikasi pusat Ata perlu diperbarui dulu sebelum catatan baru bisa dikirim.")
         );
 
-        // Held status lain -> pesan umum.
+        // held_status ada tetapi last_error_code = None -> show_connection_error_hint = false.
         let mut s = dasar_sync();
         s.held_status = Some("QUARANTINED");
         let h = super::susun_teks_status_sinkron(s);
+        assert!(!h.show_connection_error_hint);
         assert_eq!(
             h.held_message.as_deref(),
             Some(
@@ -424,17 +450,32 @@ mod tests {
         assert_eq!(h.connection_label, "Menunggu kirim data pertama");
         assert!(!h.connection_positive);
         assert!(h.show_connection_error_hint);
+        assert_eq!(h.held_message, None);
+
+        // Prioritas 3b: last_sync_at_ms == None mengalahkan online == false ("Sedang offline").
+        let mut s = dasar_sync();
+        s.last_sync_at_ms = None;
+        s.online = false;
+        let h = super::susun_teks_status_sinkron(s);
+        assert_eq!(h.connection_label, "Menunggu kirim data pertama");
+        assert!(!h.connection_positive);
+        assert!(!h.show_connection_error_hint);
+        assert_eq!(h.held_message, None);
 
         // Prioritas 4 & 5: Terhubung vs Sedang offline.
         let h = super::susun_teks_status_sinkron(dasar_sync());
         assert_eq!(h.connection_label, "Terhubung");
         assert!(h.connection_positive);
+        assert!(!h.show_connection_error_hint);
+        assert_eq!(h.held_message, None);
 
         let mut s = dasar_sync();
         s.online = false;
         let h = super::susun_teks_status_sinkron(s);
         assert_eq!(h.connection_label, "Sedang offline");
         assert!(!h.connection_positive);
+        assert!(!h.show_connection_error_hint);
+        assert_eq!(h.held_message, None);
     }
 
     #[test]
@@ -500,7 +541,15 @@ mod tests {
             Some("Sedang menyegarkan data barang dari pusat Ata. Beberapa harga mungkin berubah.")
         );
 
-        // downlink_in_progress mengalahkan error lain.
+        // resyncing && !initial_sync_done -> jatuh ke "Menyiapkan data toko...", banner None.
+        let mut s = dasar_sync();
+        s.downlink_resyncing = true;
+        s.initial_sync_done = false;
+        let h = super::susun_teks_status_sinkron(s);
+        assert_eq!(h.downlink_status_label, "Menyiapkan data toko...");
+        assert_eq!(h.downlink_banner_message, None);
+
+        // downlink_in_progress mengalahkan error lain dan !initial_sync_done.
         let mut s = dasar_sync();
         s.downlink_in_progress = true;
         s.downlink_last_error_code = Some("TIMEOUT");
@@ -508,21 +557,31 @@ mod tests {
         assert_eq!(h.downlink_status_label, "Sedang memperbarui data toko...");
         assert_eq!(h.downlink_banner_message, None);
 
-        // error unduh lain mengalahkan !initial_sync_done.
+        let mut s = dasar_sync();
+        s.downlink_in_progress = true;
+        s.initial_sync_done = false;
+        let h = super::susun_teks_status_sinkron(s);
+        assert_eq!(h.downlink_status_label, "Sedang memperbarui data toko...");
+        assert_eq!(h.downlink_banner_message, None);
+
+        // error unduh lain mengalahkan !initial_sync_done dan tidak menampilkan banner resync.
         let mut s = dasar_sync();
         s.downlink_last_error_code = Some("TIMEOUT");
+        s.downlink_resyncing = true;
         s.initial_sync_done = false;
         let h = super::susun_teks_status_sinkron(s);
         assert_eq!(
             h.downlink_status_label,
             "Gagal memperbarui (dicoba lagi otomatis)"
         );
+        assert_eq!(h.downlink_banner_message, None);
 
         // !initial_sync_done
         let mut s = dasar_sync();
         s.initial_sync_done = false;
         let h = super::susun_teks_status_sinkron(s);
         assert_eq!(h.downlink_status_label, "Menyiapkan data toko...");
+        assert_eq!(h.downlink_banner_message, None);
 
         // Sudah pernah unduh vs belum pernah unduh.
         let h = super::susun_teks_status_sinkron(dasar_sync());
@@ -533,5 +592,6 @@ mod tests {
         s.downlink_last_at_ms = None;
         let h = super::susun_teks_status_sinkron(s);
         assert_eq!(h.downlink_status_label, "Menunggu pembaruan otomatis");
+        assert_eq!(h.downlink_banner_message, None);
     }
 }
