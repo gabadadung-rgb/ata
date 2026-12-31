@@ -1,6 +1,6 @@
 package id.ata.kasir
 
-import uniffi.ata_ffi.FfiUiError
+import uniffi.ata_ffi.FfiUiException
 
 /** Isi terverifikasi dari 1 QR atau 1 baris teks cadangan pendaftaran (`1A`, `ADR-0029`). */
 data class DataQrDaftar(
@@ -25,7 +25,7 @@ object ParserQrDaftar {
     fun parse(raw: String): DataQrDaftar {
         val hasil = try {
             uniffi.ata_ffi.parseQrDaftarFfi(raw)
-        } catch (e: FfiUiError.Kode) {
+        } catch (e: FfiUiException.Kode) {
             throw IllegalArgumentException(e.detail ?: "Format JSON pendaftaran tidak valid.")
         }
         val serverUrl = KlienSinkronHttps.validasiBaseUrlHttps(hasil.serverUrl)
