@@ -9,10 +9,19 @@ import org.junit.Test
 class PengaturBarangSatuanTest {
     @Test
     fun modeLatihanTidakPernahMemasangKlienServer() {
-        assertFalse(PengaturBarangSatuan.bolehPasangKlienSinkron(sedangModeLatihan = true, deviceRegistered = false))
-        assertFalse(PengaturBarangSatuan.bolehPasangKlienSinkron(sedangModeLatihan = true, deviceRegistered = true))
-        assertFalse(PengaturBarangSatuan.bolehPasangKlienSinkron(sedangModeLatihan = false, deviceRegistered = false))
-        assertTrue(PengaturBarangSatuan.bolehPasangKlienSinkron(sedangModeLatihan = false, deviceRegistered = true))
+        val dipanggil = mutableListOf<Pair<Boolean, Boolean>>()
+        val aturanPalsu: (Boolean, Boolean) -> Boolean = { latihan, terdaftar ->
+            dipanggil.add(latihan to terdaftar)
+            !latihan && terdaftar
+        }
+        assertFalse(PengaturBarangSatuan.bolehPasangKlienSinkron(true, false, aturanPalsu))
+        assertFalse(PengaturBarangSatuan.bolehPasangKlienSinkron(true, true, aturanPalsu))
+        assertFalse(PengaturBarangSatuan.bolehPasangKlienSinkron(false, false, aturanPalsu))
+        assertTrue(PengaturBarangSatuan.bolehPasangKlienSinkron(false, true, aturanPalsu))
+        assertEquals(
+            listOf(true to false, true to true, false to false, false to true),
+            dipanggil,
+        )
     }
 
     @Test

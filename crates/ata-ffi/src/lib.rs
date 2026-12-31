@@ -429,6 +429,12 @@ pub struct FfiSyncView {
     pub downlink_changes_done: u64,
     pub downlink_resyncing: bool,
     pub downlink_update_required: bool,
+    pub connection_label: String,
+    pub connection_positive: bool,
+    pub held_message: Option<String>,
+    pub show_connection_error_hint: bool,
+    pub downlink_status_label: String,
+    pub downlink_banner_message: Option<String>,
 }
 
 /// Satu baris barang pada struk penjualan yang sudah disimpan.
@@ -905,6 +911,12 @@ fn peta_sync(s: SyncView) -> FfiSyncView {
         downlink_changes_done: s.downlink_changes_done,
         downlink_resyncing: s.downlink_resyncing,
         downlink_update_required: s.downlink_update_required,
+        connection_label: s.connection_label,
+        connection_positive: s.connection_positive,
+        held_message: s.held_message,
+        show_connection_error_hint: s.show_connection_error_hint,
+        downlink_status_label: s.downlink_status_label,
+        downlink_banner_message: s.downlink_banner_message,
     }
 }
 

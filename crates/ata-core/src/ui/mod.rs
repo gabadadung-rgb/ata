@@ -20,6 +20,7 @@ mod tipe;
 pub use error::{
     UiError, UiErrorCode, peta_error_buat_barang, peta_error_penjualan, peta_error_satuan,
 };
+pub use tampilan::boleh_pasang_klien_sinkron;
 pub use tipe::{
     Action, AlertCode, AlertItem, AlertLevel, CartLineView, CartView, CashierView,
     HasilCariBarcode, HeldCartSummary, LastCloseView, PaymentView, PemicuUnduh, PriceChangeView,

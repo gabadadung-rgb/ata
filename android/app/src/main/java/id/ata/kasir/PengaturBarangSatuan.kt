@@ -15,11 +15,12 @@ import uniffi.ata_ffi.FfiUiErrorCode
  * 3. Pesan gagal ditampilkan dalam bahasa Indonesia yang awam beserta cara membereskannya.
  */
 object PengaturBarangSatuan {
-    /** Mengembalikan `true` hanya bila bukan Mode Latihan dan perangkat sudah terdaftar. */
+    /** Mengembalikan `true` hanya bila bukan Mode Latihan dan perangkat sudah terdaftar (dihitung di `ata-core`). */
     fun bolehPasangKlienSinkron(
         sedangModeLatihan: Boolean,
         deviceRegistered: Boolean,
-    ): Boolean = !sedangModeLatihan && deviceRegistered
+        aturanRust: (Boolean, Boolean) -> Boolean = uniffi.ata_ffi::bolehPasangKlienSinkronFfi,
+    ): Boolean = aturanRust(sedangModeLatihan, deviceRegistered)
 
     /**
      * Mengembalikan nama layar uji dari intent hanya jika build adalah debug.

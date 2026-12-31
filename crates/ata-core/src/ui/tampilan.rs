@@ -86,6 +86,20 @@ pub(super) fn susun_view_state(
                 .downlink_last_error_db
                 .or_else(|| dalam.downlink_error_memori.clone());
             let downlink_update_required = err_unduh.as_deref() == Some("UPDATE_REQUIRED");
+            let tampilan = susun_teks_status_sinkron(InputStatusSinkron {
+                online,
+                connected: dalam.connected_sync,
+                last_sync_at_ms: status_sync.last_sync_at_ms,
+                held_status: status_sync.held_status.map(|s| s.ke_str()),
+                last_error_code: status_sync.last_error_code.as_deref(),
+                device_registered: st_unduh.device_registered,
+                initial_sync_done: st_unduh.initial_sync_done,
+                downlink_in_progress: dalam.downlink_in_progress,
+                downlink_last_at_ms: st_unduh.downlink_last_at_ms,
+                downlink_last_error_code: err_unduh.as_deref(),
+                downlink_resyncing: st_unduh.downlink_resyncing,
+                downlink_update_required,
+            });
             SyncView {
                 online,
                 connected: dalam.connected_sync,
@@ -105,11 +119,134 @@ pub(super) fn susun_view_state(
                 downlink_changes_done: dalam.downlink_changes_done,
                 downlink_resyncing: st_unduh.downlink_resyncing,
                 downlink_update_required,
+                connection_label: tampilan.connection_label,
+                connection_positive: tampilan.connection_positive,
+                held_message: tampilan.held_message,
+                show_connection_error_hint: tampilan.show_connection_error_hint,
+                downlink_status_label: tampilan.downlink_status_label,
+                downlink_banner_message: tampilan.downlink_banner_message,
             }
         },
         alerts,
         print_queue,
     })
+}
+
+/// Menentukan apakah klien sinkronisasi boleh dipasang ke mesin kasir.
+/// Mode Latihan tidak pernah tersambung ke server toko.
+#[must_use]
+pub const fn boleh_pasang_klien_sinkron(
+    sedang_mode_latihan: bool,
+    device_registered: bool,
+) -> bool {
+    !sedang_mode_latihan && device_registered
+}
+
+struct InputStatusSinkron<'a> {
+    online: bool,
+    connected: bool,
+    last_sync_at_ms: Option<i64>,
+    held_status: Option<&'a str>,
+    last_error_code: Option<&'a str>,
+    device_registered: bool,
+    initial_sync_done: bool,
+    downlink_in_progress: bool,
+    downlink_last_at_ms: Option<i64>,
+    downlink_last_error_code: Option<&'a str>,
+    downlink_resyncing: bool,
+    downlink_update_required: bool,
+}
+
+struct TampilanStatusSinkron {
+    connection_label: String,
+    connection_positive: bool,
+    held_message: Option<String>,
+    show_connection_error_hint: bool,
+    downlink_status_label: String,
+    downlink_banner_message: Option<String>,
+}
+
+fn susun_teks_status_sinkron(s: InputStatusSinkron<'_>) -> TampilanStatusSinkron {
+    let connection_label = if !s.connected {
+        "Belum terhubung ke pusat Ata"
+    } else if s.held_status.is_some() {
+        "Pengiriman ditahan"
+    } else if s.last_sync_at_ms.is_none() {
+        "Menunggu kirim data pertama"
+    } else if s.online {
+        "Terhubung"
+    } else {
+        "Sedang offline"
+    }
+    .to_owned();
+
+    let connection_positive = s.last_sync_at_ms.is_some() && s.online;
+
+    let held_message = s.held_status.map(|status| {
+        match status {
+            "DEVICE_REJECTED" => {
+                "Perangkat perlu didaftarkan ulang. Data di HP tetap aman dan tidak hilang."
+            }
+            "UNSUPPORTED_VERSION" => {
+                "Aplikasi pusat Ata perlu diperbarui dulu sebelum catatan baru bisa dikirim."
+            }
+            _ => {
+                "Ada catatan yang perlu diperiksa dulu sebelum pengiriman dilanjutkan. Anda tetap bisa berjualan seperti biasa."
+            }
+        }
+        .to_owned()
+    });
+
+    let show_connection_error_hint = s.last_error_code.is_some() && s.held_status.is_none();
+
+    let downlink_status_label = if !s.device_registered {
+        "Menunggu pendaftaran perangkat"
+    } else if s.downlink_update_required {
+        "Aplikasi perlu diperbarui agar bisa mengambil data terbaru dari pusat Ata"
+    } else if s.downlink_last_error_code == Some("EMPTY_RESYNC_DATA") {
+        "Data barang dari pusat Ata kosong. Sementara pakai data lama, silakan hubungi tim Ata."
+    } else if s.downlink_resyncing && s.initial_sync_done {
+        "Sedang menyegarkan data barang dari pusat Ata. Beberapa harga mungkin berubah."
+    } else if s.downlink_in_progress {
+        "Sedang memperbarui data toko..."
+    } else if s.downlink_last_error_code.is_some() {
+        "Gagal memperbarui (dicoba lagi otomatis)"
+    } else if !s.initial_sync_done {
+        "Menyiapkan data toko..."
+    } else if s.downlink_last_at_ms.is_some() {
+        "Data toko sudah diperbarui"
+    } else {
+        "Menunggu pembaruan otomatis"
+    }
+    .to_owned();
+
+    let downlink_banner_message = if s.downlink_update_required {
+        Some(
+            "Aplikasi perlu diperbarui agar bisa mengambil data terbaru dari pusat Ata. Penjualan tetap tersimpan aman."
+                .to_owned(),
+        )
+    } else if s.downlink_last_error_code == Some("EMPTY_RESYNC_DATA") {
+        Some(
+            "Data barang dari pusat Ata kosong. Sementara pakai data lama, silakan hubungi tim Ata."
+                .to_owned(),
+        )
+    } else if s.downlink_resyncing && s.initial_sync_done {
+        Some(
+            "Sedang menyegarkan data barang dari pusat Ata. Beberapa harga mungkin berubah."
+                .to_owned(),
+        )
+    } else {
+        None
+    };
+
+    TampilanStatusSinkron {
+        connection_label,
+        connection_positive,
+        held_message,
+        show_connection_error_hint,
+        downlink_status_label,
+        downlink_banner_message,
+    }
 }
 
 pub(super) fn ke_cart_view(info: InfoKeranjang) -> CartView {
@@ -213,5 +350,188 @@ mod tests {
         assert!(dengan_diskon.has_discount);
         assert!(!dengan_diskon.has_tax);
         assert!(dengan_diskon.has_adjustment);
+    }
+
+    fn dasar_sync() -> super::InputStatusSinkron<'static> {
+        super::InputStatusSinkron {
+            online: true,
+            connected: true,
+            last_sync_at_ms: Some(1_700_000_000_000),
+            held_status: None,
+            last_error_code: None,
+            device_registered: true,
+            initial_sync_done: true,
+            downlink_in_progress: false,
+            downlink_last_at_ms: Some(1_700_000_000_000),
+            downlink_last_error_code: None,
+            downlink_resyncing: false,
+            downlink_update_required: false,
+        }
+    }
+
+    #[test]
+    fn boleh_pasang_klien_sinkron_empat_kombinasi() {
+        assert!(!super::boleh_pasang_klien_sinkron(true, false));
+        assert!(!super::boleh_pasang_klien_sinkron(true, true));
+        assert!(!super::boleh_pasang_klien_sinkron(false, false));
+        assert!(super::boleh_pasang_klien_sinkron(false, true));
+    }
+
+    #[test]
+    fn teks_koneksi_dan_held_sesuai_urutan_prioritas() {
+        // Prioritas 1: !connected mengalahkan held_status, last_sync_at_ms, dan online.
+        let mut s = dasar_sync();
+        s.connected = false;
+        s.held_status = Some("DEVICE_REJECTED");
+        let h = super::susun_teks_status_sinkron(s);
+        assert_eq!(h.connection_label, "Belum terhubung ke pusat Ata");
+        assert!(h.connection_positive);
+        assert_eq!(
+            h.held_message.as_deref(),
+            Some("Perangkat perlu didaftarkan ulang. Data di HP tetap aman dan tidak hilang.")
+        );
+
+        // Prioritas 2: held_status mengalahkan last_sync_at_ms == None & online.
+        let mut s = dasar_sync();
+        s.held_status = Some("UNSUPPORTED_VERSION");
+        s.last_sync_at_ms = None;
+        s.last_error_code = Some("TIMEOUT");
+        let h = super::susun_teks_status_sinkron(s);
+        assert_eq!(h.connection_label, "Pengiriman ditahan");
+        assert!(!h.connection_positive);
+        assert!(!h.show_connection_error_hint);
+        assert_eq!(
+            h.held_message.as_deref(),
+            Some("Aplikasi pusat Ata perlu diperbarui dulu sebelum catatan baru bisa dikirim.")
+        );
+
+        // Held status lain -> pesan umum.
+        let mut s = dasar_sync();
+        s.held_status = Some("QUARANTINED");
+        let h = super::susun_teks_status_sinkron(s);
+        assert_eq!(
+            h.held_message.as_deref(),
+            Some(
+                "Ada catatan yang perlu diperiksa dulu sebelum pengiriman dilanjutkan. Anda tetap bisa berjualan seperti biasa."
+            )
+        );
+
+        // Prioritas 3: last_sync_at_ms == None mengalahkan online == true.
+        let mut s = dasar_sync();
+        s.last_sync_at_ms = None;
+        s.last_error_code = Some("TIMEOUT");
+        let h = super::susun_teks_status_sinkron(s);
+        assert_eq!(h.connection_label, "Menunggu kirim data pertama");
+        assert!(!h.connection_positive);
+        assert!(h.show_connection_error_hint);
+
+        // Prioritas 4 & 5: Terhubung vs Sedang offline.
+        let h = super::susun_teks_status_sinkron(dasar_sync());
+        assert_eq!(h.connection_label, "Terhubung");
+        assert!(h.connection_positive);
+
+        let mut s = dasar_sync();
+        s.online = false;
+        let h = super::susun_teks_status_sinkron(s);
+        assert_eq!(h.connection_label, "Sedang offline");
+        assert!(!h.connection_positive);
+    }
+
+    #[test]
+    fn teks_status_unduh_dan_banner_sesuai_urutan_prioritas() {
+        // !device_registered
+        let mut s = dasar_sync();
+        s.device_registered = false;
+        s.downlink_update_required = true;
+        let h = super::susun_teks_status_sinkron(s);
+        assert_eq!(h.downlink_status_label, "Menunggu pendaftaran perangkat");
+        assert_eq!(
+            h.downlink_banner_message.as_deref(),
+            Some(
+                "Aplikasi perlu diperbarui agar bisa mengambil data terbaru dari pusat Ata. Penjualan tetap tersimpan aman."
+            )
+        );
+
+        // downlink_update_required mengalahkan EMPTY_RESYNC_DATA & resyncing.
+        let mut s = dasar_sync();
+        s.downlink_update_required = true;
+        s.downlink_last_error_code = Some("EMPTY_RESYNC_DATA");
+        s.downlink_resyncing = true;
+        let h = super::susun_teks_status_sinkron(s);
+        assert_eq!(
+            h.downlink_status_label,
+            "Aplikasi perlu diperbarui agar bisa mengambil data terbaru dari pusat Ata"
+        );
+        assert_eq!(
+            h.downlink_banner_message.as_deref(),
+            Some(
+                "Aplikasi perlu diperbarui agar bisa mengambil data terbaru dari pusat Ata. Penjualan tetap tersimpan aman."
+            )
+        );
+
+        // EMPTY_RESYNC_DATA mengalahkan resyncing & in_progress.
+        let mut s = dasar_sync();
+        s.downlink_last_error_code = Some("EMPTY_RESYNC_DATA");
+        s.downlink_resyncing = true;
+        s.downlink_in_progress = true;
+        let h = super::susun_teks_status_sinkron(s);
+        assert_eq!(
+            h.downlink_status_label,
+            "Data barang dari pusat Ata kosong. Sementara pakai data lama, silakan hubungi tim Ata."
+        );
+        assert_eq!(
+            h.downlink_banner_message.as_deref(),
+            Some(
+                "Data barang dari pusat Ata kosong. Sementara pakai data lama, silakan hubungi tim Ata."
+            )
+        );
+
+        // resyncing && initial_sync_done mengalahkan in_progress.
+        let mut s = dasar_sync();
+        s.downlink_resyncing = true;
+        s.downlink_in_progress = true;
+        let h = super::susun_teks_status_sinkron(s);
+        assert_eq!(
+            h.downlink_status_label,
+            "Sedang menyegarkan data barang dari pusat Ata. Beberapa harga mungkin berubah."
+        );
+        assert_eq!(
+            h.downlink_banner_message.as_deref(),
+            Some("Sedang menyegarkan data barang dari pusat Ata. Beberapa harga mungkin berubah.")
+        );
+
+        // downlink_in_progress mengalahkan error lain.
+        let mut s = dasar_sync();
+        s.downlink_in_progress = true;
+        s.downlink_last_error_code = Some("TIMEOUT");
+        let h = super::susun_teks_status_sinkron(s);
+        assert_eq!(h.downlink_status_label, "Sedang memperbarui data toko...");
+        assert_eq!(h.downlink_banner_message, None);
+
+        // error unduh lain mengalahkan !initial_sync_done.
+        let mut s = dasar_sync();
+        s.downlink_last_error_code = Some("TIMEOUT");
+        s.initial_sync_done = false;
+        let h = super::susun_teks_status_sinkron(s);
+        assert_eq!(
+            h.downlink_status_label,
+            "Gagal memperbarui (dicoba lagi otomatis)"
+        );
+
+        // !initial_sync_done
+        let mut s = dasar_sync();
+        s.initial_sync_done = false;
+        let h = super::susun_teks_status_sinkron(s);
+        assert_eq!(h.downlink_status_label, "Menyiapkan data toko...");
+
+        // Sudah pernah unduh vs belum pernah unduh.
+        let h = super::susun_teks_status_sinkron(dasar_sync());
+        assert_eq!(h.downlink_status_label, "Data toko sudah diperbarui");
+        assert_eq!(h.downlink_banner_message, None);
+
+        let mut s = dasar_sync();
+        s.downlink_last_at_ms = None;
+        let h = super::susun_teks_status_sinkron(s);
+        assert_eq!(h.downlink_status_label, "Menunggu pembaruan otomatis");
     }
 }
