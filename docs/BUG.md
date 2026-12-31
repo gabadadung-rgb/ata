@@ -647,8 +647,8 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Dampak:** **Rendah** (duplikasi kecil aturan parsing UUID kanonik; bila salah satu diubah, sisi lain harus ikut diubah).
 - **Pilihan perbaikan:**
   - **(A) (Disarankan):** Saat merapikan `KlienSinkronHttps.kt` di PR-2.9, arahkan seluruh pemanggil UUID Kotlin ke `uniffi.ata_ffi.parseUuidKeBytesFfi` dan hapus implementasi Kotlin.
-- **Keputusan pemilik:** Dicatat lewat PR #118; jangan diubah di PR #118.
-- **Status:** Terbuka (ditunda ke PR-2.9).
+- **Keputusan pemilik:** Diselesaikan di PR-2.9a (`parseUuidKeBytes` di Kotlin kini hanya meneruskan ke `uniffi.ata_ffi.parseUuidKeBytesFfi`, dan implementasi Rust berada tunggal di `crates/ata-core/src/url_uuid_hex.rs`).
+- **Status:** Selesai (PR-2.9a).
 
 ---
 

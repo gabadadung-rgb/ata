@@ -7,6 +7,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub use crate::url_uuid_hex::parse_uuid_ke_bytes;
+
 /// Batas ukuran teks QR pendaftaran dalam byte UTF-8.
 pub const MAKS_UKURAN_BYTE_QR: usize = 1_024;
 /// Versi format QR pendaftaran yang didukung.
@@ -24,33 +26,6 @@ struct RawQrPayload {
     tenant_id: Option<Value>,
     #[serde(default)]
     code: Option<Value>,
-}
-
-/// Mengurai UUID kanonik (`8-4-4-4-12`) menjadi 16 byte.
-///
-/// Sama persis dengan `KlienSinkronHttps.parseUuidKeBytes` di Kotlin `main`.
-#[must_use]
-pub fn parse_uuid_ke_bytes(raw: &str) -> Option<[u8; 16]> {
-    let bersih = raw.trim().to_ascii_lowercase();
-    if bersih.len() != 36 {
-        return None;
-    }
-    let bytes = bersih.as_bytes();
-    if bytes[8] != b'-' || bytes[13] != b'-' || bytes[18] != b'-' || bytes[23] != b'-' {
-        return None;
-    }
-    let hex: String = bersih.chars().filter(|&c| c != '-').collect();
-    if hex.len() != 32 {
-        return None;
-    }
-    let mut hasil = [0u8; 16];
-    let hb = hex.as_bytes();
-    for (i, slot) in hasil.iter_mut().enumerate() {
-        let hi = hex_digit(hb[i * 2])?;
-        let lo = hex_digit(hb[i * 2 + 1])?;
-        *slot = (hi << 4) | lo;
-    }
-    Some(hasil)
 }
 
 const fn hex_digit(b: u8) -> Option<u8> {

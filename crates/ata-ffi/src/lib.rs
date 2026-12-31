@@ -10,6 +10,7 @@ use std::sync::Arc;
 pub mod barang_satuan;
 pub mod qr_dan_status_daftar;
 pub mod tampilan_thin_ui;
+pub mod url_uuid_hex;
 
 use ata_core::db::KunciDb;
 use ata_core::pendaftaran::{hash_kode_daftar, pesan_bukti_kunci};
