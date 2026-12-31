@@ -255,6 +255,38 @@ pub fn peta_error_buat_barang(err: ErrorBuatBarang) -> UiError {
             UiError::dengan_detail(UiErrorCode::InvalidInput, msg)
         }
         ErrorBuatBarang::Database(msg) => UiError::dengan_detail(UiErrorCode::DbError, msg),
+        ErrorBuatBarang::Otorisasi(err_oto) => {
+            use crate::otorisasi::ErrorOtorisasi;
+            match err_oto {
+                ErrorOtorisasi::BelumLogin
+                | ErrorOtorisasi::PeranDitolak { .. }
+                | ErrorOtorisasi::PerangkatTidakCocok
+                | ErrorOtorisasi::TiketKedaluwarsa { .. } => {
+                    UiError::dengan_detail(UiErrorCode::Unauthorized, err_oto.to_string())
+                }
+                ErrorOtorisasi::AkunTidakDitemukan => {
+                    UiError::dengan_detail(UiErrorCode::UserNotFound, err_oto.to_string())
+                }
+                ErrorOtorisasi::AkunNonaktif => {
+                    UiError::dengan_detail(UiErrorCode::UserInactive, err_oto.to_string())
+                }
+                ErrorOtorisasi::PinSalah { sisa_percobaan } => UiError {
+                    code: UiErrorCode::InvalidPin,
+                    detail: Some(err_oto.to_string()),
+                    sisa_percobaan: Some(sisa_percobaan),
+                    locked_until_ms: None,
+                },
+                ErrorOtorisasi::AkunTerkunci { terkunci_sampai_ms } => UiError {
+                    code: UiErrorCode::UserLocked,
+                    detail: Some(err_oto.to_string()),
+                    sisa_percobaan: None,
+                    locked_until_ms: Some(terkunci_sampai_ms),
+                },
+                ErrorOtorisasi::Sesi(msg) | ErrorOtorisasi::Database(msg) => {
+                    UiError::dengan_detail(UiErrorCode::DbError, msg)
+                }
+            }
+        }
     }
 }
 

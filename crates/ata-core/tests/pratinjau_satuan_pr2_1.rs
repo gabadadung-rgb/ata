@@ -6,6 +6,7 @@
 
 use ata_core::buat_barang::{InputSimpanBarangBaru, simpan_barang_baru};
 use ata_core::db::{Database, KunciDb, buka_db};
+use ata_core::otorisasi::terbitkan_tiket_tambah_barang;
 use ata_core::penjualan::{
     InputBuatKeranjang, InputTambahBarangSatuan, buat_keranjang, tambah_barang_satuan,
 };
@@ -13,7 +14,21 @@ use ata_core::perintah::{ProductCreateBody, ProductUnitDraft, hash_awal};
 use ata_core::pratinjau_satuan::{
     ModeJualSatuan, format_qty_milli, pratinjau_jual_satuan_db, ubah_qty_baris_stepper_db,
 };
-use ata_core::sesi::{InputBukaKasir, buka_kasir};
+use ata_core::sesi::{InputBukaKasir, PenggunaAktif, Peran, buat_hash_pin, buka_kasir};
+use ata_core::tanggal::tanggal_bisnis_wib_dari_ms;
+use ata_core::ui::SumberJam;
+
+struct JamUji(i64);
+
+impl SumberJam for JamUji {
+    fn sekarang_ms(&self) -> i64 {
+        self.0
+    }
+
+    fn tanggal_bisnis(&self) -> u32 {
+        tanggal_bisnis_wib_dari_ms(self.0)
+    }
+}
 
 fn id(b: u8) -> [u8; 16] {
     [b; 16]
@@ -31,10 +46,11 @@ fn siapkan_db_dengan_barang() -> Result<(tempfile::TempDir, Database), Box<dyn s
          VALUES (1, ?1, ?2, ?3, 'KSR1', 'TOKO', 1, ?4)",
         (&id(1)[..], &id(2)[..], &id(3)[..], &prev[..]),
     )?;
+    let pin_hash = buat_hash_pin("123456")?;
     db.conn_mut().execute(
         "INSERT INTO app_user (user_id, name, role, pin_hash)
-         VALUES (?1, 'Pemilik Uji', 'owner', 'hash-uji')",
-        [&id(10)[..]],
+         VALUES (?1, 'Pemilik Uji', 'owner', ?2)",
+        (&id(10)[..], &pin_hash),
     )?;
     buka_kasir(
         &mut db,
@@ -49,13 +65,20 @@ fn siapkan_db_dengan_barang() -> Result<(tempfile::TempDir, Database), Box<dyn s
         },
     )?;
 
+    let jam = JamUji(1_700_000_000_000);
+    let pemilik = PenggunaAktif {
+        user_id: id(10),
+        name: "Pemilik Uji".to_owned(),
+        role: Peran::Owner,
+        hanya_tutup_shift: false,
+    };
+    let tiket = terbitkan_tiket_tambah_barang(&mut db, Some(&pemilik), "123456", &jam)?;
     simpan_barang_baru(
         &mut db,
+        tiket,
+        &jam,
         &InputSimpanBarangBaru {
             command_id: id(40),
-            actor_user_id: id(10),
-            occurred_at_ms: 1_700_000_000_000,
-            business_date: 20261230,
             catalog_version: 1,
             body: ProductCreateBody {
                 product_id: id(50).to_vec(),

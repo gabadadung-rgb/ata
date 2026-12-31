@@ -6,9 +6,12 @@
 //! - Jual `1 karung 25 kg` mengurangi stok tepat `25 kg` (`25_000` milli), menyimpan
 //!   snapshot di `sale_line`, dan mengeluarkan perintah `format_version = 2`.
 
-use ata_core::buat_barang::{InputSimpanBarangBaru, simpan_barang_baru};
+use ata_core::buat_barang::{
+    ErrorBuatBarang, HasilSimpanBarangBaru, InputSimpanBarangBaru, simpan_barang_baru,
+};
 use ata_core::db::{Database, KunciDb, buka_db};
 use ata_core::hitung_satuan::hitung_stok_dasar_milli;
+use ata_core::otorisasi::terbitkan_tiket_tambah_barang;
 use ata_core::penjualan::{
     InputBayarTunai, InputBuatKeranjang, InputTambahBarangSatuan, bayar_tunai, buat_keranjang,
     tambah_barang_satuan,
@@ -18,11 +21,41 @@ use ata_core::perintah::{
     SaleCompleteBody, SaleLine, SalePayment, VERSI_FORMAT_V1, VERSI_FORMAT_V2, buat_perintah,
     hash_awal, verifikasi_perintah,
 };
-use ata_core::sesi::{InputBukaKasir, buka_kasir};
+use ata_core::sesi::{InputBukaKasir, PenggunaAktif, Peran, buat_hash_pin, buka_kasir};
+use ata_core::tanggal::tanggal_bisnis_wib_dari_ms;
+use ata_core::ui::SumberJam;
 use prost::Message;
+
+struct JamUji(i64);
+
+impl SumberJam for JamUji {
+    fn sekarang_ms(&self) -> i64 {
+        self.0
+    }
+
+    fn tanggal_bisnis(&self) -> u32 {
+        tanggal_bisnis_wib_dari_ms(self.0)
+    }
+}
 
 fn id(n: u8) -> [u8; 16] {
     [n; 16]
+}
+
+fn simpan_ber_tiket(
+    db: &mut Database,
+    input: &InputSimpanBarangBaru,
+) -> Result<HasilSimpanBarangBaru, ErrorBuatBarang> {
+    let jam = JamUji(1_700_000_001_000);
+    let pemilik = PenggunaAktif {
+        user_id: id(10),
+        name: "Pemilik Uji".to_owned(),
+        role: Peran::Owner,
+        hanya_tutup_shift: false,
+    };
+    let tiket = terbitkan_tiket_tambah_barang(db, Some(&pemilik), "123456", &jam)
+        .map_err(ErrorBuatBarang::Otorisasi)?;
+    simpan_barang_baru(db, tiket, &jam, input)
 }
 
 fn siapkan_db(path: &std::path::Path) -> Result<Database, String> {
@@ -38,11 +71,12 @@ fn siapkan_db(path: &std::path::Path) -> Result<Database, String> {
         )
         .map_err(|e| format!("init device_state: {e}"))?;
 
+    let pin_hash = buat_hash_pin("123456").map_err(|e| format!("buat_hash_pin: {e}"))?;
     db.conn_mut()
         .execute(
             "INSERT INTO app_user (user_id, name, role, pin_hash)
-             VALUES (?1, 'Pemilik Uji', 'owner', 'hash-uji')",
-            [&id(10)[..]],
+             VALUES (?1, 'Pemilik Uji', 'owner', ?2)",
+            (&id(10)[..], &pin_hash),
         )
         .map_err(|e| format!("insert app_user: {e}"))?;
 
@@ -172,13 +206,10 @@ fn simpan_barang_tutup_buka_dan_jual_karung_25kg() {
 
     {
         let mut db = siapkan_db(&db_path).expect("siapkan db");
-        let hasil = simpan_barang_baru(
+        let hasil = simpan_ber_tiket(
             &mut db,
             &InputSimpanBarangBaru {
                 command_id: id(40),
-                actor_user_id: id(10),
-                occurred_at_ms: 1_700_000_001_000,
-                business_date: 20261230,
                 catalog_version: 1,
                 body: ProductCreateBody {
                     product_id: id(50).to_vec(),
@@ -222,13 +253,10 @@ fn simpan_barang_tutup_buka_dan_jual_karung_25kg() {
         assert_eq!(hasil.product_id, id(50));
 
         // Gagal validasi (harga_setor) -> rollback atomik, tidak tersimpan.
-        let gagal = simpan_barang_baru(
+        let gagal = simpan_ber_tiket(
             &mut db,
             &InputSimpanBarangBaru {
                 command_id: id(41),
-                actor_user_id: id(10),
-                occurred_at_ms: 1_700_000_002_000,
-                business_date: 20261230,
                 catalog_version: 1,
                 body: ProductCreateBody {
                     product_id: id(60).to_vec(),
@@ -372,13 +400,10 @@ fn keranjang_satuan_berbeda_dan_dua_nominal_tidak_tergabung_termasuk_ditahan() {
     let mut db = siapkan_db(&db_path).expect("siapkan db");
 
     // Tambah produk gula beserta 2 satuan (Kg dan Karung 25kg).
-    let _ = simpan_barang_baru(
+    let _ = simpan_ber_tiket(
         &mut db,
         &InputSimpanBarangBaru {
             command_id: id(80),
-            actor_user_id: id(10),
-            occurred_at_ms: 1_700_000_001_000,
-            business_date: 20261230,
             catalog_version: 1,
             body: ProductCreateBody {
                 product_id: id(90).to_vec(),
@@ -534,13 +559,10 @@ fn tahan_lanjut_segar_karung_dan_nominal_serta_tolak_satuan_berubah() {
     let db_path = dir.path().join("uji_segar_pr4c.db");
     let mut db = siapkan_db(&db_path).expect("siapkan db");
 
-    let _ = simpan_barang_baru(
+    let _ = simpan_ber_tiket(
         &mut db,
         &InputSimpanBarangBaru {
             command_id: id(101),
-            actor_user_id: id(10),
-            occurred_at_ms: 1_700_000_001_000,
-            business_date: 20261230,
             catalog_version: 1,
             body: ProductCreateBody {
                 product_id: id(110).to_vec(),
@@ -735,13 +757,10 @@ fn simpan_barang_kedua_kapal_api_tidak_mengubah_gula_pertama() {
     let mut db = siapkan_db(&db_path).expect("siapkan db");
 
     // Simpan barang pertama: Gula Pasir (Kg + Karung 25kg).
-    simpan_barang_baru(
+    simpan_ber_tiket(
         &mut db,
         &InputSimpanBarangBaru {
             command_id: id(120),
-            actor_user_id: id(10),
-            occurred_at_ms: 1_700_000_010_000,
-            business_date: 20261230,
             catalog_version: 1,
             body: ProductCreateBody {
                 product_id: id(121).to_vec(),
@@ -784,13 +803,10 @@ fn simpan_barang_kedua_kapal_api_tidak_mengubah_gula_pertama() {
     .expect("simpan gula pasir");
 
     // Simpan barang kedua: Kapal Api (Sachet dasar + Renceng isi 10).
-    simpan_barang_baru(
+    simpan_ber_tiket(
         &mut db,
         &InputSimpanBarangBaru {
             command_id: id(124),
-            actor_user_id: id(10),
-            occurred_at_ms: 1_700_000_011_000,
-            business_date: 20261230,
             catalog_version: 1,
             body: ProductCreateBody {
                 product_id: id(125).to_vec(),

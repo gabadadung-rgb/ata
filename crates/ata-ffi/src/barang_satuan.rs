@@ -25,10 +25,12 @@ pub struct FfiSatuanInput {
 }
 
 /// Masukan pembuatan barang baru beserta satuannya (`PRODUCT_CREATE = 23`).
+///
+/// Identitas pelaku, jam kejadian, dan tanggal bisnis tidak dikirim UI;
+/// seluruhnya diambil oleh `ata-core` dari tiket izin dan jam internal.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiBarangBaruInput {
     pub command_id: Vec<u8>,
-    pub actor_user_id: Vec<u8>,
     pub product_id: Vec<u8>,
     pub sku: String,
     pub name: String,
@@ -40,8 +42,6 @@ pub struct FfiBarangBaruInput {
     pub expiry_alert_days: Option<i32>,
     pub max_shrink_bps: Option<i32>,
     pub min_stock_milli: i64,
-    pub occurred_at_ms: i64,
-    pub business_date: u32,
     pub catalog_version: u64,
     pub units: Vec<FfiSatuanInput>,
 }
@@ -158,16 +158,19 @@ pub fn hitung_beli_nominal_ffi(
 #[uniffi::export]
 impl FfiMesinKasir {
     /// Menyimpan barang baru, satuan, dan perintah `PRODUCT_CREATE = 23` dalam satu transaksi.
-    pub fn simpan_barang_baru(&self, input: FfiBarangBaruInput) -> Result<Vec<u8>, FfiUiError> {
+    ///
+    /// Wajib menyertakan PIN Pemilik yang sedang login; `ata-core` menerbitkan
+    /// `TiketAksi<TambahBarang>` sekali pakai dan mengisi pelaku/waktu/tanggal bisnis sendiri.
+    pub fn simpan_barang_baru(
+        &self,
+        input: FfiBarangBaruInput,
+        pin: String,
+    ) -> Result<Vec<u8>, FfiUiError> {
         let command_id = ke_id_16(&input.command_id, "command_id")?;
-        let actor_user_id = ke_id_16(&input.actor_user_id, "actor_user_id")?;
         let _ = ke_id_16(&input.product_id, "product_id")?;
 
         let req = InputSimpanBarangBaru {
             command_id,
-            actor_user_id,
-            occurred_at_ms: input.occurred_at_ms,
-            business_date: input.business_date,
             catalog_version: input.catalog_version,
             body: ProductCreateBody {
                 product_id: input.product_id,
@@ -199,10 +202,28 @@ impl FfiMesinKasir {
             },
         };
 
+        let pengguna = self.mesin.pengguna_login().map_err(peta_error)?;
+        let jam = self.mesin.jam();
         let hasil = self
             .mesin
             .dengan_db(|db| {
-                Ok(simpan_barang_baru(db, &req).map_err(|e| peta_error(peta_error_buat_barang(e))))
+                let tiket = ata_core::otorisasi::terbitkan_tiket_tambah_barang(
+                    db,
+                    pengguna.as_ref(),
+                    &pin,
+                    jam.as_ref(),
+                )
+                .map_err(|e| {
+                    peta_error(peta_error_buat_barang(
+                        ata_core::buat_barang::ErrorBuatBarang::Otorisasi(e),
+                    ))
+                });
+                let tiket = match tiket {
+                    Ok(t) => t,
+                    Err(e) => return Ok(Err(e)),
+                };
+                Ok(simpan_barang_baru(db, tiket, jam.as_ref(), &req)
+                    .map_err(|e| peta_error(peta_error_buat_barang(e))))
             })
             .map_err(peta_error)??;
         Ok(hasil.product_id.to_vec())

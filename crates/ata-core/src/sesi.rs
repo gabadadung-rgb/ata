@@ -308,7 +308,7 @@ pub fn login_pin(
     pengguna
 }
 
-fn verifikasi_login_tx(
+pub(crate) fn verifikasi_login_tx(
     tx: &Transaction<'_>,
     user_id: &[u8; PANJANG_ID],
     pin: &str,

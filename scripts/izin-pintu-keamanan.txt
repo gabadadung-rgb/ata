@@ -187,7 +187,11 @@ BACA:crates/ata-core/src/url_uuid_hex.rs:parse_hex_32_bytes
 BACA:crates/ata-core/src/url_uuid_hex.rs:parse_uuid_ke_bytes
 BACA:crates/ata-core/src/url_uuid_hex.rs:validasi_base_url_https
 BACA:crates/ata-core/src/validasi_form_barang.rs:validasi_form_barang
+BACA:crates/ata-core/src/otorisasi.rs:ErrorOtorisasi::Display::fmt
+BACA:crates/ata-core/src/ui/mod.rs:MesinKasir::jam
+BACA:crates/ata-core/src/ui/mod.rs:MesinKasir::pengguna_login
 BACA:crates/ata-core/src/validasi_form_barang.rs:validasi_satuan_tambahan
+PENERBIT-TIKET:crates/ata-core/src/otorisasi.rs:terbitkan_tiket_tambah_barang
 TULIS:crates/ata-core/src/db.rs:Database::conn
 TULIS:crates/ata-core/src/db.rs:Database::conn_mut
 TULIS:crates/ata-core/src/ui/mod.rs:MesinKasir::dengan_db

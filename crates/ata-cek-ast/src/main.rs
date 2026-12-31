@@ -180,6 +180,36 @@ fn punya_param_tiket(sig: &syn::Signature) -> bool {
     })
 }
 
+const BERKAS_OTORISASI: &str = "crates/ata-core/src/otorisasi.rs";
+
+fn kembali_result_tiket(sig: &syn::Signature) -> bool {
+    let syn::ReturnType::Type(_, ty) = &sig.output else {
+        return false;
+    };
+    let Type::Path(tp) = ty.as_ref() else {
+        return false;
+    };
+    let Some(seg) = tp.path.segments.last() else {
+        return false;
+    };
+    if seg.ident != "Result" {
+        return false;
+    }
+    let syn::PathArguments::AngleBracketed(args) = &seg.arguments else {
+        return false;
+    };
+    let Some(syn::GenericArgument::Type(ok_ty)) = args.args.first() else {
+        return false;
+    };
+    let Type::Path(ok_tp) = ok_ty else {
+        return false;
+    };
+    let Some(ok_seg) = ok_tp.path.segments.last() else {
+        return false;
+    };
+    ok_seg.ident == "TiketAksi" && matches!(ok_seg.arguments, syn::PathArguments::AngleBracketed(_))
+}
+
 fn adalah_sql_tulis(s: &str) -> bool {
     let up = s.to_ascii_uppercase();
     [
@@ -277,6 +307,7 @@ struct ItemCore {
     nama_kunci: String,
     nama_fn: String,
     ada_tiket: bool,
+    kembali_result_tiket: bool,
     jenis: JenisCore,
 }
 
@@ -327,6 +358,7 @@ impl VisitorCore {
             nama_kunci,
             nama_fn,
             ada_tiket: punya_param_tiket(sig),
+            kembali_result_tiket: kembali_result_tiket(sig),
             jenis: JenisCore::Fn,
         });
     }
@@ -417,6 +449,7 @@ impl<'ast> Visit<'ast> for VisitorCore {
                     nama_kunci: j.clone(),
                     nama_fn: j,
                     ada_tiket: false,
+                    kembali_result_tiket: false,
                     jenis: JenisCore::Reexport,
                 });
             }
@@ -437,6 +470,7 @@ impl<'ast> Visit<'ast> for VisitorCore {
             nama_kunci: nama.clone(),
             nama_fn: nama,
             ada_tiket: false,
+            kembali_result_tiket: false,
             jenis: JenisCore::Makro,
         });
     }
@@ -588,14 +622,42 @@ fn jalankan_core(
     let daftar = baca_daftar(file_izin)?;
     let daftar_utang = baca_daftar(file_utang)?;
     let mut pelanggaran = Vec::new();
+    for entry in &daftar {
+        if let Some(sisa) = entry.strip_prefix("PENERBIT-TIKET:")
+            && !sisa.starts_with(&format!("{BERKAS_OTORISASI}:"))
+        {
+            pelanggaran.push(format!(
+                "PENERBIT-TIKET-BERKAS-SALAH:{sisa} (PENERBIT-TIKET hanya boleh di {BERKAS_OTORISASI})"
+            ));
+        }
+    }
     for item in semua {
         match item.jenis {
             JenisCore::Fn => {
                 let k_baca = format!("BACA:{}:{}", item.rel, item.nama_kunci);
                 let k_tulis = format!("TULIS:{}:{}", item.rel, item.nama_kunci);
+                let k_penerbit = format!("PENERBIT-TIKET:{}:{}", item.rel, item.nama_kunci);
                 let ada_baca = daftar.contains(&k_baca);
                 let ada_tulis = daftar.contains(&k_tulis);
-                if !ada_baca && !ada_tulis {
+                let ada_penerbit = daftar.contains(&k_penerbit);
+                if ada_penerbit {
+                    if item.rel != BERKAS_OTORISASI {
+                        pelanggaran.push(format!(
+                            "PENERBIT-TIKET-BERKAS-SALAH:{}:{} (hanya boleh di {BERKAS_OTORISASI})",
+                            item.rel, item.nama_kunci
+                        ));
+                    } else if !item.kembali_result_tiket {
+                        pelanggaran.push(format!(
+                            "PENERBIT-TIKET-HASIL-SALAH:{}:{} (wajib mengembalikan Result<TiketAksi<...>, ...>)",
+                            item.rel, item.nama_kunci
+                        ));
+                    } else if !tes_names.iter().any(|t| t.contains(&item.nama_fn)) {
+                        pelanggaran.push(format!(
+                            "PENERBIT-TIKET-TANPA-TES:{}:{} (wajib ada #[test] menyebut '{}')",
+                            item.rel, item.nama_kunci, item.nama_fn
+                        ));
+                    }
+                } else if !ada_baca && !ada_tulis {
                     pelanggaran.push(format!(
                         "CORE-BELUM-TERDAFTAR:{}:{} (wajib didaftarkan sebagai BACA atau TULIS)",
                         item.rel, item.nama_kunci
@@ -1051,4 +1113,208 @@ fn jalankan_crates(root_repo: &Path, file_conf: &Path) -> Result<(), String> {
         izin.len()
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn buat_dir_uji(nama: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ata-cek-ast-{nama}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("crates/ata-core/src")).unwrap();
+        fs::create_dir_all(dir.join("crates/ata-core/tests")).unwrap();
+        dir
+    }
+
+    fn jalankan_core_rel(dir: &Path, isi_izin: &str, isi_utang: &str) -> Result<(), String> {
+        let izin = dir.join("izin.txt");
+        let utang = dir.join("utang.txt");
+        fs::write(&izin, isi_izin).unwrap();
+        fs::write(&utang, isi_utang).unwrap();
+
+        let dir_src = dir.join("crates/ata-core/src");
+        let dir_tests = dir.join("crates/ata-core/tests");
+        let mut files = Vec::new();
+        kumpulkan_rs(&dir_src, &mut files)?;
+        let mut tes_names = BTreeSet::new();
+        kumpulkan_nama_tes(&dir_tests, &mut tes_names)?;
+
+        let mut semua = Vec::new();
+        let mut direct_writers = BTreeSet::new();
+        let mut call_graph: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let prefix = dir.to_string_lossy().replace('\\', "/");
+
+        for p in files {
+            let isi = fs::read_to_string(&p).unwrap();
+            let ast = syn::parse_file(&isi).unwrap();
+            let rel = normalkan_rel(&p)
+                .trim_start_matches(&prefix)
+                .trim_start_matches('/')
+                .to_owned();
+            let mut v = VisitorCore {
+                rel,
+                dalam_cfg_test: false,
+                impl_self: None,
+                impl_trait: None,
+                dalam_pub_trait: false,
+                items: Vec::new(),
+                tes_names: BTreeSet::new(),
+                direct_writers: BTreeSet::new(),
+                call_graph: BTreeMap::new(),
+            };
+            v.visit_file(&ast);
+            tes_names.extend(v.tes_names);
+            direct_writers.extend(v.direct_writers);
+            for (k, vs) in v.call_graph {
+                call_graph.entry(k).or_default().extend(vs);
+            }
+            semua.extend(v.items);
+        }
+        let penulis_db = hitung_penulis_transitif(&direct_writers, &call_graph);
+        let daftar = baca_daftar(&izin)?;
+        let daftar_utang = baca_daftar(&utang)?;
+        let mut pelanggaran = Vec::new();
+
+        for entry in &daftar {
+            if let Some(sisa) = entry.strip_prefix("PENERBIT-TIKET:")
+                && !sisa.starts_with(&format!("{BERKAS_OTORISASI}:"))
+            {
+                pelanggaran.push(format!("PENERBIT-TIKET-BERKAS-SALAH:{sisa}"));
+            }
+        }
+        for item in semua {
+            if item.jenis == JenisCore::Fn {
+                let k_baca = format!("BACA:{}:{}", item.rel, item.nama_kunci);
+                let k_tulis = format!("TULIS:{}:{}", item.rel, item.nama_kunci);
+                let k_penerbit = format!("PENERBIT-TIKET:{}:{}", item.rel, item.nama_kunci);
+                if daftar.contains(&k_penerbit) {
+                    if item.rel != BERKAS_OTORISASI {
+                        pelanggaran.push(format!(
+                            "PENERBIT-TIKET-BERKAS-SALAH:{}:{}",
+                            item.rel, item.nama_kunci
+                        ));
+                    } else if !item.kembali_result_tiket {
+                        pelanggaran.push(format!(
+                            "PENERBIT-TIKET-HASIL-SALAH:{}:{}",
+                            item.rel, item.nama_kunci
+                        ));
+                    } else if !tes_names.iter().any(|t| t.contains(&item.nama_fn)) {
+                        pelanggaran.push(format!(
+                            "PENERBIT-TIKET-TANPA-TES:{}:{}",
+                            item.rel, item.nama_kunci
+                        ));
+                    }
+                } else if !daftar.contains(&k_baca) && !daftar.contains(&k_tulis) {
+                    pelanggaran.push(format!(
+                        "CORE-BELUM-TERDAFTAR:{}:{}",
+                        item.rel, item.nama_kunci
+                    ));
+                } else if daftar.contains(&k_baca) && penulis_db.contains(&item.nama_fn) {
+                    pelanggaran.push(format!(
+                        "CORE-BACA-MENULIS-DB:{}:{}",
+                        item.rel, item.nama_kunci
+                    ));
+                } else if daftar.contains(&k_tulis)
+                    && !item.ada_tiket
+                    && !daftar_utang
+                        .contains(&format!("UTANG-TIKET:{}:{}", item.rel, item.nama_kunci))
+                {
+                    pelanggaran.push(format!(
+                        "CORE-TULIS-TANPA-TIKET:{}:{}",
+                        item.rel, item.nama_kunci
+                    ));
+                }
+            }
+        }
+        if pelanggaran.is_empty() {
+            Ok(())
+        } else {
+            Err(pelanggaran.join("\n"))
+        }
+    }
+
+    #[test]
+    fn penerbit_tiket_di_berkas_lain_ditolak() {
+        let dir = buat_dir_uji("berkas-lain");
+        fs::write(
+            dir.join("crates/ata-core/src/jahat.rs"),
+            "pub fn terbitkan_palsu() -> Result<TiketAksi<TambahBarang>, ()> { todo!() }\n#[cfg(test)] mod tests { #[test] fn uji_terbitkan_palsu() {} }\n",
+        )
+        .unwrap();
+        let err = jalankan_core_rel(
+            &dir,
+            "PENERBIT-TIKET:crates/ata-core/src/jahat.rs:terbitkan_palsu\n",
+            "",
+        )
+        .unwrap_err();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(err.contains("PENERBIT-TIKET-BERKAS-SALAH"), "err={err}");
+    }
+
+    #[test]
+    fn penerbit_tiket_hasil_bukan_tiket_aksi_ditolak() {
+        let dir = buat_dir_uji("hasil-salah");
+        fs::write(
+            dir.join("crates/ata-core/src/otorisasi.rs"),
+            "pub fn terbitkan_aneh() -> Result<String, ()> { todo!() }\n#[cfg(test)] mod tests { #[test] fn uji_terbitkan_aneh() {} }\n",
+        )
+        .unwrap();
+        let err = jalankan_core_rel(
+            &dir,
+            "PENERBIT-TIKET:crates/ata-core/src/otorisasi.rs:terbitkan_aneh\n",
+            "",
+        )
+        .unwrap_err();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(err.contains("PENERBIT-TIKET-HASIL-SALAH"), "err={err}");
+    }
+
+    #[test]
+    fn penerbit_tiket_tanpa_tes_ditolak() {
+        let dir = buat_dir_uji("tanpa-tes");
+        fs::write(
+            dir.join("crates/ata-core/src/otorisasi.rs"),
+            "pub fn terbitkan_sah() -> Result<TiketAksi<TambahBarang>, ()> { todo!() }\n",
+        )
+        .unwrap();
+        let err = jalankan_core_rel(
+            &dir,
+            "PENERBIT-TIKET:crates/ata-core/src/otorisasi.rs:terbitkan_sah\n",
+            "",
+        )
+        .unwrap_err();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(err.contains("PENERBIT-TIKET-TANPA-TES"), "err={err}");
+    }
+
+    #[test]
+    fn penerbit_tiket_di_otorisasi_dengan_result_tiket_aksi_lulus() {
+        let dir = buat_dir_uji("sah");
+        fs::write(
+            dir.join("crates/ata-core/src/otorisasi.rs"),
+            "pub fn terbitkan_sah() -> Result<TiketAksi<TambahBarang>, ()> { todo!() }\n#[cfg(test)] mod tests { #[test] fn uji_terbitkan_sah() {} }\n",
+        )
+        .unwrap();
+        let res = jalankan_core_rel(
+            &dir,
+            "PENERBIT-TIKET:crates/ata-core/src/otorisasi.rs:terbitkan_sah\n",
+            "",
+        );
+        let _ = fs::remove_dir_all(&dir);
+        assert!(res.is_ok(), "hasil={res:?}");
+    }
+
+    #[test]
+    fn penerbit_tiket_tidak_terdaftar_ditolak() {
+        let dir = buat_dir_uji("tidak-terdaftar");
+        fs::write(
+            dir.join("crates/ata-core/src/otorisasi.rs"),
+            "pub fn terbitkan_liar() -> Result<TiketAksi<TambahBarang>, ()> { todo!() }\n#[cfg(test)] mod tests { #[test] fn uji_terbitkan_liar() {} }\n",
+        )
+        .unwrap();
+        let err = jalankan_core_rel(&dir, "", "").unwrap_err();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(err.contains("CORE-BELUM-TERDAFTAR"), "err={err}");
+    }
 }
