@@ -1,8 +1,6 @@
 package id.ata.kasir
 
 import java.security.SecureRandom
-import java.time.LocalDate
-import java.time.ZoneId
 import uniffi.ata_ffi.FfiPembuatId
 import uniffi.ata_ffi.FfiSumberJam
 
@@ -78,11 +76,7 @@ class PembuatUuidV7(
 class SumberJamAndroid : FfiSumberJam {
     override fun sekarangMs(): Long = System.currentTimeMillis()
 
-    override fun tanggalBisnis(): UInt {
-        val hari = LocalDate.now(ZoneId.systemDefault())
-        val nilai = hari.year * 10_000 + hari.monthValue * 100 + hari.dayOfMonth
-        return nilai.toUInt()
-    }
+    override fun tanggalBisnis(): UInt = uniffi.ata_ffi.tanggalBisnisWibFfi(sekarangMs())
 }
 
 /**

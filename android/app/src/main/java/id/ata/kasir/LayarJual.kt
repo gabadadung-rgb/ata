@@ -702,7 +702,7 @@ internal fun ChipBarangCepat(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(
-            text = namaBarang.substringBefore(" ("),
+            text = namaBarang,
             color = AtaColors.Ink,
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,

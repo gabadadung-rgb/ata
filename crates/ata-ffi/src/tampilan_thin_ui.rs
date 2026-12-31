@@ -38,6 +38,12 @@ pub fn format_qty_milli_ffi(qty_milli: i64) -> String {
     format_qty_milli(qty_milli)
 }
 
+/// Menghitung tanggal bisnis `YYYYMMDD` zona waktu WIB (UTC+7) di `ata-core`.
+#[uniffi::export]
+pub fn tanggal_bisnis_wib_ffi(epoch_ms: i64) -> u32 {
+    ata_core::tanggal::tanggal_bisnis_wib_dari_ms(epoch_ms)
+}
+
 /// Satuan tambahan yang dikirim dari layar untuk divalidasi ulang saat simpan.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiSatuanTambahanFormInput {

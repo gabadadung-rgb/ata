@@ -373,11 +373,15 @@ pub(super) fn jalankan_aksi(
             dalam.active_cart_id = None;
             dalam.last_price_changes.clear();
             dalam.last_payment = None;
+            let selisih = super::tipe::ringkasan_selisih_kas(hasil.difference);
             dalam.last_close = Some(LastCloseView {
                 session_id: hasil.session_id,
                 expected_cash: hasil.expected_cash,
                 counted_cash: hasil.counted_cash,
                 difference: hasil.difference,
+                difference_status: selisih.status,
+                difference_label: selisih.label,
+                difference_text: selisih.teks,
                 deposited_cash: hasil.deposited_cash,
             });
             if terbatas {

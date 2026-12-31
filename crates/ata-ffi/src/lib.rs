@@ -17,8 +17,8 @@ use ata_core::sesi::Peran;
 use ata_core::ui::{
     Action, AlertCode, AlertItem, AlertLevel, CartLineView, CartView, CashierView, HeldCartSummary,
     LastCloseView, MesinKasir, PaymentView, PembuatId, PrintJobView, ReceiptLineView, Screen,
-    SearchItemView, SearchView, SessionView, StatusCetak, SumberJam, SyncView, UiError,
-    UiErrorCode, UserSummary, ViewState,
+    SearchItemView, SearchView, SessionView, StatusCetak, StatusSelisihKas, SumberJam, SyncView,
+    UiError, UiErrorCode, UserSummary, ViewState,
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -354,6 +354,14 @@ pub struct FfiSessionView {
     pub expected_cash: i64,
 }
 
+/// Klasifikasi selisih kas fisik terhadap kas seharusnya saat tutup kasir.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiStatusSelisihKas {
+    Pas,
+    Lebih,
+    Kurang,
+}
+
 /// Ringkasan hasil tutup kasir terakhir (seluruh nilai dihitung oleh `ata-core`).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiLastCloseView {
@@ -361,6 +369,9 @@ pub struct FfiLastCloseView {
     pub expected_cash: i64,
     pub counted_cash: i64,
     pub difference: i64,
+    pub difference_status: FfiStatusSelisihKas,
+    pub difference_label: String,
+    pub difference_text: String,
     pub deposited_cash: i64,
 }
 
@@ -816,11 +827,19 @@ fn peta_session(s: SessionView) -> FfiSessionView {
 }
 
 fn peta_last_close(c: LastCloseView) -> FfiLastCloseView {
+    let difference_status = match c.difference_status {
+        StatusSelisihKas::Pas => FfiStatusSelisihKas::Pas,
+        StatusSelisihKas::Lebih => FfiStatusSelisihKas::Lebih,
+        StatusSelisihKas::Kurang => FfiStatusSelisihKas::Kurang,
+    };
     FfiLastCloseView {
         session_id: c.session_id.to_vec(),
         expected_cash: c.expected_cash,
         counted_cash: c.counted_cash,
         difference: c.difference,
+        difference_status,
+        difference_label: c.difference_label,
+        difference_text: c.difference_text,
         deposited_cash: c.deposited_cash,
     }
 }

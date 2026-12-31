@@ -162,6 +162,63 @@ pub struct SessionView {
     pub expected_cash: i64,
 }
 
+/// Klasifikasi selisih kas fisik terhadap kas seharusnya saat tutup kasir.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusSelisihKas {
+    Pas,
+    Lebih,
+    Kurang,
+}
+
+/// Ringkasan selisih kas siap tampil untuk UI tipis.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RingkasanSelisihKas {
+    pub status: StatusSelisihKas,
+    pub label: String,
+    pub teks: String,
+}
+
+/// Format bilangan bulat tak bertanda dengan pemisah ribuan titik (`2000` -> `"2.000"`).
+fn format_ribuan_u64(nilai: u64) -> String {
+    let s = nilai.to_string();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    let bytes = s.as_bytes();
+    for (i, b) in bytes.iter().enumerate() {
+        if i > 0 && (bytes.len() - i).is_multiple_of(3) {
+            out.push('.');
+        }
+        out.push(*b as char);
+    }
+    out
+}
+
+/// Menghitung status, label (`Pas`/`Lebih`/`Kurang`), dan teks rupiah selisih kas.
+/// Aman untuk nilai ekstrem seperti `i64::MIN` karena memakai `unsigned_abs()`.
+#[must_use]
+pub fn ringkasan_selisih_kas(difference: i64) -> RingkasanSelisihKas {
+    if difference == 0 {
+        RingkasanSelisihKas {
+            status: StatusSelisihKas::Pas,
+            label: "Pas".to_owned(),
+            teks: "Rp 0".to_owned(),
+        }
+    } else if difference > 0 {
+        let nominal = format_ribuan_u64(difference.unsigned_abs());
+        RingkasanSelisihKas {
+            status: StatusSelisihKas::Lebih,
+            label: "Lebih".to_owned(),
+            teks: format!("+Rp {nominal}"),
+        }
+    } else {
+        let nominal = format_ribuan_u64(difference.unsigned_abs());
+        RingkasanSelisihKas {
+            status: StatusSelisihKas::Kurang,
+            label: "Kurang".to_owned(),
+            teks: format!("-Rp {nominal}"),
+        }
+    }
+}
+
 /// Ringkasan hasil tutup kasir terakhir agar UI dapat menampilkan laporan singkat.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LastCloseView {
@@ -169,6 +226,9 @@ pub struct LastCloseView {
     pub expected_cash: i64,
     pub counted_cash: i64,
     pub difference: i64,
+    pub difference_status: StatusSelisihKas,
+    pub difference_label: String,
+    pub difference_text: String,
     pub deposited_cash: i64,
 }
 
@@ -342,4 +402,32 @@ pub enum PemicuUnduh {
     Otomatis,
     /// Pemicu saat aplikasi dibuka kembali ke depan (boleh melewati jeda backoff).
     AplikasiDibuka,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{StatusSelisihKas, ringkasan_selisih_kas};
+
+    #[test]
+    fn ringkasan_selisih_kas_pas_lebih_kurang_dan_ekstrem() {
+        let pas = ringkasan_selisih_kas(0);
+        assert_eq!(pas.status, StatusSelisihKas::Pas);
+        assert_eq!(pas.label, "Pas");
+        assert_eq!(pas.teks, "Rp 0");
+
+        let lebih = ringkasan_selisih_kas(2_000);
+        assert_eq!(lebih.status, StatusSelisihKas::Lebih);
+        assert_eq!(lebih.label, "Lebih");
+        assert_eq!(lebih.teks, "+Rp 2.000");
+
+        let kurang = ringkasan_selisih_kas(-3_000);
+        assert_eq!(kurang.status, StatusSelisihKas::Kurang);
+        assert_eq!(kurang.label, "Kurang");
+        assert_eq!(kurang.teks, "-Rp 3.000");
+
+        let min = ringkasan_selisih_kas(i64::MIN);
+        assert_eq!(min.status, StatusSelisihKas::Kurang);
+        assert_eq!(min.label, "Kurang");
+        assert_eq!(min.teks, "-Rp 9.223.372.036.854.775.808");
+    }
 }

@@ -51,16 +51,24 @@ wajib_gagal "03_sqlite" "THIN-UI-03" "LayarUji.kt" 'import android.database.sqli
 wajib_gagal "04_jaringan" "THIN-UI-04" "LayarUji.kt" 'import java.net.HttpURLConnection'
 wajib_gagal "05_json" "THIN-UI-05" "LayarUji.kt" 'val obj = JSONObject(raw)'
 wajib_gagal "06_take" "THIN-UI-06" "LayarUji.kt" 'Text(text = item.name.take(14))'
+wajib_gagal "06_substring_before" "THIN-UI-06" "LayarUji.kt" 'Text(text = namaBarang.substringBefore(" ("))'
+wajib_gagal "06_substring_after" "THIN-UI-06" "LayarUji.kt" 'Text(text = item.name.substringAfter(" "))'
 wajib_gagal "07_role" "THIN-UI-07" "LayarUji.kt" 'if (user.role == "owner") tampilkan()'
+wajib_gagal "08_tanggal_bisnis_rumus" "THIN-UI-08" "LayarUji.kt" 'val nilai = hari.year * 10_000 + hari.monthValue * 100 + hari.dayOfMonth'
+wajib_gagal "08_local_date_now" "THIN-UI-08" "LayarUji.kt" 'val tgl = LocalDate.now(ZoneId.of("Asia/Jakarta"))'
+wajib_gagal "09_math_abs" "THIN-UI-09" "LayarUji.kt" 'import kotlin.math.abs'
+wajib_gagal "09_selisih_banding" "THIN-UI-09" "LayarUji.kt" 'if (selisih > 0L) "Lebih"'
 
 # 2) Uji positif: Kotlin tipis murni + file jaringan yang diizinkan + lambda -> wajib lolos.
 SUB_OK="${TMP_DIR}/kasus_ok"
 mkdir -p "$SUB_OK"
 cat > "${SUB_OK}/LayarBersih.kt" << 'EOF'
 // Hanya merender state dari Rust dan mengirim kejadian mentah.
-fun LayarBersih(nama: String, onKirim: (Long?) -> Unit) {
+fun LayarBersih(namaBarang: String, onKirim: (Long?) -> Unit) {
     val cb = { nominalRp: Long? -> onKirim(nominalRp) }
-    println(nama)
+    val catatan = "Pastikan Gula Pasir tampil utuh."
+    println(namaBarang)
+    println(catatan)
     cb(null)
 }
 EOF

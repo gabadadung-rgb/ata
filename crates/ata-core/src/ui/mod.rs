@@ -23,8 +23,9 @@ pub use error::{
 pub use tipe::{
     Action, AlertCode, AlertItem, AlertLevel, CartLineView, CartView, CashierView,
     HasilCariBarcode, HeldCartSummary, LastCloseView, PaymentView, PemicuUnduh, PriceChangeView,
-    PrintJobView, ReceiptLineView, Screen, SearchItemView, SearchView, SessionView, StatusCetak,
-    SyncView, UserSummary, ViewState,
+    PrintJobView, ReceiptLineView, RingkasanSelisihKas, Screen, SearchItemView, SearchView,
+    SessionView, StatusCetak, StatusSelisihKas, SyncView, UserSummary, ViewState,
+    ringkasan_selisih_kas,
 };
 
 use std::path::Path;
