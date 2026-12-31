@@ -69,6 +69,7 @@ pub struct FfiBarangDenganSatuanView {
     pub name: String,
     pub active: bool,
     pub ownership_kind: String,
+    pub is_titipan: bool,
     pub primary_location: String,
     pub backup_location: String,
     pub track_expiry: bool,
@@ -292,12 +293,14 @@ impl FfiMesinKasir {
                             Err(e) => return Ok(Err(err_db(e))),
                         }
                     }
+                    let is_titipan = ata_core::ui::apakah_barang_titipan(&ownership_kind);
                     hasil.push(FfiBarangDenganSatuanView {
                         product_id: pid,
                         sku,
                         name,
                         active: active != 0,
                         ownership_kind,
+                        is_titipan,
                         primary_location,
                         backup_location,
                         track_expiry: track_expiry != 0,
@@ -305,6 +308,7 @@ impl FfiMesinKasir {
                         units,
                     });
                 }
+                ata_core::ui::urutkan_barang_punya_satuan_dulu(&mut hasil, |b| !b.units.is_empty());
                 Ok(Ok(hasil))
             })
             .map_err(peta_error)?

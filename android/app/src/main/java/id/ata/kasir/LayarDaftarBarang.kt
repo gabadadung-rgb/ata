@@ -114,9 +114,8 @@ fun LayarDaftarBarang(
                 )
             }
         } else {
-            // Tampilkan barang yang memiliki satuan terlebih dahulu agar mudah langsung dijual.
-            val terurut = daftar.sortedByDescending { it.units.isNotEmpty() }
-            for (item in terurut) {
+            // Urutan barang bersatuan terlebih dahulu sudah disusun di ata-core.
+            for (item in daftar) {
                 KartuBarangTersimpan(item = item, onJual = { onJualBarang(item) })
             }
         }
@@ -148,7 +147,7 @@ private fun KartuBarangTersimpan(
                 val infoRak = buildList {
                     add("Kode: ${item.sku}")
                     if (item.primaryLocation.isNotBlank()) add("Rak: ${item.primaryLocation}")
-                    if (item.ownershipKind == "titipan") add("Titipan")
+                    if (item.isTitipan) add("Titipan")
                 }.joinToString(" · ")
                 Text(text = infoRak, color = AtaColors.Muted, fontSize = 12.sp)
             }
@@ -189,7 +188,7 @@ internal fun FfiBarangDenganSatuanView.keBarangLatihan(): BarangLatihan = Barang
     kode = sku,
     rakUtama = primaryLocation,
     rakCadangan = backupLocation,
-    barangTitipan = ownershipKind == "titipan",
+    barangTitipan = isTitipan,
     pantauKedaluwarsa = trackExpiry,
     pengingatHari = expiryAlertDays,
     satuanList = units.map { u ->

@@ -41,6 +41,18 @@ enum class ModeJualSatuan {
     NOMINAL,
 }
 
+internal fun ModeJualSatuan.keFfi(): uniffi.ata_ffi.FfiModeJualSatuan = when (this) {
+    ModeJualSatuan.UTUH -> uniffi.ata_ffi.FfiModeJualSatuan.UTUH
+    ModeJualSatuan.BERAT -> uniffi.ata_ffi.FfiModeJualSatuan.BERAT
+    ModeJualSatuan.NOMINAL -> uniffi.ata_ffi.FfiModeJualSatuan.NOMINAL
+}
+
+internal fun uniffi.ata_ffi.FfiModeJualSatuan.keUi(): ModeJualSatuan = when (this) {
+    uniffi.ata_ffi.FfiModeJualSatuan.UTUH -> ModeJualSatuan.UTUH
+    uniffi.ata_ffi.FfiModeJualSatuan.BERAT -> ModeJualSatuan.BERAT
+    uniffi.ata_ffi.FfiModeJualSatuan.NOMINAL -> ModeJualSatuan.NOMINAL
+}
+
 /**
  * Layar Jual per Biji / Berat / Nominal (PR-2.1, bahasa awam).
  *
@@ -62,7 +74,7 @@ fun LayarJualSatuan(
         SatuanLatihan(nama = "Kg", isiDasar = 1L, hargaJualRp = 18_000L, adalahDasar = true, bolehPecahan = true)
     }
     var mode by remember {
-        mutableStateOf(if (satuan.bolehPecahan) modeAwal else ModeJualSatuan.UTUH)
+        mutableStateOf(uniffi.ata_ffi.modeJualYangDiizinkanFfi(modeAwal.keFfi(), satuan.bolehPecahan).keUi())
     }
     var jumlahUtuh by remember { mutableStateOf("2") }
     var beratGram by remember { mutableStateOf("1500") }
@@ -152,7 +164,7 @@ fun LayarJualSatuan(
                     OutlinedButton(
                         onClick = {
                             indeksSatuan = idx
-                            if (!s.bolehPecahan) mode = ModeJualSatuan.UTUH
+                            mode = uniffi.ata_ffi.modeJualYangDiizinkanFfi(mode.keFfi(), s.bolehPecahan).keUi()
                         },
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(

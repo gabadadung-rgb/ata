@@ -234,6 +234,33 @@ fn hasil_gagal(teks_jumlah: &str, pesan: impl Into<String>) -> HasilPratinjauSat
     }
 }
 
+/// Mode penjualan satuan yang dipilih kasir (enum, bukan teks bebas).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModeJualSatuan {
+    /// Jual per satuan utuh (biji, bungkus, dus, atau satuan dasar).
+    Utuh,
+    /// Jual berdasarkan berat dalam gram.
+    Berat,
+    /// Jual berdasarkan nominal rupiah yang dikunci.
+    Nominal,
+}
+
+/// Menentukan mode jual efektif berdasarkan apakah satuan mengizinkan pecahan.
+///
+/// Sama persis dengan aturan `if (satuan.bolehPecahan) modeAwal else ModeJualSatuan.UTUH`
+/// di `LayarJualSatuan.kt` pada `main`.
+#[must_use]
+pub const fn mode_jual_yang_diizinkan(
+    mode_diminta: ModeJualSatuan,
+    boleh_pecahan: bool,
+) -> ModeJualSatuan {
+    if boleh_pecahan {
+        mode_diminta
+    } else {
+        ModeJualSatuan::Utuh
+    }
+}
+
 /// Menghitung pratinjau jual satuan dengan membaca harga, isi, dan `allow_fraction`
 /// langsung dari database serta memakai `hitung_baris_jual_satuan` yang sama persis
 /// dengan saat menyimpan ke keranjang.
@@ -241,7 +268,7 @@ pub fn pratinjau_jual_satuan_db(
     db: &Database,
     product_id: &[u8; PANJANG_ID],
     unit_id: &[u8; PANJANG_ID],
-    mode: &str,
+    mode: ModeJualSatuan,
     teks_input: &str,
     sekarang_ms: i64,
 ) -> Result<HasilPratinjauSatuan, ErrorPenjualan> {
@@ -264,7 +291,7 @@ pub fn pratinjau_jual_satuan_db(
     }
 
     match mode {
-        "UTUH" => {
+        ModeJualSatuan::Utuh => {
             let Some(qty_milli) = angka.checked_mul(SKALA_MILLI) else {
                 return Ok(hasil_gagal("-", "Jumlah terlalu besar."));
             };
@@ -289,7 +316,7 @@ pub fn pratinjau_jual_satuan_db(
                 Err(e) => Ok(hasil_gagal("-", e.to_string())),
             }
         }
-        "BERAT" => match hitung_baris_jual_satuan(&satuan, Some(angka), None) {
+        ModeJualSatuan::Berat => match hitung_baris_jual_satuan(&satuan, Some(angka), None) {
             Ok((qty_milli, _, line_total)) => Ok(HasilPratinjauSatuan {
                 teks_jumlah: format!("{} gram", format_ribuan_id(qty_milli)),
                 total_rp: line_total,
@@ -308,7 +335,7 @@ pub fn pratinjau_jual_satuan_db(
             )),
             Err(e) => Ok(hasil_gagal("-", e.to_string())),
         },
-        "NOMINAL" => match hitung_baris_jual_satuan(&satuan, None, Some(angka)) {
+        ModeJualSatuan::Nominal => match hitung_baris_jual_satuan(&satuan, None, Some(angka)) {
             Ok((qty_milli, _, line_total)) => Ok(HasilPratinjauSatuan {
                 teks_jumlah: format!("{} gram", format_ribuan_id(qty_milli)),
                 total_rp: line_total,
@@ -333,7 +360,6 @@ pub fn pratinjau_jual_satuan_db(
             )),
             Err(e) => Ok(hasil_gagal("-", e.to_string())),
         },
-        _ => Ok(hasil_gagal("-", "Mode jual tidak dikenali.")),
     }
 }
 
@@ -394,5 +420,38 @@ pub fn ubah_qty_baris_stepper_db(
                 expected_revision,
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ModeJualSatuan, mode_jual_yang_diizinkan};
+
+    #[test]
+    fn mode_jual_yang_diizinkan_enam_kombinasi() {
+        assert_eq!(
+            mode_jual_yang_diizinkan(ModeJualSatuan::Utuh, true),
+            ModeJualSatuan::Utuh
+        );
+        assert_eq!(
+            mode_jual_yang_diizinkan(ModeJualSatuan::Berat, true),
+            ModeJualSatuan::Berat
+        );
+        assert_eq!(
+            mode_jual_yang_diizinkan(ModeJualSatuan::Nominal, true),
+            ModeJualSatuan::Nominal
+        );
+        assert_eq!(
+            mode_jual_yang_diizinkan(ModeJualSatuan::Utuh, false),
+            ModeJualSatuan::Utuh
+        );
+        assert_eq!(
+            mode_jual_yang_diizinkan(ModeJualSatuan::Berat, false),
+            ModeJualSatuan::Utuh
+        );
+        assert_eq!(
+            mode_jual_yang_diizinkan(ModeJualSatuan::Nominal, false),
+            ModeJualSatuan::Utuh
+        );
     }
 }

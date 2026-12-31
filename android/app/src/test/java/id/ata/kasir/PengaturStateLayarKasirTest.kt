@@ -131,6 +131,7 @@ class PengaturStateLayarKasirTest {
         val hasil = PengaturStateLayarKasir.siapkanDataTokoAtauSiap(
             viewState = viewStateSudahSiap,
             pesanPeringatan = "peringatan opsional",
+            cekKeluarMenyiapkan = { it },
         )
         assertTrue("Jika initialSyncDone == true wajib langsung ke Siap", hasil is UiKasirState.Siap)
 
@@ -142,6 +143,7 @@ class PengaturStateLayarKasirTest {
         val hasilBelum = PengaturStateLayarKasir.siapkanDataTokoAtauSiap(
             viewState = viewStateBelumSiap,
             pesanPeringatan = null,
+            cekKeluarMenyiapkan = { it },
         )
         assertTrue(hasilBelum is UiKasirState.MenyiapkanDataToko)
 
@@ -149,6 +151,7 @@ class PengaturStateLayarKasirTest {
         val sesudahCallback = PengaturStateLayarKasir.saatStateMesinBerubah(
             sekarang = hasilBelum,
             viewState = viewStateSudahSiap,
+            cekKeluarMenyiapkan = { it },
         )
         assertTrue(sesudahCallback is UiKasirState.Siap)
     }
@@ -328,6 +331,9 @@ class PengaturStateLayarKasirTest {
                 PengaturStateLayarKasir.tombolKembaliHpKePilihanAwal(
                     screen = layarUtama,
                     bolehKembaliKePilihanAwal = setelahBukaUlang,
+                    cekTombolKembali = { layar, boleh ->
+                        boleh && (layar == FfiScreen.MASUK || layar == FfiScreen.BUKA_KASIR || layar == FfiScreen.JUAL)
+                    },
                 ),
             )
         }
