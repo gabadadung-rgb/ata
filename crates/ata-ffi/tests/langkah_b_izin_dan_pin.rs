@@ -51,10 +51,14 @@ fn kode_err(err: FfiUiError) -> FfiUiErrorCode {
     }
 }
 
-fn siapkan_mesin_dan_db(jalur: &std::path::Path, jam: Arc<JamUji>) -> Arc<FfiMesinKasir> {
+fn siapkan_mesin_dan_db(
+    jalur: &std::path::Path,
+    jam: Arc<JamUji>,
+) -> Result<Arc<FfiMesinKasir>, String> {
     let kunci = [0x61u8; 32];
     {
-        let db = buka_db(jalur, &KunciDb::dari_bytes(kunci)).expect("buka db");
+        let db =
+            buka_db(jalur, &KunciDb::dari_bytes(kunci)).map_err(|e| format!("buka db: {e}"))?;
         let c = db.conn();
         c.execute(
             "INSERT INTO device_state
@@ -62,26 +66,26 @@ fn siapkan_mesin_dan_db(jalur: &std::path::Path, jam: Arc<JamUji>) -> Arc<FfiMes
              VALUES (1, ?1, ?2, ?3, 'TK-B', 'KSR-B', 1, ?4, 1)",
             (&id(1)[..], &id(2)[..], &id(3)[..], &[0u8; 32][..]),
         )
-        .expect("device_state");
-        let hash = buat_hash_pin("123456").expect("hash pin");
+        .map_err(|e| format!("device_state: {e}"))?;
+        let hash = buat_hash_pin("123456").map_err(|e| format!("hash pin: {e}"))?;
         c.execute(
             "INSERT INTO app_user (user_id, name, role, pin_hash, active)
              VALUES (?1, 'Kasir B', 'cashier', ?2, 1)",
             (&id(10)[..], &hash),
         )
-        .expect("app_user");
+        .map_err(|e| format!("app_user: {e}"))?;
         c.execute(
             "INSERT INTO product (product_id, sku, name, active) VALUES (?1, 'BRG-1', 'Gula', 1)",
             [&id(20)[..]],
         )
-        .expect("product");
+        .map_err(|e| format!("product: {e}"))?;
         c.execute(
             "INSERT INTO product_unit
              (unit_id, product_id, unit_name, conversion_milli, sell_price_rp, is_base, active, allow_fraction)
              VALUES (?1, ?2, 'Kg', 1000, 18000, 1, 1, 1)",
             (&id(30)[..], &id(20)[..]),
         )
-        .expect("product_unit");
+        .map_err(|e| format!("product_unit: {e}"))?;
     }
 
     FfiMesinKasir::buka(
@@ -91,62 +95,60 @@ fn siapkan_mesin_dan_db(jalur: &std::path::Path, jam: Arc<JamUji>) -> Arc<FfiMes
         Arc::new(IdUji(AtomicU8::new(100))),
         1,
     )
-    .expect("buka mesin")
+    .map_err(|e| format!("buka mesin: {e:?}"))
 }
 
-fn pastikan_lima_metode_ditolak(mesin: &FfiMesinKasir, label: &str) {
-    assert_eq!(
-        kode_err(
-            mesin
-                .daftar_barang_dengan_satuan()
-                .expect_err("daftar wajib ditolak")
-        ),
-        FfiUiErrorCode::Unauthorized,
-        "{label}: daftar_barang_dengan_satuan"
-    );
-    assert_eq!(
-        kode_err(
-            mesin
-                .pratinjau_jual_satuan(id(20), id(30), FfiModeJualSatuan::Utuh, "1".to_owned())
-                .expect_err("pratinjau wajib ditolak")
-        ),
-        FfiUiErrorCode::Unauthorized,
-        "{label}: pratinjau_jual_satuan"
-    );
-    assert_eq!(
-        kode_err(
-            mesin
-                .buat_keranjang_satuan(id(40), id(41))
-                .expect_err("buat keranjang wajib ditolak")
-        ),
-        FfiUiErrorCode::Unauthorized,
-        "{label}: buat_keranjang_satuan"
-    );
-    assert_eq!(
-        kode_err(
-            mesin
-                .tambah_baris_jual_satuan(FfiTambahBarisSatuanInput {
-                    cart_id: id(40),
-                    expected_revision: 1,
-                    product_id: id(20),
-                    unit_id: id(30),
-                    qty_milli: Some(1_000),
-                    nominal_terkunci_rp: None,
-                })
-                .expect_err("tambah baris wajib ditolak")
-        ),
-        FfiUiErrorCode::Unauthorized,
-        "{label}: tambah_baris_jual_satuan"
-    );
-    assert_eq!(
-        kode_err(
-            mesin
-                .langkah_jumlah_baris(1, 1, true)
-                .expect_err("langkah jumlah wajib ditolak")
-        ),
-        FfiUiErrorCode::Unauthorized,
-        "{label}: langkah_jumlah_baris"
-    );
+fn pastikan_ditolak_unauthorized<T>(
+    hasil: Result<T, FfiUiError>,
+    label: &str,
+    nama_metode: &str,
+) -> Result<(), String> {
+    let Err(err) = hasil else {
+        return Err(format!("{label}: {nama_metode} seharusnya ditolak"));
+    };
+    let kode = kode_err(err);
+    if kode != FfiUiErrorCode::Unauthorized {
+        return Err(format!(
+            "{label}: {nama_metode} diharapkan Unauthorized, dapat {kode:?}"
+        ));
+    }
+    Ok(())
+}
+
+fn pastikan_lima_metode_ditolak(mesin: &FfiMesinKasir, label: &str) -> Result<(), String> {
+    pastikan_ditolak_unauthorized(
+        mesin.daftar_barang_dengan_satuan(),
+        label,
+        "daftar_barang_dengan_satuan",
+    )?;
+    pastikan_ditolak_unauthorized(
+        mesin.pratinjau_jual_satuan(id(20), id(30), FfiModeJualSatuan::Utuh, "1".to_owned()),
+        label,
+        "pratinjau_jual_satuan",
+    )?;
+    pastikan_ditolak_unauthorized(
+        mesin.buat_keranjang_satuan(id(40), id(41)),
+        label,
+        "buat_keranjang_satuan",
+    )?;
+    pastikan_ditolak_unauthorized(
+        mesin.tambah_baris_jual_satuan(FfiTambahBarisSatuanInput {
+            cart_id: id(40),
+            expected_revision: 1,
+            product_id: id(20),
+            unit_id: id(30),
+            qty_milli: Some(1_000),
+            nominal_terkunci_rp: None,
+        }),
+        label,
+        "tambah_baris_jual_satuan",
+    )?;
+    pastikan_ditolak_unauthorized(
+        mesin.langkah_jumlah_baris(1, 1, true),
+        label,
+        "langkah_jumlah_baris",
+    )?;
+    Ok(())
 }
 
 #[test]
@@ -154,10 +156,10 @@ fn lima_celah_ffi_ditolak_tanpa_login_dan_saat_hanya_tutup_shift() {
     let dir = tempfile::tempdir().expect("tempdir");
     let jalur = dir.path().join("izin_b.db");
     let jam = Arc::new(JamUji::baru(1_700_000_000_000));
-    let mesin = siapkan_mesin_dan_db(&jalur, Arc::clone(&jam));
+    let mesin = siapkan_mesin_dan_db(&jalur, Arc::clone(&jam)).expect("siapkan mesin");
 
     // 1. Belum login: semua 5 metode wajib ditolak.
-    pastikan_lima_metode_ditolak(&mesin, "tanpa_login");
+    pastikan_lima_metode_ditolak(&mesin, "tanpa_login").expect("tanpa_login wajib ditolak");
 
     // 2. Login dan buka shift, lalu nonaktifkan akun agar masuk mode terbatas ADR-0036.
     mesin
@@ -192,7 +194,8 @@ fn lima_celah_ffi_ditolak_tanpa_login_dan_saat_hanya_tutup_shift() {
     assert_eq!(st.screen, FfiScreen::TutupKasir);
 
     // Semua 5 metode jual/katalog wajib ditolak pada mode hanya_tutup_shift.
-    pastikan_lima_metode_ditolak(&mesin, "hanya_tutup_shift");
+    pastikan_lima_metode_ditolak(&mesin, "hanya_tutup_shift")
+        .expect("hanya_tutup_shift wajib ditolak");
 
     // Tutup shift dengan PIN salah wajib ditolak dan shift tetap terbuka.
     assert_eq!(
@@ -229,7 +232,7 @@ fn tutup_kasir_wajib_pin_dan_kunci_lima_kali_salah_serta_pin_6_digit() {
     let jalur = dir.path().join("q2_b.db");
     let awal = 1_700_000_000_000;
     let jam = Arc::new(JamUji::baru(awal));
-    let mesin = siapkan_mesin_dan_db(&jalur, Arc::clone(&jam));
+    let mesin = siapkan_mesin_dan_db(&jalur, Arc::clone(&jam)).expect("siapkan mesin");
 
     mesin
         .dispatch(FfiAction::Login {
