@@ -56,6 +56,8 @@ dependencies {
     implementation("${libs.jna.get()}@aar")
 
     testImplementation(libs.junit)
+    // JAR JNA desktop (versi 5.19.1, sama dengan AAR Android) agar unit test JVM dapat memuat libata_ffi.so host Linux; tidak masuk APK.
+    testImplementation(libs.jna)
     // Hanya untuk unit test JVM agar org.json.JSONObject bukan stub android.jar; tidak masuk APK.
     testImplementation(libs.org.json)
 
@@ -63,3 +65,62 @@ dependencies {
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.ext.junit)
 }
+
+// Membangun pustaka host Linux `libata_ffi.so` ke folder `build/hostNative` (bukan `jniLibs`)
+// agar unit test JVM dapat memanggil kode Rust asli tanpa memasukkan pustaka host ke APK.
+val repoRootDir = rootProject.projectDir.parentFile
+val hostNativeDir = layout.buildDirectory.dir("hostNative")
+
+val buildHostAtaFfi by tasks.registering(Exec::class) {
+    group = "verification"
+    description = "Membangun libata_ffi.so versi host Linux untuk unit test JVM."
+    workingDir = repoRootDir
+    commandLine("cargo", "build", "--locked", "-p", "ata-ffi", "--lib", "--features", "dev-seed")
+    outputs.upToDateWhen { false }
+    outputs.dir(hostNativeDir)
+
+    doLast {
+        val osName = System.getProperty("os.name").lowercase()
+        val namaPustaka = when {
+            osName.contains("win") -> "ata_ffi.dll"
+            osName.contains("mac") -> "libata_ffi.dylib"
+            else -> "libata_ffi.so"
+        }
+        val sumber = File(repoRootDir, "target/debug/$namaPustaka")
+        if (!sumber.isFile) {
+            throw GradleException(
+                "Pustaka host '$namaPustaka' tidak ditemukan di ${sumber.absolutePath}. testDebugUnitTest wajib gagal bila pustaka host tidak ada.",
+            )
+        }
+        val tujuanDir = hostNativeDir.get().asFile
+        tujuanDir.mkdirs()
+        val tujuan = File(tujuanDir, namaPustaka)
+        sumber.copyTo(tujuan, overwrite = true)
+    }
+}
+
+tasks.withType<Test>().configureEach {
+    dependsOn(buildHostAtaFfi)
+    val dirHost = hostNativeDir.get().asFile
+    systemProperty("jna.library.path", dirHost.absolutePath)
+    systemProperty("java.library.path", dirHost.absolutePath)
+    testLogging {
+        events("passed", "skipped", "failed")
+    }
+
+    doFirst {
+        val osName = System.getProperty("os.name").lowercase()
+        val namaPustaka = when {
+            osName.contains("win") -> "ata_ffi.dll"
+            osName.contains("mac") -> "libata_ffi.dylib"
+            else -> "libata_ffi.so"
+        }
+        val filePustaka = File(dirHost, namaPustaka)
+        if (!filePustaka.isFile) {
+            throw GradleException(
+                "Pustaka host '$namaPustaka' tidak ditemukan di ${filePustaka.absolutePath}. testDebugUnitTest tidak boleh dilewati.",
+            )
+        }
+    }
+}
+
