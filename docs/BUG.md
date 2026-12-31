@@ -641,6 +641,15 @@ Format mengikuti `.agents/rules/kontrak-kerja.md`: nomor, gejala, lokasi, dampak
 - **Keputusan pemilik:** Dicatat lewat PR-2.8; jangan dikerjakan di PR-2.8 agar tidak ada salinan baru.
 - **Status:** Terbuka (ditunda ke PR terpisah).
 
+## BUG-0069: `parseUuidKeBytes` masih ada di Kotlin dan Rust
+- **Gejala:** Fungsi pengurai UUID menjadi 16 byte masih ada di dua tempat: Kotlin (`android/app/src/main/java/id/ata/kasir/KlienSinkronHttps.kt:963`) dan Rust (`crates/ata-core/src/qr_dan_status_daftar.rs`).
+- **Lokasi:** `android/app/src/main/java/id/ata/kasir/KlienSinkronHttps.kt:963` dan `crates/ata-core/src/qr_dan_status_daftar.rs` (`parse_uuid_ke_bytes`).
+- **Dampak:** **Rendah** (duplikasi kecil aturan parsing UUID kanonik; bila salah satu diubah, sisi lain harus ikut diubah).
+- **Pilihan perbaikan:**
+  - **(A) (Disarankan):** Saat merapikan `KlienSinkronHttps.kt` di PR-2.9, arahkan seluruh pemanggil UUID Kotlin ke `uniffi.ata_ffi.parseUuidKeBytesFfi` dan hapus implementasi Kotlin.
+- **Keputusan pemilik:** Dicatat lewat PR #118; jangan diubah di PR #118.
+- **Status:** Terbuka (ditunda ke PR-2.9).
+
 ---
 
 ## Catatan keputusan lain (dibiarkan)

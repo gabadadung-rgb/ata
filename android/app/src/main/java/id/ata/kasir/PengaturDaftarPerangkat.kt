@@ -2,6 +2,9 @@ package id.ata.kasir
 
 import java.util.concurrent.atomic.AtomicBoolean
 import uniffi.ata_ffi.FfiIdentitasPerangkatBaru
+import uniffi.ata_ffi.FfiKeputusanAwalPendaftaran
+import uniffi.ata_ffi.FfiRencanaSaatDibuka
+import uniffi.ata_ffi.FfiStatusDaftar
 
 /** Hasil pembuatan bukti kepemilikan kunci Ed25519 dari `ata-ffi`. */
 data class BuktiDaftarEd25519(
@@ -61,6 +64,18 @@ enum class KeputusanAwalPendaftaran {
     SIAP_MASUK,
     SIAP_MASUK_SINKRON_BERHENTI,
     ERROR_STATUS_ATAU_URL_HILANG,
+    ;
+
+    companion object {
+        internal fun dariFfi(k: FfiKeputusanAwalPendaftaran): KeputusanAwalPendaftaran = when (k) {
+            FfiKeputusanAwalPendaftaran.TAMPILKAN_DAFTAR -> TAMPILKAN_DAFTAR
+            FfiKeputusanAwalPendaftaran.PULIHKAN_MINTA_KODE_BARU -> PULIHKAN_MINTA_KODE_BARU
+            FfiKeputusanAwalPendaftaran.SIAPKAN_DATA_TOKO -> SIAPKAN_DATA_TOKO
+            FfiKeputusanAwalPendaftaran.SIAP_MASUK -> SIAP_MASUK
+            FfiKeputusanAwalPendaftaran.SIAP_MASUK_SINKRON_BERHENTI -> SIAP_MASUK_SINKRON_BERHENTI
+            FfiKeputusanAwalPendaftaran.ERROR_STATUS_ATAU_URL_HILANG -> ERROR_STATUS_ATAU_URL_HILANG
+        }
+    }
 }
 
 /** Hasil memulihkan alamat server saat perangkat sudah terdaftar dan `initialSyncDone == false`. */
@@ -105,55 +120,49 @@ class PengaturDaftarPerangkat(
     private val klienDaftar: KlienDaftarPerangkat,
     private val penyimpanDb: PenyimpanIdentitasDb,
     private val pemasangKlien: PemasangKlienSinkron,
+    private val rencanaSaatDibuka: (
+        deviceRegistered: Boolean,
+        initialSyncDone: Boolean,
+        fileRusak: Boolean,
+        serverUrlKosong: Boolean,
+        statusDaftar: FfiStatusDaftar,
+    ) -> FfiRencanaSaatDibuka = { devReg, syncDone, rusak, urlKosong, status ->
+        uniffi.ata_ffi.rencanaSaatDibukaFfi(devReg, syncDone, rusak, urlKosong, status)
+    },
+    private val pesanPeringatan: (statusTersimpan: Boolean, klienTerpasang: Boolean) -> String = { st, kl ->
+        uniffi.ata_ffi.pesanHasilDaftarPeringatanFfi(st, kl)
+    },
 ) {
     private val sedangMendaftar = AtomicBoolean(false)
 
-    /** Mengevaluasi kondisi pemulihan 3 titik saat aplikasi dibuka dan memasang klien bila sudah terdaftar. */
+    /** Mengevaluasi kondisi pemulihan 3 titik saat aplikasi dibuka memakai rencana dari `ata-core`. */
     fun evaluasiSaatDibuka(): KeputusanAwalPendaftaran {
         val status = penyimpanStatus.muat()
         val (deviceRegistered, initialSyncDone) = penyimpanDb.statusPerangkat()
+        val url = status.serverUrl
+        val rencana = rencanaSaatDibuka(
+            deviceRegistered,
+            initialSyncDone,
+            status.fileRusak,
+            url.isNullOrBlank(),
+            status.statusDaftar.keFfi(),
+        )
 
-        if (deviceRegistered) {
-            val keputusanRusak = if (initialSyncDone) {
-                // Syarat #2 PR-4: jangan halangi masuk dan berjualan bila unduhan awal sudah selesai.
-                KeputusanAwalPendaftaran.SIAP_MASUK_SINKRON_BERHENTI
-            } else {
-                KeputusanAwalPendaftaran.ERROR_STATUS_ATAU_URL_HILANG
-            }
-            if (status.fileRusak) {
-                return keputusanRusak
-            }
-            val url = status.serverUrl
-            if (url.isNullOrBlank()) {
-                return keputusanRusak
-            }
-            try {
-                if (status.statusDaftar != StatusDaftar.TERDAFTAR) {
-                    penyimpanStatus.simpanStatus(
-                        statusBaru = StatusDaftar.TERDAFTAR,
-                        urlBaru = url,
-                        modeBaru = ModeAplikasi.TOKO,
-                    )
-                }
-                pemasangKlien.pasang(url)
-            } catch (_: Throwable) {
-                return keputusanRusak
-            }
-            return if (initialSyncDone) {
-                KeputusanAwalPendaftaran.SIAP_MASUK
-            } else {
-                KeputusanAwalPendaftaran.SIAPKAN_DATA_TOKO
-            }
+        if (!rencana.perluPasangKlien || url.isNullOrBlank()) {
+            return KeputusanAwalPendaftaran.dariFfi(rencana.keputusanJikaSukses)
         }
-
-        if (status.fileRusak) {
-            return KeputusanAwalPendaftaran.ERROR_STATUS_ATAU_URL_HILANG
-        }
-
-        return when (status.statusDaftar) {
-            StatusDaftar.BELUM -> KeputusanAwalPendaftaran.TAMPILKAN_DAFTAR
-            StatusDaftar.MENDAFTAR -> KeputusanAwalPendaftaran.PULIHKAN_MINTA_KODE_BARU
-            StatusDaftar.TERDAFTAR -> KeputusanAwalPendaftaran.PULIHKAN_MINTA_KODE_BARU
+        return try {
+            if (rencana.perluSimpanTerdaftar) {
+                penyimpanStatus.simpanStatus(
+                    statusBaru = StatusDaftar.TERDAFTAR,
+                    urlBaru = url,
+                    modeBaru = ModeAplikasi.TOKO,
+                )
+            }
+            pemasangKlien.pasang(url)
+            KeputusanAwalPendaftaran.dariFfi(rencana.keputusanJikaSukses)
+        } catch (_: Throwable) {
+            KeputusanAwalPendaftaran.dariFfi(rencana.keputusanJikaGagalEfek)
         }
     }
 
@@ -409,19 +418,11 @@ class PengaturDaftarPerangkat(
         return if (statusTersimpan && klienTerpasang) {
             HasilDaftarPerangkat.Berhasil(balasan)
         } else {
-            val pesan = when {
-                !statusTersimpan && !klienTerpasang ->
-                    "HP sudah terdaftar, tetapi status dan koneksi kirim data gagal disiapkan. Jangan minta kode baru; buka ulang aplikasi."
-                !statusTersimpan ->
-                    "HP sudah terdaftar, tetapi gagal menyimpan status di HP. Jangan minta kode baru; periksa ruang penyimpanan lalu buka ulang aplikasi."
-                else ->
-                    "HP sudah terdaftar, tetapi koneksi kirim data gagal dipasang. Jangan minta kode baru; buka ulang aplikasi."
-            }
             HasilDaftarPerangkat.BerhasilDenganPeringatan(
                 balasan = balasan,
                 statusTersimpan = statusTersimpan,
                 klienTerpasang = klienTerpasang,
-                pesanAman = pesan,
+                pesanAman = pesanPeringatan(statusTersimpan, klienTerpasang),
             )
         }
     }

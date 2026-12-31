@@ -591,4 +591,91 @@ mod tests {
             "HP sudah terdaftar, tetapi koneksi kirim data gagal dipasang. Jangan minta kode baru; buka ulang aplikasi."
         );
     }
+
+    #[test]
+    fn rencana_saat_dibuka_empat_puluh_delapan_kombinasi() {
+        let mut jumlah = 0usize;
+        for device_registered in [false, true] {
+            for initial_sync_done in [false, true] {
+                for file_rusak in [false, true] {
+                    for server_url_kosong in [false, true] {
+                        for status_daftar in [
+                            StatusDaftar::Belum,
+                            StatusDaftar::Mendaftar,
+                            StatusDaftar::Terdaftar,
+                        ] {
+                            jumlah += 1;
+                            let aktual = rencana_saat_dibuka(
+                                device_registered,
+                                initial_sync_done,
+                                file_rusak,
+                                server_url_kosong,
+                                status_daftar,
+                            );
+
+                            // Nilai harapan diambil langsung dari PengaturDaftarPerangkat.evaluasiSaatDibuka di Kotlin main.
+                            let diharapkan = if device_registered {
+                                let keputusan_rusak = if initial_sync_done {
+                                    KeputusanAwalPendaftaran::SiapMasukSinkronBerhenti
+                                } else {
+                                    KeputusanAwalPendaftaran::ErrorStatusAtauUrlHilang
+                                };
+                                if file_rusak || server_url_kosong {
+                                    RencanaSaatDibuka {
+                                        keputusan_jika_sukses: keputusan_rusak,
+                                        keputusan_jika_gagal_efek: keputusan_rusak,
+                                        perlu_simpan_terdaftar: false,
+                                        perlu_pasang_klien: false,
+                                    }
+                                } else {
+                                    let keputusan_ok = if initial_sync_done {
+                                        KeputusanAwalPendaftaran::SiapMasuk
+                                    } else {
+                                        KeputusanAwalPendaftaran::SiapkanDataToko
+                                    };
+                                    RencanaSaatDibuka {
+                                        keputusan_jika_sukses: keputusan_ok,
+                                        keputusan_jika_gagal_efek: keputusan_rusak,
+                                        perlu_simpan_terdaftar: status_daftar
+                                            != StatusDaftar::Terdaftar,
+                                        perlu_pasang_klien: true,
+                                    }
+                                }
+                            } else if file_rusak {
+                                RencanaSaatDibuka {
+                                    keputusan_jika_sukses:
+                                        KeputusanAwalPendaftaran::ErrorStatusAtauUrlHilang,
+                                    keputusan_jika_gagal_efek:
+                                        KeputusanAwalPendaftaran::ErrorStatusAtauUrlHilang,
+                                    perlu_simpan_terdaftar: false,
+                                    perlu_pasang_klien: false,
+                                }
+                            } else {
+                                let k = match status_daftar {
+                                    StatusDaftar::Belum => {
+                                        KeputusanAwalPendaftaran::TampilkanDaftar
+                                    }
+                                    StatusDaftar::Mendaftar | StatusDaftar::Terdaftar => {
+                                        KeputusanAwalPendaftaran::PulihkanMintaKodeBaru
+                                    }
+                                };
+                                RencanaSaatDibuka {
+                                    keputusan_jika_sukses: k,
+                                    keputusan_jika_gagal_efek: k,
+                                    perlu_simpan_terdaftar: false,
+                                    perlu_pasang_klien: false,
+                                }
+                            };
+
+                            assert_eq!(
+                                aktual, diharapkan,
+                                "mismatch pada dev={device_registered}, sync={initial_sync_done}, rusak={file_rusak}, url_kosong={server_url_kosong}, status={status_daftar:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(jumlah, 48);
+    }
 }
