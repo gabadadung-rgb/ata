@@ -212,9 +212,9 @@ fn status_perangkat_sesuai_server_dan_tolak_ketat() {
         format!(
             r#"{{"device_id":"{DEVICE_UUID}","status":"active","last_seq":18446744073709551616,"durable_seq":0}}"#
         ),
-        format!(r#"{{"device_id":123,"status":"active","last_seq":1,"durable_seq":0}}"#),
+        r#"{"device_id":123,"status":"active","last_seq":1,"durable_seq":0}"#.to_owned(),
         format!(r#"{{"device_id":"{DEVICE_UUID}","status":"active","last_seq":1}}"#),
-        format!(r#"{{"device_id":null,"status":"active","last_seq":1,"durable_seq":0}}"#),
+        r#"{"device_id":null,"status":"active","last_seq":1,"durable_seq":0}"#.to_owned(),
     ];
     for body in rusak {
         assert!(
@@ -377,7 +377,9 @@ impl PengirimSinkron for PengirimBalasanRusak {
     fn kirim_perintah(&self, _perintah: &PerintahKirim) -> Result<BalasanKirim, ErrorKirim> {
         match urai_balasan_kirim_perintah(200, self.body_rusak) {
             Err(ErrorUraiKirim::BalasanRusak(p)) => Err(ErrorKirim::BalasanRusak(p)),
-            other => panic!("seharusnya BalasanRusak, dapat {other:?}"),
+            other => Err(ErrorKirim::Jaringan(format!(
+                "seharusnya BalasanRusak, dapat {other:?}"
+            ))),
         }
     }
 }
