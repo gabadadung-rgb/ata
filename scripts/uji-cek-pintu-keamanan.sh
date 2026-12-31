@@ -207,4 +207,48 @@ if "$CEK_AST" crates "$SUB_CRATE" "$CONF" >/dev/null 2>&1; then
 fi
 echo "  [OK] crates tolak crate baru tidak terdaftar"
 
+# --- 8) Jebakan pemisahan daftar utang vs daftar izin (label pemilik) ---
+SUB_GIT="${TMP_DIR}/repo_penjaga"
+mkdir -p "${SUB_GIT}/scripts"
+cp "${ROOT}/scripts/cek-perubahan-penjaga.sh" "${SUB_GIT}/scripts/cek-perubahan-penjaga.sh"
+chmod +x "${SUB_GIT}/scripts/cek-perubahan-penjaga.sh"
+printf 'PINTU-DB:crates/ata-core/src/db.rs:conn\nUTANG-TIKET:crates/ata-core/src/a.rs:lama\n' > "${SUB_GIT}/scripts/utang-keamanan.txt"
+printf 'BACA:crates/ata-core/src/a.rs:baca_lama\n' > "${SUB_GIT}/scripts/izin-pintu-keamanan.txt"
+(
+  cd "$SUB_GIT"
+  git init -q
+  git config user.email "uji@ata.local"
+  git config user.name "Uji"
+  git add .
+  git commit -q -m "basis"
+)
+BASIS_UJI="$(git -C "$SUB_GIT" rev-parse HEAD)"
+
+# 8a) Utang bertambah WALAUPUN berlabel -> WAJIB MERAH
+printf 'UTANG-TIKET:crates/ata-core/src/a.rs:utang_baru\n' >> "${SUB_GIT}/scripts/utang-keamanan.txt"
+git -C "$SUB_GIT" add scripts/utang-keamanan.txt
+git -C "$SUB_GIT" commit -q -m "tambah utang"
+if (cd "$SUB_GIT" && ATA_MIGRATION_BASE="$BASIS_UJI" ATA_EVENT_NAME="pull_request" ATA_PENJAGA_DISETUJUI="true" ./scripts/cek-perubahan-penjaga.sh >/dev/null 2>&1); then
+  echo "GAGAL TES JEBAKAN [utang_berlabel]: UTANG-TIKET bertambah harus MERAH walau berlabel!" >&2
+  exit 1
+fi
+echo "  [OK] utang bertambah = MERAH walaupun berlabel"
+
+# Reset ke basis untuk uji izin
+git -C "$SUB_GIT" reset -q --hard "$BASIS_UJI"
+printf 'BACA:crates/ata-core/src/b.rs:fungsi_baru\n' >> "${SUB_GIT}/scripts/izin-pintu-keamanan.txt"
+git -C "$SUB_GIT" add scripts/izin-pintu-keamanan.txt
+git -C "$SUB_GIT" commit -q -m "tambah izin"
+
+# 8b) Izin baru TANPA label -> WAJIB MERAH
+if (cd "$SUB_GIT" && ATA_MIGRATION_BASE="$BASIS_UJI" ATA_EVENT_NAME="pull_request" ATA_PENJAGA_DISETUJUI="false" ./scripts/cek-perubahan-penjaga.sh >/dev/null 2>&1); then
+  echo "GAGAL TES JEBAKAN [izin_tanpa_label]: izin baru tanpa label harus MERAH!" >&2
+  exit 1
+fi
+echo "  [OK] izin baru tanpa label = MERAH"
+
+# 8c) Izin baru DENGAN label -> WAJIB LOLOS
+(cd "$SUB_GIT" && ATA_MIGRATION_BASE="$BASIS_UJI" ATA_EVENT_NAME="pull_request" ATA_PENJAGA_DISETUJUI="true" ./scripts/cek-perubahan-penjaga.sh >/dev/null)
+echo "  [OK] izin baru berlabel = LOLOS"
+
 echo "OK: seluruh tes jebakan AST syn & UniFFI PR-K1 lulus."

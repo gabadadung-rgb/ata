@@ -41,16 +41,21 @@ fn main() -> ExitCode {
     let cetak = args.iter().any(|a| a == "--cetak");
     let hasil = match cmd {
         "core" => {
-            let (Some(dir_src), Some(dir_tests), Some(file_daftar)) =
+            let (Some(dir_src), Some(dir_tests), Some(file_izin)) =
                 (args.get(2), args.get(3), args.get(4))
             else {
                 eprintln!("Argumen 'core' tidak lengkap.");
                 return ExitCode::FAILURE;
             };
+            let file_utang = args
+                .get(5)
+                .filter(|a| a.as_str() != "--cetak")
+                .map_or(file_izin, |a| a);
             jalankan_core(
                 Path::new(dir_src),
                 Path::new(dir_tests),
-                Path::new(file_daftar),
+                Path::new(file_izin),
+                Path::new(file_utang),
                 cetak,
             )
         }
@@ -507,7 +512,8 @@ impl<'ast> Visit<'ast> for VisitorTes {
 fn jalankan_core(
     dir_src: &Path,
     dir_tests: &Path,
-    file_daftar: &Path,
+    file_izin: &Path,
+    file_utang: &Path,
     cetak: bool,
 ) -> Result<(), String> {
     let mut files = Vec::new();
@@ -579,7 +585,8 @@ fn jalankan_core(
         return Ok(());
     }
 
-    let daftar = baca_daftar(file_daftar)?;
+    let daftar = baca_daftar(file_izin)?;
+    let daftar_utang = baca_daftar(file_utang)?;
     let mut pelanggaran = Vec::new();
     for item in semua {
         match item.jenis {
@@ -600,7 +607,8 @@ fn jalankan_core(
                     ));
                 } else if ada_tulis
                     && !item.ada_tiket
-                    && !daftar.contains(&format!("UTANG-TIKET:{}:{}", item.rel, item.nama_kunci))
+                    && !daftar_utang
+                        .contains(&format!("UTANG-TIKET:{}:{}", item.rel, item.nama_kunci))
                 {
                     pelanggaran.push(format!(
                         "CORE-TULIS-TANPA-TIKET:{}:{} (fungsi TULIS baru wajib menerima TiketAksi<...>)",

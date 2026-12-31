@@ -10,10 +10,15 @@ set -euo pipefail
 
 ROOT_DEFAULT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ROOT_SCAN="${1:-$ROOT_DEFAULT}"
-FILE_UTANG="${2:-${ROOT_DEFAULT}/scripts/utang-keamanan.txt}"
+FILE_IZIN="${2:-${ROOT_DEFAULT}/scripts/izin-pintu-keamanan.txt}"
+FILE_UTANG="${3:-${ROOT_DEFAULT}/scripts/utang-keamanan.txt}"
 
+if [[ ! -f "$FILE_IZIN" ]]; then
+  echo "GAGAL: berkas daftar izin tidak ditemukan: ${FILE_IZIN}" >&2
+  exit 1
+fi
 if [[ ! -f "$FILE_UTANG" ]]; then
-  echo "GAGAL: berkas daftar utang/izin tidak ditemukan: ${FILE_UTANG}" >&2
+  echo "GAGAL: berkas daftar utang tidak ditemukan: ${FILE_UTANG}" >&2
   exit 1
 fi
 
@@ -54,9 +59,9 @@ if [[ ! -s "$PIPE_OUT" ]]; then
 fi
 
 # 3) Jalankan pemeriksaan AST pada ata-core, ata-server, ekspor UniFFI nyata, ABI, dan crate baru.
-(cd "$ROOT_SCAN" && "$CEK_AST" core "crates/ata-core/src" "crates/ata-core/tests" "$FILE_UTANG")
-(cd "$ROOT_SCAN" && "$CEK_AST" server "crates/ata-server/src" "$FILE_UTANG")
-"$CEK_AST" ffi-exports "$PIPE_OUT" "$FILE_UTANG"
+(cd "$ROOT_SCAN" && "$CEK_AST" core "crates/ata-core/src" "crates/ata-core/tests" "$FILE_IZIN" "$FILE_UTANG")
+(cd "$ROOT_SCAN" && "$CEK_AST" server "crates/ata-server/src" "$FILE_IZIN")
+"$CEK_AST" ffi-exports "$PIPE_OUT" "$FILE_IZIN"
 "$CEK_AST" abi "$ROOT_SCAN"
 "$CEK_AST" crates "$ROOT_SCAN" "${ROOT_DEFAULT}/scripts/ui-target.conf"
 

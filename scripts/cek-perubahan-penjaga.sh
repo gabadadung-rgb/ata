@@ -52,17 +52,18 @@ if git cat-file -e "${BASIS}:${FILE_UTANG}" 2>/dev/null; then
   fi
 fi
 
-# 1b) Daftar utang keamanan tidak boleh bertambah jika sudah ada di basis (SEMUA event).
+# 1b) Daftar utang keamanan (hanya UTANG-TIKET dan PINTU-DB) tidak boleh bertambah
+#     di SEMUA event, WALAUPUN berlabel pemilik.
 FILE_UTANG_KEAMANAN="scripts/utang-keamanan.txt"
 if git cat-file -e "${BASIS}:${FILE_UTANG_KEAMANAN}" 2>/dev/null; then
   if [[ -f "$FILE_UTANG_KEAMANAN" ]]; then
-    keam_lama="$(git show "${BASIS}:${FILE_UTANG_KEAMANAN}" | grep -E '^(PINTU-(DB|CORE|FFI|SERVER)|BACA|TULIS|UTANG-TIKET|REEXPORT|MAKRO):' | sort -u || true)"
-    keam_baru="$(grep -E '^(PINTU-(DB|CORE|FFI|SERVER)|BACA|TULIS|UTANG-TIKET|REEXPORT|MAKRO):' "$FILE_UTANG_KEAMANAN" | sort -u || true)"
+    keam_lama="$(git show "${BASIS}:${FILE_UTANG_KEAMANAN}" | grep -E '^(UTANG-TIKET|PINTU-DB):' | sort -u || true)"
+    keam_baru="$(grep -E '^(UTANG-TIKET|PINTU-DB):' "$FILE_UTANG_KEAMANAN" | sort -u || true)"
     tambahan_keam="$(comm -13 <(printf '%s\n' "$keam_lama") <(printf '%s\n' "$keam_baru") | sed '/^$/d' || true)"
     if [[ -n "$tambahan_keam" ]]; then
       echo "GAGAL: daftar utang ${FILE_UTANG_KEAMANAN} BERTAMBAH dibanding basis ${BASIS:0:12}:" >&2
       printf '%s\n' "$tambahan_keam" >&2
-      echo "Daftar utang keamanan hanya boleh berkurang. Dilarang menambah lubang baru." >&2
+      echo "UTANG-TIKET dan PINTU-DB hanya boleh berkurang (ditolak walaupun berlabel)." >&2
       exit 1
     fi
   fi
@@ -84,6 +85,7 @@ daftar_berubah="$(git diff --name-only "$BASIS" HEAD -- \
   scripts/cek-pintu-keamanan.sh \
   scripts/uji-cek-pintu-keamanan.sh \
   scripts/utang-keamanan.txt \
+  scripts/izin-pintu-keamanan.txt \
   crates/ata-cek-ast/ \
   gate.sh \
   AGENTS.md \
