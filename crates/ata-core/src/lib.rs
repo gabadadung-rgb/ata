@@ -26,6 +26,7 @@ pub mod sinkron_turun;
 pub mod tanggal;
 pub mod uang;
 pub mod ui;
+pub mod url_uuid_hex;
 pub mod validasi_form_barang;
 
 /// Mengembalikan versi paket `ata-core` dari metadata kompilasi Cargo.

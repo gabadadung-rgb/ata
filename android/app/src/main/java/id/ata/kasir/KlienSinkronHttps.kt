@@ -7,7 +7,6 @@ import java.math.BigInteger
 import java.net.ConnectException
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
-import java.net.URI
 import java.net.URL
 import java.net.UnknownHostException
 import java.nio.charset.StandardCharsets
@@ -23,6 +22,7 @@ import uniffi.ata_ffi.FfiPengirimSinkron
 import uniffi.ata_ffi.FfiPengunduhSinkron
 import uniffi.ata_ffi.FfiPerintahKirim
 import uniffi.ata_ffi.FfiStatusBalasanPerintah
+import uniffi.ata_ffi.FfiUiException
 import uniffi.ata_ffi.FfiStatusPerangkat
 
 /** Status balasan `POST /v1/commands` sesuai teknis bagian 2.4 dan `ata-server/src/handler.rs`. */
@@ -766,7 +766,6 @@ class KlienSinkronHttps internal constructor(
         private const val HTTP_UNPROCESSABLE_ENTITY: Int = 422
         private const val UKURAN_BUFFER_BACA: Int = 8_192
         private val BATAS_MAKS_ULONG: BigInteger = BigInteger("18446744073709551615")
-        private val KARAKTER_HEX = "0123456789abcdef".toCharArray()
 
         private fun bukaKoneksiHttps(url: URL): HttpURLConnection {
             val koneksi = url.openConnection()
@@ -776,159 +775,10 @@ class KlienSinkronHttps internal constructor(
             return koneksi
         }
 
-        internal fun validasiBaseUrlHttps(raw: String): String {
-            val nilai = raw.trim()
-            require(nilai.isNotEmpty()) { "baseUrl tidak boleh kosong" }
-            require(nilai.none { it.isISOControl() || it.isWhitespace() }) {
-                "baseUrl mengandung karakter tidak valid"
-            }
-            require(nilai.all { it.code in 0x20..0x7E }) {
-                "baseUrl wajib karakter ASCII saja"
-            }
-            val uri = try {
-                URI(nilai)
-            } catch (e: Exception) {
-                throw IllegalArgumentException("format baseUrl tidak valid", e)
-            }
-            require(uri.scheme != null && uri.scheme.equals("https", ignoreCase = true)) {
-                "baseUrl wajib menggunakan https://"
-            }
-            val host = uri.host
-            require(!host.isNullOrBlank()) { "baseUrl wajib memiliki host" }
-            require(host.all { it.code in 0x20..0x7E }) { "host wajib karakter ASCII saja" }
-            if (host.startsWith("[") && host.endsWith("]")) {
-                val dalam = host.substring(1, host.length - 1)
-                require(adalahIpv6Sah(dalam)) {
-                    "format host IPv6 pada baseUrl tidak valid"
-                }
-            } else {
-                require(host.length <= 253) { "panjang host melebihi 253 karakter" }
-                val labels = host.split('.')
-                for (label in labels) {
-                    require(label.isNotEmpty() && label.length <= 63) { "label host tidak valid" }
-                    val awal = label.first()
-                    val akhir = label.last()
-                    require(awal.isLetterOrDigit() && akhir.isLetterOrDigit()) {
-                        "label host tidak boleh diawali atau diakhiri '-'"
-                    }
-                    require(label.all { it.isLetterOrDigit() || it == '-' }) {
-                        "label host hanya boleh huruf, angka, dan '-'"
-                    }
-                }
-                val miripIpv4 = host.all { it in '0'..'9' || it == '.' }
-                val labelAkhirAngka = labels.lastOrNull()?.firstOrNull()?.let { it in '0'..'9' } == true
-                if (miripIpv4 || labelAkhirAngka) {
-                    require(adalahIpv4Sah(host)) { "alamat IPv4 pada baseUrl tidak valid" }
-                }
-            }
-            require(uri.rawUserInfo == null) { "baseUrl tidak boleh memuat kredensial" }
-            val rawAuthority = uri.rawAuthority
-            require(!rawAuthority.isNullOrBlank()) { "baseUrl wajib memiliki authority" }
-            validasiPortDariAuthority(rawAuthority)
-            require(uri.rawQuery == null) { "baseUrl tidak boleh memuat query" }
-            require(uri.rawFragment == null) { "baseUrl tidak boleh memuat fragment" }
-            val rawPath = uri.rawPath.orEmpty()
-            var i = 0
-            while (i < rawPath.length) {
-                val c = rawPath[i]
-                if (c == '%') {
-                    require(
-                        i + 2 < rawPath.length &&
-                            rawPath[i + 1].digitToIntOrNull(16) != null &&
-                            rawPath[i + 2].digitToIntOrNull(16) != null,
-                    ) { "percent-encoding pada path baseUrl tidak valid" }
-                    i += 3
-                } else {
-                    val aman = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' ||
-                        c in "-._~!\$&'()*+,;=:@/"
-                    require(aman) { "path pada baseUrl mengandung karakter tidak valid" }
-                    i += 1
-                }
-            }
-            return nilai.trimEnd('/')
-        }
-
-        private fun validasiPortDariAuthority(rawAuthority: String) {
-            if (rawAuthority.startsWith("[")) {
-                val tutup = rawAuthority.indexOf(']')
-                require(tutup > 1) { "format host IPv6 pada baseUrl tidak valid" }
-                val sisa = rawAuthority.substring(tutup + 1)
-                if (sisa.isEmpty()) return
-                require(sisa.startsWith(":")) { "format port pada baseUrl tidak valid" }
-                val portStr = sisa.substring(1)
-                validasiTeksPort(portStr)
-                return
-            }
-            val titikDua = rawAuthority.indexOf(':')
-            if (titikDua < 0) return
-            require(rawAuthority.indexOf(':', titikDua + 1) < 0) { "format host/port pada baseUrl tidak valid" }
-            val portStr = rawAuthority.substring(titikDua + 1)
-            validasiTeksPort(portStr)
-        }
-
-        private fun validasiTeksPort(portStr: String) {
-            require(portStr.isNotEmpty() && portStr.all { it in '0'..'9' }) {
-                "port pada baseUrl tidak valid"
-            }
-            val port = portStr.toIntOrNull()
-            require(port != null && port in 1..65535) {
-                "port pada baseUrl wajib di rentang 1..65535"
-            }
-        }
-
-        private fun adalahIpv4Sah(host: String): Boolean {
-            val bagian = host.split('.')
-            if (bagian.size != 4) return false
-            for (oktet in bagian) {
-                if (oktet.isEmpty() || oktet.length > 3) return false
-                if (!oktet.all { it in '0'..'9' }) return false
-                if (oktet.length > 1 && oktet[0] == '0') return false
-                val angka = oktet.toIntOrNull() ?: return false
-                if (angka !in 0..255) return false
-            }
-            return true
-        }
-
-        private fun adalahIpv6Sah(alamat: String): Boolean {
-            if (alamat.isEmpty() || alamat.contains('%')) return false
-            val indeksGanda = alamat.indexOf("::")
-            val punyaKompresi = indeksGanda >= 0
-            if (punyaKompresi && alamat.indexOf("::", indeksGanda + 2) >= 0) {
-                return false
-            }
-            val bagianKiri = if (punyaKompresi) alamat.substring(0, indeksGanda) else alamat
-            val bagianKanan = if (punyaKompresi) alamat.substring(indeksGanda + 2) else ""
-
-            val grupKiri = if (bagianKiri.isEmpty()) emptyList() else bagianKiri.split(':')
-            val grupKanan = if (bagianKanan.isEmpty()) emptyList() else bagianKanan.split(':')
-
-            if (punyaKompresi && (grupKiri.any { it.isEmpty() } || grupKanan.any { it.isEmpty() })) {
-                return false
-            }
-            if (!punyaKompresi && grupKiri.any { it.isEmpty() }) {
-                return false
-            }
-
-            fun hitungDanValidasiGrup(grup: List<String>, bolehIpv4Akhir: Boolean): Int? {
-                var jumlah = 0
-                for (i in grup.indices) {
-                    val g = grup[i]
-                    if (g.contains('.')) {
-                        if (!bolehIpv4Akhir || i != grup.lastIndex || !adalahIpv4Sah(g)) return null
-                        jumlah += 2
-                    } else {
-                        if (g.isEmpty() || g.length > 4) return null
-                        if (!g.all { it.digitToIntOrNull(16) != null }) return null
-                        jumlah += 1
-                    }
-                }
-                return jumlah
-            }
-
-            val jumlahKiri = hitungDanValidasiGrup(grupKiri, bolehIpv4Akhir = !punyaKompresi) ?: return false
-            val jumlahKanan = hitungDanValidasiGrup(grupKanan, bolehIpv4Akhir = true) ?: return false
-            val total = jumlahKiri + jumlahKanan
-            return if (punyaKompresi) total < 8 else total == 8
+        internal fun validasiBaseUrlHttps(raw: String): String = try {
+            uniffi.ata_ffi.validasiBaseUrlHttpsFfi(raw)
+        } catch (e: FfiUiException.Kode) {
+            throw IllegalArgumentException(e.detail ?: "format baseUrl tidak valid")
         }
 
         internal fun bacaDenganBatas(stream: InputStream, batasByte: Int): ByteArray {
@@ -948,55 +798,16 @@ class KlienSinkronHttps internal constructor(
             return out.toByteArray()
         }
 
-        internal fun formatUuidDariBytes(bytes: ByteArray): String? {
-            if (bytes.size != 16) return null
-            val sb = StringBuilder(36)
-            for (i in 0 until 16) {
-                if (i == 4 || i == 6 || i == 8 || i == 10) sb.append('-')
-                val v = bytes[i].toInt() and 0xFF
-                sb.append(KARAKTER_HEX[v ushr 4])
-                sb.append(KARAKTER_HEX[v and 0x0F])
-            }
-            return sb.toString()
-        }
+        internal fun formatUuidDariBytes(bytes: ByteArray): String? =
+            uniffi.ata_ffi.formatUuidDariBytesFfi(bytes)
 
-        internal fun parseUuidKeBytes(raw: String): ByteArray? {
-            val bersih = raw.trim().lowercase()
-            if (bersih.length != 36) return null
-            if (bersih[8] != '-' || bersih[13] != '-' || bersih[18] != '-' || bersih[23] != '-') {
-                return null
-            }
-            val hex = bersih.replace("-", "")
-            if (hex.length != 32) return null
-            val hasil = ByteArray(16)
-            for (i in 0 until 16) {
-                val hi = hex[i * 2].digitToIntOrNull(16) ?: return null
-                val lo = hex[i * 2 + 1].digitToIntOrNull(16) ?: return null
-                hasil[i] = ((hi shl 4) or lo).toByte()
-            }
-            return hasil
-        }
+        internal fun parseUuidKeBytes(raw: String): ByteArray? =
+            uniffi.ata_ffi.parseUuidKeBytesFfi(raw)
 
-        internal fun keHexKecil(bytes: ByteArray): String {
-            val hasil = CharArray(bytes.size * 2)
-            for (i in bytes.indices) {
-                val v = bytes[i].toInt() and 0xFF
-                hasil[i * 2] = KARAKTER_HEX[v ushr 4]
-                hasil[i * 2 + 1] = KARAKTER_HEX[v and 0x0F]
-            }
-            return String(hasil)
-        }
+        internal fun keHexKecil(bytes: ByteArray): String =
+            uniffi.ata_ffi.keHexKecilFfi(bytes)
 
-        internal fun parseHex32Bytes(raw: String): ByteArray? {
-            val bersih = raw.trim().lowercase()
-            if (bersih.length != 64) return null
-            val hasil = ByteArray(32)
-            for (i in 0 until 32) {
-                val hi = bersih[i * 2].digitToIntOrNull(16) ?: return null
-                val lo = bersih[i * 2 + 1].digitToIntOrNull(16) ?: return null
-                hasil[i] = ((hi shl 4) or lo).toByte()
-            }
-            return hasil
-        }
+        internal fun parseHex32Bytes(raw: String): ByteArray? =
+            uniffi.ata_ffi.parseHex32BytesFfi(raw)
     }
 }
