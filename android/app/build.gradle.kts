@@ -75,7 +75,8 @@ val buildHostAtaFfi by tasks.registering(Exec::class) {
     group = "verification"
     description = "Membangun libata_ffi.so versi host Linux untuk unit test JVM."
     workingDir = repoRootDir
-    commandLine("cargo", "build", "-p", "ata-ffi", "--lib", "--features", "dev-seed")
+    commandLine("cargo", "build", "--locked", "-p", "ata-ffi", "--lib", "--features", "dev-seed")
+    outputs.upToDateWhen { false }
     outputs.dir(hostNativeDir)
 
     doLast {
@@ -103,6 +104,9 @@ tasks.withType<Test>().configureEach {
     val dirHost = hostNativeDir.get().asFile
     systemProperty("jna.library.path", dirHost.absolutePath)
     systemProperty("java.library.path", dirHost.absolutePath)
+    testLogging {
+        events("passed", "skipped", "failed")
+    }
 
     doFirst {
         val osName = System.getProperty("os.name").lowercase()
