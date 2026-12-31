@@ -1,25 +1,6 @@
-# Daftar utang Thin UI sementara (Tahap 1 -> wajib dikosongkan sampai NOL di Tahap 2).
+# Daftar utang sementara penghalang Thin UI (kosong — 0 baris aturan).
 # Format: KODE_ATURAN:nama_file.kt:subteks_unik_yang_diizinkan_sementara
 #
-# ATURAN KERAS:
-# - DILARANG menambah baris baru ke berkas ini tanpa persetujuan tertulis pemilik proyek.
-# - Berkas ini HANYA BOLEH MENYUSUT selama Tahap 2 sampai benar-benar kosong.
-# - Setiap pelanggaran baru di Kotlin akan langsung GAGAL di gate.sh dan CI.
-
-# THIN-UI-01: tersisa hanya parser segmen IPv6 di KlienSinkronHttps.kt (berkas transport jaringan)
-THIN-UI-01:KlienSinkronHttps.kt:jumlah += 2
-THIN-UI-01:KlienSinkronHttps.kt:jumlah += 1
-THIN-UI-01:KlienSinkronHttps.kt:val total = jumlahKiri + jumlahKanan
-THIN-UI-01:KlienSinkronHttps.kt:total += jumlah
-
-# THIN-UI-02: validasi nilai isian & aturan harga/modal di Kotlin (pindahkan ke ata-core/ata-ffi)
-THIN-UI-02:KlienSinkronHttps.kt:return if (punyaKompresi) total < 8 else total == 8
-THIN-UI-02:KlienSinkronHttps.kt:if (jumlah < 0) break
-
-# THIN-UI-05: parsing JSON protokol di Kotlin di luar KlienSinkronHttps.kt (pindahkan ke ata-core)
-THIN-UI-05:ParserQrDaftar.kt:import org.json.JSONObject
-THIN-UI-05:ParserQrDaftar.kt:JSONObject(bersih)
-THIN-UI-05:ParserQrDaftar.kt:private fun bacaStringWajib(obj: JSONObject, nama: String): String
-THIN-UI-05:StatusPendaftaran.kt:import org.json.JSONObject
-THIN-UI-05:StatusPendaftaran.kt:val obj = JSONObject(teks)
-THIN-UI-05:StatusPendaftaran.kt:val obj = JSONObject()
+# Seluruh baris utang lama telah dikosongkan karena proyek Android/Kotlin dihapus
+# pada branch hapus-android-kotlin (arsip lengkap di tag arsip-android-kotlin-20261231).
+# Dilarang menambah baris baru tanpa persetujuan tertulis pemilik proyek.

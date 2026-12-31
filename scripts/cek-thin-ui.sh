@@ -12,6 +12,10 @@ DIR_KT="${1:-${ROOT}/android/app/src/main/java/id/ata/kasir}"
 FILE_UTANG="${2:-${ROOT}/scripts/thin-ui-utang.txt}"
 
 if [[ ! -d "$DIR_KT" ]]; then
+  if [[ $# -eq 0 ]]; then
+    echo "OK: cek-thin-ui dilewati karena direktori Kotlin belum ada (${DIR_KT})."
+    exit 0
+  fi
   echo "GAGAL: direktori Kotlin tidak ditemukan: ${DIR_KT}" >&2
   exit 1
 fi
