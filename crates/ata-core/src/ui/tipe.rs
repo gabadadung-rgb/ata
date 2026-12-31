@@ -122,6 +122,7 @@ pub enum Action {
     CloseSession {
         counted_cash: i64,
         deposited_cash: i64,
+        pin: String,
     },
     /// Menutup layar ringkasan hasil tutup kasir tanpa mengubah data kas atau sesi.
     /// Diabaikan jika sedang tidak berada di layar `Screen::BukaKasir`.

@@ -239,7 +239,6 @@ fn ffi_tujuh_kode_error_baru_dan_duplikat_sku_barcode() {
                 unit_id: id(161),
                 qty_milli: Some(1_000),
                 nominal_terkunci_rp: None,
-                sekarang_ms: 1_700_000_002_000,
             })
             .expect_err("unit beda produk wajib ditolak"),
     );
@@ -255,7 +254,6 @@ fn ffi_tujuh_kode_error_baru_dan_duplikat_sku_barcode() {
                 unit_id: id(152),
                 qty_milli: Some(1_500),
                 nominal_terkunci_rp: None,
-                sekarang_ms: 1_700_000_002_000,
             })
             .expect_err("pecahan wajib ditolak"),
     );
@@ -270,7 +268,6 @@ fn ffi_tujuh_kode_error_baru_dan_duplikat_sku_barcode() {
             unit_id: id(152),
             qty_milli: Some(1_000),
             nominal_terkunci_rp: None,
-            sekarang_ms: 1_700_000_002_000,
         })
         .expect("tambah baris karung");
     let _ = mesin
@@ -334,7 +331,6 @@ fn ffi_tujuh_kode_error_baru_dan_duplikat_sku_barcode() {
                 unit_id: id(162),
                 qty_milli: Some(1_000),
                 nominal_terkunci_rp: None,
-                sekarang_ms: 1_700_000_003_000,
             })
             .expect_err("unit nonaktif wajib ditolak"),
     );

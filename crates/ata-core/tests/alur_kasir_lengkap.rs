@@ -419,6 +419,7 @@ fn alur_lengkap_buka_kasir_sampai_tutup_kasir() {
         .dispatch(Action::CloseSession {
             counted_cash: 145_000,
             deposited_cash: 100_000,
+            pin: "123456".to_owned(),
         })
         .unwrap();
     assert_eq!(st.screen, Screen::BukaKasir);
@@ -544,6 +545,7 @@ fn validasi_scan_bayar_revisi_usang_dan_pemulihan_keranjang() {
             .dispatch(Action::CloseSession {
                 counted_cash: 0,
                 deposited_cash: 0,
+                pin: "123456".to_owned(),
             })
             .unwrap_err();
         assert_eq!(err.code, UiErrorCode::NoOpenSession);

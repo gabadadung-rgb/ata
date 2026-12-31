@@ -1,16 +1,16 @@
 //! Aturan validasi panjang input PIN dan nilai bawaan tampilan barang/satuan (PR-2.7).
 //!
-//! Nilai dan aturan disamakan persis dengan kode Kotlin di `main`:
-//! - `MainActivity.kt:1378`: batas panjang PIN 12 digit angka.
+//! Nilai dan aturan:
+//! - `ADR-0046`: batas panjang input PIN diseragamkan menjadi 6 digit angka ASCII.
 //! - `LayarDaftarBarang.kt:197-198`: `isiDasarBulat.coerceAtLeast(1L)` dan `sellPriceRp ?: 0L`.
 //! - `LayarJualSatuan.kt:73-75`: satuan bawaan `"Kg"`, isi `1`, harga `18_000`, dasar, boleh pecahan.
 
 use crate::uang::SKALA_MILLI;
 
-/// Batas maksimum digit PIN yang boleh diketik pada layar masuk.
-pub const BATAS_PANJANG_PIN: usize = 12;
+/// Batas maksimum digit PIN yang boleh diketik pada layar masuk (`ADR-0046`).
+pub const BATAS_PANJANG_PIN: usize = 6;
 
-/// Memeriksa apakah teks PIN yang sedang diketik hanya berisi digit ASCII dengan panjang `<= 12`.
+/// Memeriksa apakah teks PIN yang sedang diketik hanya berisi digit ASCII dengan panjang `<= 6`.
 #[must_use]
 pub fn validasi_input_pin_sedang_diketik(input: &str) -> bool {
     input.len() <= BATAS_PANJANG_PIN && input.chars().all(|c| c.is_ascii_digit())
@@ -63,13 +63,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn validasi_input_pin_sesuai_batas_main() {
+    fn validasi_input_pin_sesuai_batas_enam_digit() {
         assert!(validasi_input_pin_sedang_diketik(""));
         assert!(validasi_input_pin_sedang_diketik("0"));
         assert!(validasi_input_pin_sedang_diketik("123456"));
-        assert!(validasi_input_pin_sedang_diketik("123456789012"));
 
-        assert!(!validasi_input_pin_sedang_diketik("1234567890123"));
+        assert!(!validasi_input_pin_sedang_diketik("1234567"));
+        assert!(!validasi_input_pin_sedang_diketik("123456789012"));
         assert!(!validasi_input_pin_sedang_diketik("1234a"));
         assert!(!validasi_input_pin_sedang_diketik("12 34"));
         assert!(!validasi_input_pin_sedang_diketik("-1234"));

@@ -1,5 +1,5 @@
-//! Tes `ata-ffi` untuk aturan PR-2.7:
-//! - `validasi_input_pin_ffi` (panjang <= 12 dan hanya digit ASCII).
+//! Tes `ata-ffi` untuk aturan PR-2.7 (diperbarui ke 6 digit oleh ADR-0046):
+//! - `validasi_input_pin_ffi` (panjang <= 6 dan hanya digit ASCII).
 //! - `buat_uuid_v7_baru_ffi` (16 byte, versi 7, varian RFC 9562, monotonik).
 //! - `satuan_bawaan_ffi` (nilai sama persis dengan `LayarJualSatuan.kt` di `main`).
 
@@ -9,8 +9,8 @@ use ata_ffi::tampilan_thin_ui::{buat_uuid_v7_baru_ffi, satuan_bawaan_ffi, valida
 fn validasi_input_pin_ffi_meneruskan_ke_ata_core() {
     assert!(validasi_input_pin_ffi(String::new()));
     assert!(validasi_input_pin_ffi("123456".to_owned()));
-    assert!(validasi_input_pin_ffi("123456789012".to_owned()));
-    assert!(!validasi_input_pin_ffi("1234567890123".to_owned()));
+    assert!(!validasi_input_pin_ffi("1234567".to_owned()));
+    assert!(!validasi_input_pin_ffi("123456789012".to_owned()));
     assert!(!validasi_input_pin_ffi("12a4".to_owned()));
     assert!(!validasi_input_pin_ffi("12 34".to_owned()));
     assert!(!validasi_input_pin_ffi("١٢٣٤".to_owned()));

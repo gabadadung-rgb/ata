@@ -78,7 +78,7 @@ pub fn harus_keluar_menyiapkan_data_toko_ffi(initial_sync_done: bool) -> bool {
     harus_keluar_menyiapkan_data_toko(initial_sync_done)
 }
 
-/// Memeriksa apakah input PIN yang sedang diketik hanya berisi digit ASCII dengan panjang <= 12.
+/// Memeriksa apakah input PIN yang sedang diketik hanya berisi digit ASCII dengan panjang <= 6.
 #[uniffi::export]
 pub fn validasi_input_pin_ffi(input: String) -> bool {
     ata_core::pin_dan_bawaan::validasi_input_pin_sedang_diketik(&input)
@@ -313,18 +313,19 @@ pub fn validasi_form_barang_ffi(
 impl FfiMesinKasir {
     /// Menghitung pratinjau jual satuan dengan membaca harga, isi, dan `allow_fraction`
     /// langsung dari database di `ata-core`. Kotlin hanya mengirim `product_id`, `unit_id`,
-    /// `mode`, dan `teks_input` (beserta timestamp).
+    /// `mode`, dan `teks_input`; waktu diambil dari jam internal Rust.
     pub fn pratinjau_jual_satuan(
         &self,
         product_id: Vec<u8>,
         unit_id: Vec<u8>,
         mode: FfiModeJualSatuan,
         teks_input: String,
-        sekarang_ms: i64,
     ) -> Result<FfiPratinjauJualSatuan, FfiUiError> {
+        crate::pastikan_login_ffi(self, false)?;
         let pid = ke_id_16(&product_id, "product_id")?;
         let uid = ke_id_16(&unit_id, "unit_id")?;
         let mode_core = dari_ffi_mode_jual(mode);
+        let sekarang_ms = self.mesin.jam().sekarang_ms();
         let hasil = self
             .mesin
             .dengan_db(|db| {
@@ -357,6 +358,7 @@ impl FfiMesinKasir {
         revision: i64,
         tambah: bool,
     ) -> Result<FfiViewState, FfiUiError> {
+        crate::pastikan_login_ffi(self, false)?;
         let cart_id = self
             .mesin
             .keranjang_aktif()

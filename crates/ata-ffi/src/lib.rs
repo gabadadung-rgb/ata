@@ -286,6 +286,7 @@ pub enum FfiAction {
     CloseSession {
         counted_cash: i64,
         deposited_cash: i64,
+        pin: String,
     },
     /// Menutup layar ringkasan hasil tutup kasir tanpa mengubah data kas atau sesi.
     DismissLastClose,
@@ -630,9 +631,11 @@ impl FfiMesinKasir {
             FfiAction::CloseSession {
                 counted_cash,
                 deposited_cash,
+                pin,
             } => Action::CloseSession {
                 counted_cash,
                 deposited_cash,
+                pin,
             },
             FfiAction::DismissLastClose => Action::DismissLastClose,
         };
@@ -647,6 +650,52 @@ impl FfiMesinKasir {
 fn parse_id_16(bytes: &[u8], kode_detail: &'static str) -> Result<[u8; 16], FfiUiError> {
     <[u8; 16]>::try_from(bytes)
         .map_err(|_| FfiUiError::dari(FfiUiErrorCode::InvalidInput, Some(kode_detail.to_owned())))
+}
+
+/// Memastikan ada pengguna login aktif (atau pemilik shift terbuka bila diizinkan)
+/// dengan memeriksa ulang kolom `active` dari database (`ADR-0036`).
+pub(crate) fn pastikan_login_ffi(
+    mesin: &FfiMesinKasir,
+    boleh_hanya_tutup_shift: bool,
+) -> Result<(), FfiUiError> {
+    let Some(pengguna) = mesin.mesin.pengguna_login().map_err(peta_error)? else {
+        return Err(FfiUiError::dari(FfiUiErrorCode::Unauthorized, None));
+    };
+    if pengguna.hanya_tutup_shift && !boleh_hanya_tutup_shift {
+        return Err(FfiUiError::dari(FfiUiErrorCode::Unauthorized, None));
+    }
+    let user_id = pengguna.user_id;
+    let aktif_dan_sah = mesin
+        .mesin
+        .dengan_db(|db| {
+            let conn = db.conn();
+            let active: Option<i64> = conn
+                .query_row(
+                    "SELECT active FROM app_user WHERE user_id = ?1",
+                    [&user_id[..]],
+                    |r| r.get(0),
+                )
+                .ok();
+            if active == Some(1) {
+                return Ok(true);
+            }
+            if !boleh_hanya_tutup_shift {
+                return Ok(false);
+            }
+            let pemilik_shift: Option<i64> = conn
+                .query_row(
+                    "SELECT 1 FROM cash_session WHERE closed_at IS NULL AND cashier_id = ?1 LIMIT 1",
+                    [&user_id[..]],
+                    |r| r.get(0),
+                )
+                .ok();
+            Ok(pemilik_shift.is_some())
+        })
+        .map_err(peta_error)?;
+    if !aktif_dan_sah {
+        return Err(FfiUiError::dari(FfiUiErrorCode::Unauthorized, None));
+    }
+    Ok(())
 }
 
 #[cfg(feature = "dev-seed")]

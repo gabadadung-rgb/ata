@@ -602,6 +602,7 @@ fn adr0036_login_terbatas_daftar_pengguna_dan_tutup_shift_dengan_keranjang() -> 
     let view_tutup = mesin.dispatch(Action::CloseSession {
         counted_cash: 50_000,
         deposited_cash: 0,
+        pin: "1234".to_owned(),
     })?;
     assert!(view_tutup.cashier.is_none());
     assert_eq!(view_tutup.screen, Screen::Masuk);
@@ -724,6 +725,7 @@ fn kasir_nonaktif_di_tengah_sesi_otomatis_masuk_mode_terbatas_atau_logout() -> T
     let v_tutup = mesin.dispatch(Action::CloseSession {
         counted_cash: 50_000,
         deposited_cash: 0,
+        pin: "1234".to_owned(),
     })?;
     assert!(v_tutup.cashier.is_none());
     assert_eq!(v_tutup.screen, Screen::Masuk);

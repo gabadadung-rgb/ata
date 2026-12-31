@@ -1045,6 +1045,7 @@ async fn skenario_1_internet_putus_lalu_nyambung() {
         .dispatch(Action::CloseSession {
             counted_cash: 100_000,
             deposited_cash: 50_000,
+            pin: "1234".to_owned(),
         })
         .unwrap();
 

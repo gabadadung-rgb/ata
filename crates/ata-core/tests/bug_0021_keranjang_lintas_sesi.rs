@@ -137,6 +137,7 @@ fn keranjang_open_otomatis_dropped_saat_tutup_kasir() -> Result<(), Box<dyn std:
     let _ = mesin.dispatch(Action::CloseSession {
         counted_cash: 100_000,
         deposited_cash: 0,
+        pin: "123456".to_owned(),
     })?;
 
     let db = buka_db(&jalur, &KunciDb::dari_bytes(KUNCI_DB))?;
@@ -202,6 +203,7 @@ fn keranjang_held_disegarkan_harga_terbaru_saat_resume() -> Result<(), Box<dyn s
     let _ = mesin.dispatch(Action::CloseSession {
         counted_cash: 100_000,
         deposited_cash: 0,
+        pin: "123456".to_owned(),
     })?;
 
     let t2 = t1 + 86_400_000;
@@ -429,6 +431,7 @@ fn resume_keranjang_harga_berubah_dan_diskon_persen_dihitung_ulang()
     let _ = mesin.dispatch(Action::CloseSession {
         counted_cash: 100_000,
         deposited_cash: 0,
+        pin: "123456".to_owned(),
     })?;
 
     // Harga naik dari 10.000 menjadi 20.000.
@@ -506,6 +509,7 @@ fn viewstate_melaporkan_jumlah_keranjang_terbuka_sebelum_tutup_kasir()
     let s_tutup = mesin.dispatch(Action::CloseSession {
         counted_cash: 100_000,
         deposited_cash: 0,
+        pin: "123456".to_owned(),
     })?;
     assert_eq!(s_tutup.open_cart_count, 0);
     Ok(())

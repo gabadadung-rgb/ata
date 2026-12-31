@@ -203,14 +203,10 @@ fn ffi_simpan_barang_tutup_buka_dan_jual_nominal_5000() {
         1,
     )
     .expect("buka ulang mesin");
-    let daftar = mesin.daftar_barang_dengan_satuan().expect("daftar barang");
-    let gula = daftar
-        .iter()
-        .find(|p| p.sku == "GULA-FFI")
-        .expect("gula harus masih ada sesudah buka ulang");
-    assert_eq!(gula.units.len(), 2);
+    // Tanpa login ulang sesudah buka ulang, daftar_barang_dengan_satuan wajib ditolak.
+    assert!(mesin.daftar_barang_dengan_satuan().is_err());
 
-    // 4) Buka kasir pakai user Siti (PIN 123456), buat keranjang.
+    // 4) Login ulang user Siti (PIN 123456), periksa barang & 2 satuannya tetap ada, lalu buka kasir.
     let st = mesin.state_saat_ini().expect("state");
     let user_id = st
         .users
@@ -225,6 +221,13 @@ fn ffi_simpan_barang_tutup_buka_dan_jual_nominal_5000() {
             pin: "123456".to_owned(),
         })
         .expect("login");
+    let daftar = mesin.daftar_barang_dengan_satuan().expect("daftar barang");
+    let gula = daftar
+        .iter()
+        .find(|p| p.sku == "GULA-FFI")
+        .expect("gula harus masih ada sesudah buka ulang");
+    assert_eq!(gula.units.len(), 2);
+
     let _ = mesin
         .dispatch(FfiAction::OpenSession {
             opening_cash: 100_000,
@@ -256,7 +259,6 @@ fn ffi_simpan_barang_tutup_buka_dan_jual_nominal_5000() {
                     unit_id: uid,
                     qty_milli: qty,
                     nominal_terkunci_rp: nom,
-                    sekarang_ms: 1_700_000_004_000,
                 })
                 .is_err()
         );
@@ -271,7 +273,6 @@ fn ffi_simpan_barang_tutup_buka_dan_jual_nominal_5000() {
             unit_id: id(151),
             qty_milli: None,
             nominal_terkunci_rp: Some(5_000),
-            sekarang_ms: 1_700_000_004_000,
         })
         .expect("tambah nominal");
     assert_eq!(hasil.unit_name, "Kg");

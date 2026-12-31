@@ -76,6 +76,7 @@ fn tutup_kasir_normal_kurang_lebih_dan_validasi() {
         .dispatch(FfiAction::CloseSession {
             counted_cash: 0,
             deposited_cash: 0,
+            pin: "123456".to_owned(),
         })
         .unwrap_err();
     assert_eq!(err_belum_login.code(), FfiUiErrorCode::Unauthorized);
@@ -93,6 +94,7 @@ fn tutup_kasir_normal_kurang_lebih_dan_validasi() {
         .dispatch(FfiAction::CloseSession {
             counted_cash: 0,
             deposited_cash: 0,
+            pin: "123456".to_owned(),
         })
         .unwrap_err();
     assert_eq!(err_tutup_tanpa_sesi.code(), FfiUiErrorCode::NoOpenSession);
@@ -133,6 +135,7 @@ fn tutup_kasir_normal_kurang_lebih_dan_validasi() {
         .dispatch(FfiAction::CloseSession {
             counted_cash: -1,
             deposited_cash: 0,
+            pin: "123456".to_owned(),
         })
         .unwrap_err();
     assert_eq!(err_neg_hitung.code(), FfiUiErrorCode::InvalidInput);
@@ -142,6 +145,7 @@ fn tutup_kasir_normal_kurang_lebih_dan_validasi() {
         .dispatch(FfiAction::CloseSession {
             counted_cash: 118_000,
             deposited_cash: -500,
+            pin: "123456".to_owned(),
         })
         .unwrap_err();
     assert_eq!(err_neg_setor.code(), FfiUiErrorCode::InvalidInput);
@@ -151,6 +155,7 @@ fn tutup_kasir_normal_kurang_lebih_dan_validasi() {
         .dispatch(FfiAction::CloseSession {
             counted_cash: 110_000,
             deposited_cash: 115_000,
+            pin: "123456".to_owned(),
         })
         .unwrap_err();
     assert_eq!(err_lebih_setor.code(), FfiUiErrorCode::InvalidInput);
@@ -160,6 +165,7 @@ fn tutup_kasir_normal_kurang_lebih_dan_validasi() {
         .dispatch(FfiAction::CloseSession {
             counted_cash: 115_000,
             deposited_cash: 100_000,
+            pin: "123456".to_owned(),
         })
         .unwrap();
     assert_eq!(st_setelah.screen, FfiScreen::BukaKasir);
@@ -189,6 +195,7 @@ fn tutup_kasir_normal_kurang_lebih_dan_validasi() {
         .dispatch(FfiAction::CloseSession {
             counted_cash: 50_000,
             deposited_cash: 50_000,
+            pin: "123456".to_owned(),
         })
         .unwrap();
     let hasil2 = st_tutup2.last_close.unwrap();
@@ -210,6 +217,7 @@ fn tutup_kasir_normal_kurang_lebih_dan_validasi() {
         .dispatch(FfiAction::CloseSession {
             counted_cash: 27_000,
             deposited_cash: 20_000,
+            pin: "123456".to_owned(),
         })
         .unwrap();
     let hasil3 = st_tutup3.last_close.unwrap();
