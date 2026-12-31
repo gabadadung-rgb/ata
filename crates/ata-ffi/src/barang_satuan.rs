@@ -54,8 +54,10 @@ pub struct FfiSatuanView {
     pub conversion_milli: i64,
     pub isi_teks: String,
     pub isi_dasar_bulat: i64,
+    pub isi_dasar_aman: i64,
     pub barcode: Option<String>,
     pub sell_price_rp: Option<i64>,
+    pub harga_jual_tampil_rp: i64,
     pub is_base: bool,
     pub active: bool,
     pub allow_fraction: bool,
@@ -268,6 +270,7 @@ impl FfiMesinKasir {
                     };
                     let unit_rows = match ustmt.query_map([pid.as_slice()], |r| {
                         let conversion_milli: i64 = r.get(2)?;
+                        let sell_price_rp: Option<i64> = r.get(4)?;
                         Ok(FfiSatuanView {
                             unit_id: r.get(0)?,
                             unit_name: r.get(1)?,
@@ -276,8 +279,14 @@ impl FfiMesinKasir {
                                 conversion_milli,
                             ),
                             isi_dasar_bulat: conversion_milli / ata_core::uang::SKALA_MILLI,
+                            isi_dasar_aman: ata_core::pin_dan_bawaan::isi_dasar_aman_dari_milli(
+                                conversion_milli,
+                            ),
                             barcode: r.get(3)?,
-                            sell_price_rp: r.get(4)?,
+                            sell_price_rp,
+                            harga_jual_tampil_rp: ata_core::pin_dan_bawaan::harga_jual_tampil_rp(
+                                sell_price_rp,
+                            ),
                             is_base: r.get::<_, i64>(5)? != 0,
                             active: r.get::<_, i64>(6)? != 0,
                             allow_fraction: r.get::<_, i64>(7)? != 0,

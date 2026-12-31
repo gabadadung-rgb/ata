@@ -83,7 +83,9 @@ class SumberJamAndroid : FfiSumberJam {
  * Adaptor pembuat ID UUIDv7 ke kontrak UniFFI `ata-ffi`.
  */
 class PembuatIdAndroid(
-    private val pembuat: PembuatUuidV7 = PembuatUuidV7(),
+    private val pembuat: () -> ByteArray = {
+        uniffi.ata_ffi.buatUuidV7BaruFfi(System.currentTimeMillis())
+    },
 ) : FfiPembuatId {
-    override fun idBaru(): ByteArray = pembuat.buatBytes()
+    override fun idBaru(): ByteArray = pembuat()
 }

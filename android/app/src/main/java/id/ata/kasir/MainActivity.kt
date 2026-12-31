@@ -1375,7 +1375,7 @@ private fun LayarMasuk(
                     OutlinedTextField(
                         value = pin,
                         onValueChange = { input ->
-                            if (input.all { it.isDigit() } && input.length <= 12) {
+                            if (uniffi.ata_ffi.validasiInputPinFfi(input)) {
                                 pin = input
                             }
                         },

@@ -78,6 +78,48 @@ pub fn harus_keluar_menyiapkan_data_toko_ffi(initial_sync_done: bool) -> bool {
     harus_keluar_menyiapkan_data_toko(initial_sync_done)
 }
 
+/// Memeriksa apakah input PIN yang sedang diketik hanya berisi digit ASCII dengan panjang <= 12.
+#[uniffi::export]
+pub fn validasi_input_pin_ffi(input: String) -> bool {
+    ata_core::pin_dan_bawaan::validasi_input_pin_sedang_diketik(&input)
+}
+
+/// Membentuk UUIDv7 16 byte monotonik (RFC 9562) di `ata-core`.
+#[uniffi::export]
+pub fn buat_uuid_v7_baru_ffi(sekarang_ms: i64) -> Result<Vec<u8>, FfiUiError> {
+    ata_core::id_uuid::buat_uuid_v7_baru(sekarang_ms)
+        .map(|b| b.to_vec())
+        .map_err(|e| FfiUiError::Kode {
+            code: FfiUiErrorCode::InvalidInput,
+            detail: Some(e.to_string()),
+            sisa_percobaan: None,
+            locked_until_ms: None,
+        })
+}
+
+/// Data satuan bawaan dari `ata-core` bila indeks satuan layar jual di luar daftar.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiSatuanBawaan {
+    pub nama: String,
+    pub isi_dasar: i64,
+    pub harga_jual_rp: i64,
+    pub adalah_dasar: bool,
+    pub boleh_pecahan: bool,
+}
+
+/// Mengembalikan satuan bawaan resmi dari `ata-core` (`"Kg"`, isi `1`, harga `18_000`, dasar, pecahan).
+#[uniffi::export]
+pub fn satuan_bawaan_ffi() -> FfiSatuanBawaan {
+    let s = ata_core::pin_dan_bawaan::satuan_bawaan();
+    FfiSatuanBawaan {
+        nama: s.nama.to_owned(),
+        isi_dasar: s.isi_dasar,
+        harga_jual_rp: s.harga_jual_rp,
+        adalah_dasar: s.adalah_dasar,
+        boleh_pecahan: s.boleh_pecahan,
+    }
+}
+
 /// Hasil pratinjau layar Jual Satuan (Utuh / Berat / Nominal) dari `ata-core`.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiPratinjauJualSatuan {

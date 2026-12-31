@@ -194,8 +194,8 @@ internal fun FfiBarangDenganSatuanView.keBarangLatihan(): BarangLatihan = Barang
     satuanList = units.map { u ->
         SatuanLatihan(
             nama = u.unitName,
-            isiDasar = u.isiDasarBulat.coerceAtLeast(1L),
-            hargaJualRp = u.sellPriceRp ?: 0L,
+            isiDasar = u.isiDasarAman,
+            hargaJualRp = u.hargaJualTampilRp,
             adalahDasar = u.isBase,
             bolehPecahan = u.allowFraction,
             barcode = u.barcode.orEmpty(),
