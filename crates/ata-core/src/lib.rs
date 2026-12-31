@@ -12,6 +12,7 @@ pub mod enkripsi_offline;
 mod enkripsi_sesi_dan_rotasi;
 pub mod hitung_satuan;
 pub mod id_uuid;
+pub mod json_protokol;
 pub mod kunci_server_lokal;
 pub mod master_barang_lokal;
 pub mod pendaftaran;

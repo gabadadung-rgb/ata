@@ -3,7 +3,6 @@ package id.ata.kasir
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
-import java.math.BigInteger
 import java.net.ConnectException
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
@@ -12,18 +11,27 @@ import java.net.UnknownHostException
 import java.nio.charset.StandardCharsets
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLException
-import org.json.JSONException
-import org.json.JSONObject
+import uniffi.ata_ffi.FfiBalasanDownlink409
 import uniffi.ata_ffi.FfiBalasanKirim
 import uniffi.ata_ffi.FfiBalasanStatusServer
 import uniffi.ata_ffi.FfiErrorKirimJaringan
 import uniffi.ata_ffi.FfiErrorUnduhJaringan
+import uniffi.ata_ffi.FfiErrorUraiKirim
 import uniffi.ata_ffi.FfiPengirimSinkron
 import uniffi.ata_ffi.FfiPengunduhSinkron
 import uniffi.ata_ffi.FfiPerintahKirim
 import uniffi.ata_ffi.FfiStatusBalasanPerintah
-import uniffi.ata_ffi.FfiUiException
 import uniffi.ata_ffi.FfiStatusPerangkat
+import uniffi.ata_ffi.FfiUiException
+import uniffi.ata_ffi.susunJsonDaftarPerangkatFfi
+import uniffi.ata_ffi.susunJsonKirimPerintahFfi
+import uniffi.ata_ffi.uraiBalasanDaftarOkFfi
+import uniffi.ata_ffi.uraiBalasanDownlink409Ffi
+import uniffi.ata_ffi.uraiBalasanKirimPerintahFfi
+import uniffi.ata_ffi.uraiBalasanStatusPerangkatFfi
+import uniffi.ata_ffi.uraiBalasanTrustAnchorOkFfi
+import uniffi.ata_ffi.uraiErrorSederhanaAmanFfi
+import uniffi.ata_ffi.uraiErrorSederhanaKetatFfi
 
 /** Status balasan `POST /v1/commands` sesuai teknis bagian 2.4 dan `ata-server/src/handler.rs`. */
 enum class StatusBalasanPerintah {
@@ -169,22 +177,19 @@ class KlienSinkronHttps internal constructor(
             conn = koneksi
             val statusCode = koneksi.responseCode
             if (statusCode == HttpURLConnection.HTTP_OK) {
-                val obj = try {
-                    parseObjekJson(bacaTeksTerbatas(koneksi.inputStream, BATAS_MAKS_BYTE_JSON))
+                val teks = try {
+                    bacaTeksTerbatas(koneksi.inputStream, BATAS_MAKS_BYTE_JSON)
                 } catch (e: ErrorKirimJaringan.BalasanRusak) {
                     throw FfiErrorUnduhJaringan.Sementara(e.message ?: "balasan trust-anchor rusak")
                 }
-                val tenantBalasan = obj.optString("tenant_id", "").trim().lowercase()
-                if (tenantBalasan != tenantUuid.lowercase()) {
-                    throw FfiErrorUnduhJaringan.Sementara("tenant_id balasan trust-anchor tidak cocok")
+                return try {
+                    uraiBalasanTrustAnchorOkFfi(teks, tenantUuid)
+                } catch (e: FfiUiException.Kode) {
+                    throw FfiErrorUnduhJaringan.Sementara(e.detail ?: "balasan trust-anchor rusak")
                 }
-                val hexKey = obj.optString("verify_key_ed25519_hex", "").trim()
-                return parseHex32Bytes(hexKey)
-                    ?: throw FfiErrorUnduhJaringan.Sementara("verify_key_ed25519_hex pada balasan tidak valid")
             }
             if (statusCode == HttpURLConnection.HTTP_UNAVAILABLE) {
-                val objErr = bacaJsonAman(koneksi.errorStream)
-                val errCode = objErr?.optString("error", "")?.trim().orEmpty()
+                val errCode = bacaTeksAman(koneksi.errorStream)?.let { uraiErrorSederhanaAmanFfi(it) }.orEmpty()
                 if (errCode == "TRUST_ANCHOR_NOT_CONFIGURED") {
                     return null
                 }
@@ -251,23 +256,20 @@ class KlienSinkronHttps internal constructor(
             conn = koneksi
             val statusCode = koneksi.responseCode
             if (statusCode == HttpURLConnection.HTTP_CONFLICT) {
-                val obj = bacaJsonAman(koneksi.errorStream)
-                val code = obj?.optString("code", "")?.trim().orEmpty()
-                val detail = obj?.optString("detail", "")?.trim()
-                    ?.takeIf { it.isNotEmpty() } ?: code
-                when (code) {
-                    "RESYNC_REQUIRED" -> {
-                        val serverEpochStr = obj?.optString("server_epoch", "")?.trim().orEmpty()
-                        val serverEpochBytes = parseUuidKeBytes(serverEpochStr)
-                        if (serverEpochBytes == null || serverEpochBytes.all { it == 0.toByte() }) {
-                            throw FfiErrorUnduhJaringan.Sementara("server_epoch pada 409 RESYNC_REQUIRED tidak valid")
-                        }
-                        throw FfiErrorUnduhJaringan.ResyncRequired(serverEpochBytes, detail)
+                val teks = bacaTeksAman(koneksi.errorStream).orEmpty()
+                val hasil409 = try {
+                    uraiBalasanDownlink409Ffi(teks)
+                } catch (e: FfiUiException.Kode) {
+                    throw FfiErrorUnduhJaringan.Sementara(e.detail ?: "server_epoch pada 409 RESYNC_REQUIRED tidak valid")
+                }
+                when (hasil409) {
+                    is FfiBalasanDownlink409.ResyncRequired -> {
+                        throw FfiErrorUnduhJaringan.ResyncRequired(hasil409.serverEpoch, hasil409.detail)
                     }
-                    "UPDATE_REQUIRED" -> {
-                        throw FfiErrorUnduhJaringan.UpdateRequired(detail)
+                    is FfiBalasanDownlink409.UpdateRequired -> {
+                        throw FfiErrorUnduhJaringan.UpdateRequired(hasil409.detail)
                     }
-                    else -> {
+                    FfiBalasanDownlink409.Lainnya -> {
                         throw FfiErrorUnduhJaringan.Sementara("server unduh membalas HTTP 409")
                     }
                 }
@@ -318,8 +320,9 @@ class KlienSinkronHttps internal constructor(
                 throw ErrorKirimJaringan.ServerSementara("server status membalas HTTP $code", code)
             }
             if (code == HttpURLConnection.HTTP_BAD_REQUEST || code == HttpURLConnection.HTTP_NOT_FOUND) {
-                val objError = bacaJsonAman(koneksi.errorStream)
-                val kodeError = objError?.optString("error", "")?.takeIf { it.isNotBlank() }
+                val kodeError = bacaTeksAman(koneksi.errorStream)
+                    ?.let { uraiErrorSederhanaAmanFfi(it) }
+                    ?.takeIf { it.isNotBlank() }
                     ?: "HTTP_$code"
                 throw ErrorKirimJaringan.PermintaanDitolak("permintaan status ditolak (HTTP $code)", kodeError)
             }
@@ -327,23 +330,17 @@ class KlienSinkronHttps internal constructor(
                 throw ErrorKirimJaringan.BalasanRusak("kode HTTP status tidak dikenali: $code")
             }
 
-            val obj = parseObjekJson(bacaTeksTerbatas(koneksi.inputStream, BATAS_MAKS_BYTE_JSON))
-            val devId = bacaStringWajib(obj, "device_id")
-            val statusStr = bacaStringWajib(obj, "status")
-            val status = when (statusStr) {
-                "active" -> StatusPerangkat.ACTIVE
-                "draining" -> StatusPerangkat.DRAINING
-                "revoked" -> StatusPerangkat.REVOKED
-                "lost" -> StatusPerangkat.LOST
-                else -> throw ErrorKirimJaringan.BalasanRusak("status perangkat tidak dikenali")
+            val teks = bacaTeksTerbatas(koneksi.inputStream, BATAS_MAKS_BYTE_JSON)
+            val parsed = try {
+                uraiBalasanStatusPerangkatFfi(teks)
+            } catch (e: FfiUiException.Kode) {
+                throw ErrorKirimJaringan.BalasanRusak(e.detail ?: "balasan status rusak", e)
             }
-            val lastSeq = bacaULongWajib(obj, "last_seq")
-            val durableSeq = bacaULongWajib(obj, "durable_seq")
             return BalasanStatusPerangkat(
-                deviceId = devId,
-                status = status,
-                lastSeq = lastSeq,
-                durableSeq = durableSeq,
+                deviceId = parsed.deviceId,
+                status = dariFfiStatusPerangkat(parsed.status),
+                lastSeq = parsed.lastSeq,
+                durableSeq = parsed.durableSeq,
             )
         } catch (e: ErrorKirimJaringan) {
             throw e
@@ -360,13 +357,12 @@ class KlienSinkronHttps internal constructor(
 
     /** Memanggil `POST /v1/commands` dengan isi hex JSON dan memvalidasi kecocokan kode HTTP vs status. */
     fun kirimPerintah(request: PermintaanKirimPerintah): BalasanKirimPerintah {
-        val payloadJson = JSONObject()
-            .put("header", keHexKecil(request.header))
-            .put("body", keHexKecil(request.body))
-            .put("prev_hash", keHexKecil(request.prevHash))
-            .put("hash", keHexKecil(request.hash))
-            .toString()
-            .toByteArray(StandardCharsets.UTF_8)
+        val payloadJson = susunJsonKirimPerintahFfi(
+            header = request.header,
+            body = request.body,
+            prevHash = request.prevHash,
+            hash = request.hash,
+        )
 
         val url = URL("$baseUrlBersih/v1/commands")
         var conn: HttpURLConnection? = null
@@ -397,28 +393,20 @@ class KlienSinkronHttps internal constructor(
                 else -> throw ErrorKirimJaringan.BalasanRusak("kode HTTP perintah tidak dikenali: $code")
             }
 
-            val obj = parseObjekJson(bacaTeksTerbatas(stream, BATAS_MAKS_BYTE_JSON))
-
-            // Pada HTTP 400, respons dengan field "error" (tanpa "status") bukan balasan perintah.
-            if (code == HttpURLConnection.HTTP_BAD_REQUEST && obj.has("error") && !obj.has("status")) {
-                val kodeError = obj.optString("error", "").takeIf { it.isNotBlank() }
-                    ?: "INVALID_REQUEST"
-                val detail = obj.optString("detail", "")
-                val pesan = if (detail.isNotBlank()) "$kodeError: $detail" else kodeError
-                throw ErrorKirimJaringan.PermintaanDitolak(pesan, kodeError)
+            val teks = bacaTeksTerbatas(stream, BATAS_MAKS_BYTE_JSON)
+            val parsed = try {
+                uraiBalasanKirimPerintahFfi(code.toUShort(), teks)
+            } catch (e: FfiErrorUraiKirim.PermintaanDitolak) {
+                throw ErrorKirimJaringan.PermintaanDitolak(e.pesan, e.kodeError)
+            } catch (e: FfiErrorUraiKirim.BalasanRusak) {
+                throw ErrorKirimJaringan.BalasanRusak(e.pesan, e)
             }
 
-            val status = parseStatusBalasan(bacaStringWajib(obj, "status"))
-            pastikanStatusCocokDenganHttp(code, status)
-            val lastSeq = bacaULongWajib(obj, "last_seq")
-            val durableSeq = bacaULongWajib(obj, "durable_seq")
-            val detail = bacaStringOpsional(obj, "detail")
-
             return BalasanKirimPerintah(
-                status = status,
-                lastSeq = lastSeq,
-                durableSeq = durableSeq,
-                detail = detail,
+                status = dariFfiStatusBalasan(parsed.status),
+                lastSeq = parsed.lastSeq,
+                durableSeq = parsed.durableSeq,
+                detail = parsed.detail,
             )
         } catch (e: ErrorKirimJaringan) {
             throw e
@@ -447,13 +435,12 @@ class KlienSinkronHttps internal constructor(
         publicKey: ByteArray,
         proofSignature: ByteArray,
     ): BalasanDaftarPerangkat {
-        val payloadJson = JSONObject()
-            .put("tenant_id", tenantId.trim())
-            .put("enrollment_code", enrollmentCode.trim().lowercase())
-            .put("public_key", keHexKecil(publicKey))
-            .put("proof_signature", keHexKecil(proofSignature))
-            .toString()
-            .toByteArray(StandardCharsets.UTF_8)
+        val payloadJson = susunJsonDaftarPerangkatFfi(
+            tenantId = tenantId,
+            enrollmentCode = enrollmentCode,
+            publicKey = publicKey,
+            proofSignature = proofSignature,
+        )
 
         val url = URL("$baseUrlBersih/v1/devices/enroll")
         var conn: HttpURLConnection? = null
@@ -491,51 +478,36 @@ class KlienSinkronHttps internal constructor(
             }
 
             if (code == HttpURLConnection.HTTP_CREATED) {
-                val obj = try {
-                    parseObjekJson(bacaTeksTerbatas(koneksi.inputStream, BATAS_MAKS_BYTE_JSON))
+                val teks = try {
+                    bacaTeksTerbatas(koneksi.inputStream, BATAS_MAKS_BYTE_JSON)
                 } catch (e: ErrorKirimJaringan.BalasanRusak) {
                     throw ErrorDaftar.BalasanRusak(e.message ?: "balasan pendaftaran rusak", e)
                 }
-                return try {
-                    val devId = bacaStringWajib(obj, "device_id")
-                    val stId = bacaStringWajib(obj, "store_id")
-                    val stCode = bacaStringWajib(obj, "store_code")
-                    val devCode = bacaStringWajib(obj, "device_code")
-                    val status = when (bacaStringWajib(obj, "status")) {
-                        "active" -> StatusPerangkat.ACTIVE
-                        "draining" -> StatusPerangkat.DRAINING
-                        "revoked" -> StatusPerangkat.REVOKED
-                        "lost" -> StatusPerangkat.LOST
-                        else -> throw ErrorDaftar.BalasanRusak("status perangkat tidak dikenali")
-                    }
-                    val verifyKeyHex = obj.optString("verify_key_ed25519_hex", "").trim()
-                    val verifyKeyBytes = if (verifyKeyHex.isEmpty()) {
-                        null
-                    } else {
-                        parseHex32Bytes(verifyKeyHex)
-                            ?: throw ErrorDaftar.BalasanRusak("verify_key_ed25519_hex pada enroll tidak valid")
-                    }
-                    BalasanDaftarPerangkat(
-                        deviceId = devId,
-                        storeId = stId,
-                        storeCode = stCode,
-                        deviceCode = devCode,
-                        status = status,
-                        verifyKeyEd25519 = verifyKeyBytes,
-                    )
-                } catch (e: ErrorDaftar.BalasanRusak) {
-                    throw e
-                } catch (e: ErrorKirimJaringan.BalasanRusak) {
-                    throw ErrorDaftar.BalasanRusak(e.message ?: "field balasan pendaftaran tidak lengkap", e)
+                val parsed = try {
+                    uraiBalasanDaftarOkFfi(teks)
+                } catch (e: FfiUiException.Kode) {
+                    throw ErrorDaftar.BalasanRusak(e.detail ?: "field balasan pendaftaran tidak lengkap", e)
                 }
+                return BalasanDaftarPerangkat(
+                    deviceId = parsed.deviceId,
+                    storeId = parsed.storeId,
+                    storeCode = parsed.storeCode,
+                    deviceCode = parsed.deviceCode,
+                    status = dariFfiStatusPerangkat(parsed.status),
+                    verifyKeyEd25519 = parsed.verifyKeyEd25519,
+                )
             }
 
-            val objErr = try {
-                parseObjekJson(bacaTeksTerbatas(koneksi.errorStream, BATAS_MAKS_BYTE_JSON))
+            val teksErr = try {
+                bacaTeksTerbatas(koneksi.errorStream, BATAS_MAKS_BYTE_JSON)
             } catch (e: ErrorKirimJaringan.BalasanRusak) {
                 throw ErrorDaftar.BalasanRusak(e.message ?: "balasan error pendaftaran rusak", e)
             }
-            val kodeErr = objErr.optString("error", "").trim()
+            val kodeErr = try {
+                uraiErrorSederhanaKetatFfi(teksErr)
+            } catch (e: FfiUiException.Kode) {
+                throw ErrorDaftar.BalasanRusak(e.detail ?: "balasan error pendaftaran rusak", e)
+            }
             return when (code) {
                 HttpURLConnection.HTTP_BAD_REQUEST ->
                     throw ErrorDaftar.PermintaanTidakValid(kodeErr.ifBlank { "INVALID_ENROLLMENT_REQUEST" })
@@ -654,42 +626,27 @@ class KlienSinkronHttps internal constructor(
         return conn
     }
 
-    private fun pastikanStatusCocokDenganHttp(code: Int, status: StatusBalasanPerintah) {
-        val cocok = when (code) {
-            HttpURLConnection.HTTP_OK ->
-                status == StatusBalasanPerintah.ACCEPTED || status == StatusBalasanPerintah.DUPLICATE
-            HttpURLConnection.HTTP_CONFLICT ->
-                status == StatusBalasanPerintah.GAP
-            HTTP_UNPROCESSABLE_ENTITY ->
-                status == StatusBalasanPerintah.HASH_MISMATCH || status == StatusBalasanPerintah.QUARANTINED
-            HttpURLConnection.HTTP_FORBIDDEN ->
-                status == StatusBalasanPerintah.DEVICE_REJECTED
-            HttpURLConnection.HTTP_BAD_REQUEST ->
-                status == StatusBalasanPerintah.UNSUPPORTED_VERSION
-            else -> false
-        }
-        if (!cocok) {
-            throw ErrorKirimJaringan.BalasanRusak(
-                "status balasan ${status.name} tidak cocok dengan HTTP $code",
-            )
-        }
+    private fun dariFfiStatusPerangkat(s: FfiStatusPerangkat): StatusPerangkat = when (s) {
+        FfiStatusPerangkat.ACTIVE -> StatusPerangkat.ACTIVE
+        FfiStatusPerangkat.DRAINING -> StatusPerangkat.DRAINING
+        FfiStatusPerangkat.REVOKED -> StatusPerangkat.REVOKED
+        FfiStatusPerangkat.LOST -> StatusPerangkat.LOST
     }
 
-    private fun parseStatusBalasan(nilai: String): StatusBalasanPerintah = when (nilai) {
-        "ACCEPTED" -> StatusBalasanPerintah.ACCEPTED
-        "DUPLICATE" -> StatusBalasanPerintah.DUPLICATE
-        "GAP" -> StatusBalasanPerintah.GAP
-        "HASH_MISMATCH" -> StatusBalasanPerintah.HASH_MISMATCH
-        "QUARANTINED" -> StatusBalasanPerintah.QUARANTINED
-        "DEVICE_REJECTED" -> StatusBalasanPerintah.DEVICE_REJECTED
-        "UNSUPPORTED_VERSION" -> StatusBalasanPerintah.UNSUPPORTED_VERSION
-        else -> throw ErrorKirimJaringan.BalasanRusak("status balasan tidak dikenali")
+    private fun dariFfiStatusBalasan(s: FfiStatusBalasanPerintah): StatusBalasanPerintah = when (s) {
+        FfiStatusBalasanPerintah.ACCEPTED -> StatusBalasanPerintah.ACCEPTED
+        FfiStatusBalasanPerintah.DUPLICATE -> StatusBalasanPerintah.DUPLICATE
+        FfiStatusBalasanPerintah.GAP -> StatusBalasanPerintah.GAP
+        FfiStatusBalasanPerintah.HASH_MISMATCH -> StatusBalasanPerintah.HASH_MISMATCH
+        FfiStatusBalasanPerintah.QUARANTINED -> StatusBalasanPerintah.QUARANTINED
+        FfiStatusBalasanPerintah.DEVICE_REJECTED -> StatusBalasanPerintah.DEVICE_REJECTED
+        FfiStatusBalasanPerintah.UNSUPPORTED_VERSION -> StatusBalasanPerintah.UNSUPPORTED_VERSION
     }
 
-    private fun bacaJsonAman(stream: InputStream?): JSONObject? {
+    private fun bacaTeksAman(stream: InputStream?): String? {
         if (stream == null) return null
         return try {
-            parseObjekJson(bacaTeksTerbatas(stream, BATAS_MAKS_BYTE_JSON))
+            bacaTeksTerbatas(stream, BATAS_MAKS_BYTE_JSON)
         } catch (_: RuntimeException) {
             null
         } catch (_: IOException) {
@@ -705,55 +662,6 @@ class KlienSinkronHttps internal constructor(
         return String(bytes, StandardCharsets.UTF_8)
     }
 
-    private fun parseObjekJson(teks: String): JSONObject {
-        val bersih = teks.trim()
-        if (!bersih.startsWith("{") || !bersih.endsWith("}")) {
-            throw ErrorKirimJaringan.BalasanRusak("balasan bukan objek JSON valid")
-        }
-        return try {
-            JSONObject(bersih)
-        } catch (e: JSONException) {
-            throw ErrorKirimJaringan.BalasanRusak("format JSON balasan rusak", e)
-        }
-    }
-
-    private fun bacaStringWajib(obj: JSONObject, nama: String): String {
-        if (!obj.has(nama) || obj.isNull(nama)) {
-            throw ErrorKirimJaringan.BalasanRusak("field '$nama' hilang atau null")
-        }
-        val nilai = obj.opt(nama)
-        if (nilai !is String || nilai.isBlank()) {
-            throw ErrorKirimJaringan.BalasanRusak("field '$nama' wajib string tidak kosong")
-        }
-        return nilai
-    }
-
-    private fun bacaStringOpsional(obj: JSONObject, nama: String): String? {
-        if (!obj.has(nama) || obj.isNull(nama)) return null
-        val nilai = obj.opt(nama)
-        if (nilai !is String) {
-            throw ErrorKirimJaringan.BalasanRusak("field '$nama' wajib string atau null")
-        }
-        return nilai.takeIf { it.isNotEmpty() }
-    }
-
-    private fun bacaULongWajib(obj: JSONObject, nama: String): ULong {
-        if (!obj.has(nama) || obj.isNull(nama)) {
-            throw ErrorKirimJaringan.BalasanRusak("field '$nama' hilang atau null")
-        }
-        val mentah = obj.opt(nama)
-        val bigInt = when (mentah) {
-            is Int -> BigInteger.valueOf(mentah.toLong())
-            is Long -> BigInteger.valueOf(mentah)
-            is BigInteger -> mentah
-            else -> throw ErrorKirimJaringan.BalasanRusak("field '$nama' wajib bilangan bulat")
-        }
-        if (bigInt.signum() < 0 || bigInt > BATAS_MAKS_ULONG) {
-            throw ErrorKirimJaringan.BalasanRusak("field '$nama' di luar rentang uint64")
-        }
-        return bigInt.toLong().toULong()
-    }
-
     private class BatasUkuranTerlampaui : IOException("balasan melebihi batas ukuran")
 
     companion object {
@@ -765,7 +673,6 @@ class KlienSinkronHttps internal constructor(
 
         private const val HTTP_UNPROCESSABLE_ENTITY: Int = 422
         private const val UKURAN_BUFFER_BACA: Int = 8_192
-        private val BATAS_MAKS_ULONG: BigInteger = BigInteger("18446744073709551615")
 
         private fun bukaKoneksiHttps(url: URL): HttpURLConnection {
             val koneksi = url.openConnection()
