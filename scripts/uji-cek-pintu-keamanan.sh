@@ -3,6 +3,13 @@
 # Mencakup SELURUH cara tembus yang dilaporkan pemilik + makro + pub use + gagal keras.
 set -euo pipefail
 
+# Bersihkan seluruh variabel ATA_* warisan (mis. ATA_PR_ACTION=synchronize dari GitHub Actions)
+# agar tiap kasus tes jebakan hanya memakai nilai yang ditulisnya sendiri.
+for _var in "${!ATA_@}"; do
+  unset "$_var"
+done
+unset _var
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CEK_IZIN="${ROOT}/scripts/cek-daftar-izin-berkas.sh"
 CEK_AST="${ROOT}/target/debug/ata-cek-ast"
@@ -296,5 +303,12 @@ git -C "$SUB_GIT" add crates/ata-core/src/otorisasi.rs
 git -C "$SUB_GIT" commit -q -m "ubah otorisasi berlabel"
 (cd "$SUB_GIT" && ATA_MIGRATION_BASE="$BASIS_OTO" ATA_EVENT_NAME="pull_request" ATA_PENJAGA_DISETUJUI="true" ./scripts/cek-perubahan-penjaga.sh >/dev/null)
 echo "  [OK] otorisasi.rs diubah berlabel = LOLOS"
+
+# 9e) Diubah saat synchronize dengan label lama -> WAJIB MERAH
+if (cd "$SUB_GIT" && ATA_MIGRATION_BASE="$BASIS_OTO" ATA_EVENT_NAME="pull_request" ATA_PR_ACTION="synchronize" ATA_PENJAGA_DISETUJUI="true" ./scripts/cek-perubahan-penjaga.sh >/dev/null 2>&1); then
+  echo "GAGAL TES JEBAKAN [otorisasi_synchronize]: perubahan saat synchronize dengan label lama harus MERAH!" >&2
+  exit 1
+fi
+echo "  [OK] otorisasi.rs diubah saat synchronize walau berlabel = MERAH"
 
 echo "OK: seluruh tes jebakan AST syn & UniFFI PR-K1 lulus."
