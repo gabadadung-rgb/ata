@@ -4,7 +4,7 @@
 //! Seluruh kegagalan (berkas tidak terbaca, parse gagal, daftar kosong, atau
 //! item tidak terdaftar) keluar dengan kode `1` (gagal keras, tidak pernah dilewati).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,8 +12,9 @@ use std::process::ExitCode;
 
 use syn::visit::{self, Visit};
 use syn::{
-    Attribute, Expr, ExprCall, ExprLit, ExprMethodCall, ImplItemFn, Item, ItemFn, ItemImpl,
-    ItemMod, ItemTrait, ItemUse, Lit, Macro, TraitItemFn, Type, UseTree, Visibility,
+    Abi, Attribute, Expr, ExprCall, ExprLit, ExprMethodCall, ImplItemFn, Item, ItemFn,
+    ItemForeignMod, ItemImpl, ItemMod, ItemTrait, ItemUse, Lit, Macro, TraitItemFn, Type,
+    TypeBareFn, UseTree, Visibility,
 };
 
 const METODE_ROUTE_SERVER: &[&str] = &[
@@ -32,7 +33,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
     let Some(cmd) = args.get(1).map(String::as_str) else {
         eprintln!(
-            "Pemakaian:\n  ata-cek-ast core <dir_src> <dir_tests> <file_daftar> [--cetak]\n  ata-cek-ast server <dir_src> <file_daftar> [--cetak]\n  ata-cek-ast ffi-exports <file_pipeline> <file_daftar> [--cetak]"
+            "Pemakaian:\n  ata-cek-ast core <dir_src> <dir_tests> <file_daftar> [--cetak]\n  ata-cek-ast server <dir_src> <file_daftar> [--cetak]\n  ata-cek-ast ffi-exports <file_pipeline> <file_daftar> [--cetak]\n  ata-cek-ast abi <root_repo>\n  ata-cek-ast crates <root_repo> <file_conf>"
         );
         return ExitCode::FAILURE;
     };
@@ -66,6 +67,20 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             };
             jalankan_ffi_exports(Path::new(file_pipeline), Path::new(file_daftar), cetak)
+        }
+        "abi" => {
+            let Some(root_repo) = args.get(2) else {
+                eprintln!("Argumen 'abi' tidak lengkap.");
+                return ExitCode::FAILURE;
+            };
+            jalankan_abi(Path::new(root_repo))
+        }
+        "crates" => {
+            let (Some(root_repo), Some(file_conf)) = (args.get(2), args.get(3)) else {
+                eprintln!("Argumen 'crates' tidak lengkap.");
+                return ExitCode::FAILURE;
+            };
+            jalankan_crates(Path::new(root_repo), Path::new(file_conf))
         }
         lain => {
             eprintln!("Perintah tidak dikenal: {lain}");
@@ -160,6 +175,55 @@ fn punya_param_tiket(sig: &syn::Signature) -> bool {
     })
 }
 
+fn adalah_sql_tulis(s: &str) -> bool {
+    let up = s.to_ascii_uppercase();
+    [
+        "INSERT INTO",
+        "UPDATE ",
+        "DELETE FROM",
+        "REPLACE INTO",
+        "CREATE TABLE",
+        "ALTER TABLE",
+        "DROP TABLE",
+    ]
+    .iter()
+    .any(|kw| up.contains(kw))
+}
+
+struct VisitorAnalisisBody {
+    menulis_langsung: bool,
+    panggilan: BTreeSet<String>,
+}
+
+impl<'ast> Visit<'ast> for VisitorAnalisisBody {
+    fn visit_expr_method_call(&mut self, node: &'ast ExprMethodCall) {
+        let nama = node.method.to_string();
+        if matches!(nama.as_str(), "execute" | "execute_batch") {
+            self.menulis_langsung = true;
+        }
+        self.panggilan.insert(nama);
+        visit::visit_expr_method_call(self, node);
+    }
+
+    fn visit_expr_call(&mut self, node: &'ast ExprCall) {
+        if let Expr::Path(ep) = node.func.as_ref()
+            && let Some(seg) = ep.path.segments.last()
+        {
+            self.panggilan.insert(seg.ident.to_string());
+        }
+        visit::visit_expr_call(self, node);
+    }
+
+    fn visit_expr_lit(&mut self, node: &'ast ExprLit) {
+        if let Lit::Str(s) = &node.lit
+            && adalah_sql_tulis(&s.value())
+        {
+            self.menulis_langsung = true;
+        }
+        visit::visit_expr_lit(self, node);
+    }
+}
+
 fn kumpulkan_use_tree(prefix: &str, tree: &UseTree, out: &mut Vec<String>) {
     match tree {
         UseTree::Path(p) => {
@@ -222,18 +286,36 @@ struct VisitorCore {
     rel: String,
     dalam_cfg_test: bool,
     impl_self: Option<String>,
-    impl_adalah_trait: bool,
+    impl_trait: Option<String>,
     dalam_pub_trait: bool,
     items: Vec<ItemCore>,
     tes_names: BTreeSet<String>,
+    direct_writers: BTreeSet<String>,
+    call_graph: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl VisitorCore {
+    fn analisis_body(&mut self, nama_fn: &str, block: &syn::Block) {
+        let mut vb = VisitorAnalisisBody {
+            menulis_langsung: false,
+            panggilan: BTreeSet::new(),
+        };
+        vb.visit_block(block);
+        if vb.menulis_langsung {
+            self.direct_writers.insert(nama_fn.to_owned());
+        }
+        self.call_graph
+            .entry(nama_fn.to_owned())
+            .or_default()
+            .extend(vb.panggilan);
+    }
+
     fn catat_fn(&mut self, ident: &syn::Ident, sig: &syn::Signature) {
         let nama_fn = ident.to_string();
-        let nama_kunci = match &self.impl_self {
-            Some(ty) => format!("{ty}::{nama_fn}"),
-            None => nama_fn.clone(),
+        let nama_kunci = match (&self.impl_self, &self.impl_trait) {
+            (Some(ty), Some(tr)) => format!("{ty}::{tr}::{nama_fn}"),
+            (Some(ty), None) => format!("{ty}::{nama_fn}"),
+            (None, _) => nama_fn.clone(),
         };
         self.items.push(ItemCore {
             rel: self.rel.clone(),
@@ -266,6 +348,7 @@ impl<'ast> Visit<'ast> for VisitorCore {
         if self.dalam_cfg_test || adalah_cfg_test(&node.attrs) {
             return;
         }
+        self.analisis_body(&node.sig.ident.to_string(), &node.block);
         if matches!(node.vis, Visibility::Public(_)) {
             self.catat_fn(&node.sig.ident, &node.sig);
         }
@@ -276,18 +359,23 @@ impl<'ast> Visit<'ast> for VisitorCore {
             return;
         }
         let lama_self = self.impl_self.replace(nama_tipe(&node.self_ty));
-        let lama_trait = self.impl_adalah_trait;
-        self.impl_adalah_trait = node.trait_.is_some();
+        let nama_tr = node
+            .trait_
+            .as_ref()
+            .and_then(|(_, p, _)| p.segments.last())
+            .map(|s| s.ident.to_string());
+        let lama_trait = std::mem::replace(&mut self.impl_trait, nama_tr);
         visit::visit_item_impl(self, node);
         self.impl_self = lama_self;
-        self.impl_adalah_trait = lama_trait;
+        self.impl_trait = lama_trait;
     }
 
     fn visit_impl_item_fn(&mut self, node: &'ast ImplItemFn) {
-        if self.dalam_cfg_test || adalah_cfg_test(&node.attrs) || self.impl_adalah_trait {
+        if self.dalam_cfg_test || adalah_cfg_test(&node.attrs) {
             return;
         }
-        if matches!(node.vis, Visibility::Public(_)) {
+        self.analisis_body(&node.sig.ident.to_string(), &node.block);
+        if self.impl_trait.is_some() || matches!(node.vis, Visibility::Public(_)) {
             self.catat_fn(&node.sig.ident, &node.sig);
         }
     }
@@ -362,6 +450,26 @@ fn macro_path_name(mac: &Macro) -> String {
         .join("::")
 }
 
+fn hitung_penulis_transitif(
+    direct: &BTreeSet<String>,
+    call_graph: &BTreeMap<String, BTreeSet<String>>,
+) -> BTreeSet<String> {
+    let mut writers = direct.clone();
+    loop {
+        let mut berubah = false;
+        for (fn_name, calls) in call_graph {
+            if !writers.contains(fn_name) && calls.iter().any(|c| writers.contains(c)) {
+                writers.insert(fn_name.clone());
+                berubah = true;
+            }
+        }
+        if !berubah {
+            break;
+        }
+    }
+    writers
+}
+
 fn kumpulkan_nama_tes(dir_tests: &Path, keluar: &mut BTreeSet<String>) -> Result<(), String> {
     if !dir_tests.is_dir() {
         return Ok(());
@@ -413,6 +521,9 @@ fn jalankan_core(
     kumpulkan_nama_tes(dir_tests, &mut tes_names)?;
 
     let mut semua = Vec::new();
+    let mut direct_writers = BTreeSet::new();
+    let mut call_graph: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+
     for p in files {
         let isi =
             fs::read_to_string(&p).map_err(|e| format!("gagal membaca {}: {e}", p.display()))?;
@@ -422,15 +533,23 @@ fn jalankan_core(
             rel: normalkan_rel(&p),
             dalam_cfg_test: false,
             impl_self: None,
-            impl_adalah_trait: false,
+            impl_trait: None,
             dalam_pub_trait: false,
             items: Vec::new(),
             tes_names: BTreeSet::new(),
+            direct_writers: BTreeSet::new(),
+            call_graph: BTreeMap::new(),
         };
         v.visit_file(&ast);
         tes_names.extend(v.tes_names);
+        direct_writers.extend(v.direct_writers);
+        for (k, vs) in v.call_graph {
+            call_graph.entry(k).or_default().extend(vs);
+        }
         semua.extend(v.items);
     }
+
+    let penulis_db = hitung_penulis_transitif(&direct_writers, &call_graph);
 
     let jumlah_fn = semua.iter().filter(|i| i.jenis == JenisCore::Fn).count();
     if jumlah_fn == 0 {
@@ -441,7 +560,14 @@ fn jalankan_core(
         let mut unik = BTreeSet::new();
         for item in &semua {
             let label = match item.jenis {
-                JenisCore::Fn => format!("BACA:{}:{}", item.rel, item.nama_kunci),
+                JenisCore::Fn => {
+                    let kelas = if penulis_db.contains(&item.nama_fn) {
+                        "TULIS"
+                    } else {
+                        "BACA"
+                    };
+                    format!("{kelas}:{}:{}", item.rel, item.nama_kunci)
+                }
                 JenisCore::Reexport => format!("REEXPORT:{}:{}", item.rel, item.nama_kunci),
                 JenisCore::Makro => format!("MAKRO:{}:{}", item.rel, item.nama_kunci),
             };
@@ -465,6 +591,11 @@ fn jalankan_core(
                 if !ada_baca && !ada_tulis {
                     pelanggaran.push(format!(
                         "CORE-BELUM-TERDAFTAR:{}:{} (wajib didaftarkan sebagai BACA atau TULIS)",
+                        item.rel, item.nama_kunci
+                    ));
+                } else if ada_baca && penulis_db.contains(&item.nama_fn) {
+                    pelanggaran.push(format!(
+                        "CORE-BACA-MENULIS-DB:{}:{} (ditandai BACA tetapi menulis DB langsung/transitif; wajib TULIS)",
                         item.rel, item.nama_kunci
                     ));
                 } else if ada_tulis
@@ -508,9 +639,11 @@ fn jalankan_core(
         for p in pelanggaran {
             eprintln!("GAGAL [{p}]");
         }
-        return Err("ditemukan fungsi/re-export/makro ata-core yang tidak terdaftar".to_owned());
+        return Err("ditemukan pelanggaran AST ata-core".to_owned());
     }
-    println!("OK: ata-cek-ast core lulus ({jumlah_fn} fungsi/metode publik diperiksa).");
+    println!(
+        "OK: ata-cek-ast core lulus ({jumlah_fn} fungsi/metode publik termasuk impl trait diperiksa)."
+    );
     Ok(())
 }
 
@@ -734,6 +867,180 @@ fn jalankan_ffi_exports(
     println!(
         "OK: ata-cek-ast ffi-exports lulus ({} pintu UniFFI nyata diperiksa).",
         ekspor.len()
+    );
+    Ok(())
+}
+
+fn punya_no_mangle(attrs: &[Attribute]) -> bool {
+    attrs.iter().any(|attr| {
+        if attr.path().is_ident("no_mangle") {
+            return true;
+        }
+        if attr.path().is_ident("unsafe") {
+            let mut ya = false;
+            let _ = attr.parse_nested_meta(|meta| {
+                if meta.path.is_ident("no_mangle") {
+                    ya = true;
+                }
+                Ok(())
+            });
+            return ya;
+        }
+        false
+    })
+}
+
+fn abi_berbahaya(abi: &Option<Abi>) -> bool {
+    abi.is_some()
+}
+
+struct VisitorAbi {
+    rel: String,
+    temuan: Vec<String>,
+}
+
+impl<'ast> Visit<'ast> for VisitorAbi {
+    fn visit_item_fn(&mut self, node: &'ast ItemFn) {
+        if punya_no_mangle(&node.attrs) {
+            self.temuan
+                .push(format!("NO-MANGLE:{}:{}", self.rel, node.sig.ident));
+        }
+        if abi_berbahaya(&node.sig.abi) {
+            self.temuan
+                .push(format!("EXTERN-C:{}:{}", self.rel, node.sig.ident));
+        }
+        visit::visit_item_fn(self, node);
+    }
+
+    fn visit_impl_item_fn(&mut self, node: &'ast ImplItemFn) {
+        if punya_no_mangle(&node.attrs) {
+            self.temuan
+                .push(format!("NO-MANGLE:{}:{}", self.rel, node.sig.ident));
+        }
+        if abi_berbahaya(&node.sig.abi) {
+            self.temuan
+                .push(format!("EXTERN-C:{}:{}", self.rel, node.sig.ident));
+        }
+        visit::visit_impl_item_fn(self, node);
+    }
+
+    fn visit_item_foreign_mod(&mut self, node: &'ast ItemForeignMod) {
+        self.temuan
+            .push(format!("EXTERN-C:{}:foreign_mod", self.rel));
+        visit::visit_item_foreign_mod(self, node);
+    }
+
+    fn visit_type_bare_fn(&mut self, node: &'ast TypeBareFn) {
+        if abi_berbahaya(&node.abi) {
+            self.temuan.push(format!("EXTERN-C:{}:bare_fn", self.rel));
+        }
+        visit::visit_type_bare_fn(self, node);
+    }
+}
+
+fn jalankan_abi(root_repo: &Path) -> Result<(), String> {
+    let crates_dir = root_repo.join("crates");
+    let mut files = Vec::new();
+    kumpulkan_rs(&crates_dir, &mut files)?;
+    files.sort();
+    if files.is_empty() {
+        return Err(format!("tidak ada berkas .rs di {}", crates_dir.display()));
+    }
+
+    let mut temuan = Vec::new();
+    for p in files {
+        let isi =
+            fs::read_to_string(&p).map_err(|e| format!("gagal membaca {}: {e}", p.display()))?;
+        let ast =
+            syn::parse_file(&isi).map_err(|e| format!("gagal mem-parse {}: {e}", p.display()))?;
+        let rel = p
+            .strip_prefix(root_repo)
+            .unwrap_or(&p)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let mut v = VisitorAbi {
+            rel,
+            temuan: Vec::new(),
+        };
+        v.visit_file(&ast);
+        temuan.extend(v.temuan);
+    }
+
+    if !temuan.is_empty() {
+        for t in temuan {
+            eprintln!("GAGAL [{t}] (atribut no_mangle / extern \"C\" baru dilarang)");
+        }
+        return Err("ditemukan no_mangle atau extern \"C\" baru".to_owned());
+    }
+    println!("OK: ata-cek-ast abi lulus (tidak ada no_mangle / extern \"C\").");
+    Ok(())
+}
+
+fn jalankan_crates(root_repo: &Path, file_conf: &Path) -> Result<(), String> {
+    let conf = fs::read_to_string(file_conf)
+        .map_err(|e| format!("gagal membaca {}: {e}", file_conf.display()))?;
+    let mut izin: BTreeSet<String> = BTreeSet::new();
+    for raw in conf.lines() {
+        let line = raw.trim();
+        if let Some(nilai) = line.strip_prefix("crate_izin=") {
+            for item in nilai.split_whitespace() {
+                izin.insert(item.to_owned());
+            }
+        }
+    }
+    if izin.is_empty() {
+        return Err("crate_izin kosong di ui-target.conf (gagal keras)".to_owned());
+    }
+
+    let crates_dir = root_repo.join("crates");
+    let mut pelanggaran = Vec::new();
+    if crates_dir.is_dir() {
+        for entri in fs::read_dir(&crates_dir)
+            .map_err(|e| format!("gagal membaca {}: {e}", crates_dir.display()))?
+        {
+            let e = entri.map_err(|err| format!("gagal membaca entri crates/: {err}"))?;
+            let p = e.path();
+            if p.is_dir() {
+                let nama = e.file_name().to_string_lossy().into_owned();
+                if !izin.contains(&nama) {
+                    pelanggaran.push(format!("CRATE-BARU:crates/{nama}"));
+                }
+            }
+        }
+    }
+
+    let cargo_toml = root_repo.join("Cargo.toml");
+    let isi_toml = fs::read_to_string(&cargo_toml)
+        .map_err(|e| format!("gagal membaca {}: {e}", cargo_toml.display()))?;
+    for raw in isi_toml.lines() {
+        let line = raw.trim();
+        if line.starts_with("members") {
+            let mut sisa = line;
+            while let Some(a) = sisa.find('"') {
+                let after = &sisa[a + 1..];
+                if let Some(b) = after.find('"') {
+                    let member = &after[..b];
+                    let nama = member.rsplit('/').next().unwrap_or(member);
+                    if !izin.contains(nama) {
+                        pelanggaran.push(format!("WORKSPACE-MEMBER-BARU:{member}"));
+                    }
+                    sisa = &after[b + 1..];
+                } else {
+                    break;
+                }
+            }
+        }
+    }
+
+    if !pelanggaran.is_empty() {
+        for p in pelanggaran {
+            eprintln!("GAGAL [{p}] (crate baru belum terdaftar di crate_izin)");
+        }
+        return Err("ditemukan crate baru yang belum terdaftar".to_owned());
+    }
+    println!(
+        "OK: ata-cek-ast crates lulus ({} crate diizinkan).",
+        izin.len()
     );
     Ok(())
 }

@@ -153,4 +153,58 @@ if "$CEK_AST" ffi-exports "$PIPE_KOSONG" "$UTANG_KOSONG" >/dev/null 2>&1; then
 fi
 echo "  [OK] ffi-exports gagal keras saat output pipeline kosong"
 
+# --- 5) Jebakan BACA menulis DB langsung & transitif + impl Trait ---
+SUB_BACA_DIR="${TMP_DIR}/baca_direct"
+mkdir -p "${SUB_BACA_DIR}/src" "${SUB_BACA_DIR}/tests"
+printf 'pub fn baca_palsu(c: &Connection) { let _ = c.execute("DELETE FROM x", []); }\n' > "${SUB_BACA_DIR}/src/a.rs"
+DAFTAR_BACA_DIR="${TMP_DIR}/daftar_baca_dir.txt"
+printf 'BACA:%s/src/a.rs:baca_palsu\n' "$SUB_BACA_DIR" > "$DAFTAR_BACA_DIR"
+if "$CEK_AST" core "${SUB_BACA_DIR}/src" "${SUB_BACA_DIR}/tests" "$DAFTAR_BACA_DIR" >/dev/null 2>&1; then
+  echo "GAGAL TES JEBAKAN [baca_direct]: seharusnya menolak BACA yang menulis DB langsung!" >&2
+  exit 1
+fi
+echo "  [OK] core tolak BACA yang menulis DB langsung"
+
+SUB_BACA_TR="${TMP_DIR}/baca_trans"
+mkdir -p "${SUB_BACA_TR}/src" "${SUB_BACA_TR}/tests"
+printf 'fn bantu_tulis(c: &Connection) { let _ = c.execute("INSERT INTO x VALUES (1)", []); }\npub fn baca_transitif(c: &Connection) { bantu_tulis(c); }\n' > "${SUB_BACA_TR}/src/a.rs"
+DAFTAR_BACA_TR="${TMP_DIR}/daftar_baca_tr.txt"
+printf 'BACA:%s/src/a.rs:baca_transitif\n' "$SUB_BACA_TR" > "$DAFTAR_BACA_TR"
+if "$CEK_AST" core "${SUB_BACA_TR}/src" "${SUB_BACA_TR}/tests" "$DAFTAR_BACA_TR" >/dev/null 2>&1; then
+  echo "GAGAL TES JEBAKAN [baca_transitif]: seharusnya menolak BACA yang menulis DB lewat fungsi lain!" >&2
+  exit 1
+fi
+echo "  [OK] core tolak BACA yang menulis DB secara transitif"
+
+wajib_tolak_core "impl_trait_method" 'impl PintuTrait for Barang { fn rahasia(&self) {} }'
+
+# --- 6) Jebakan no_mangle & extern "C" ---
+wajib_tolak_abi() {
+  local label="$1"
+  local kode="$2"
+  local sub="${TMP_DIR}/abi_${label}"
+  mkdir -p "${sub}/crates/ata-ffi/src"
+  printf '%s\n' "$kode" > "${sub}/crates/ata-ffi/src/abi.rs"
+  if "$CEK_AST" abi "$sub" >/dev/null 2>&1; then
+    echo "GAGAL TES JEBAKAN [abi:${label}]: seharusnya DITOLAK!" >&2
+    exit 1
+  fi
+  echo "  [OK] abi tolak ${label}"
+}
+
+wajib_tolak_abi "no_mangle" '#[no_mangle] pub fn x() {}'
+wajib_tolak_abi "unsafe_no_mangle" '#[unsafe(no_mangle)] pub fn x() {}'
+wajib_tolak_abi "extern_c_fn" 'pub extern "C" fn x() {}'
+wajib_tolak_abi "extern_c_mod" 'extern "C" { fn c_fn(); }'
+
+# --- 7) Jebakan crate baru tidak terdaftar ---
+SUB_CRATE="${TMP_DIR}/crate_baru"
+mkdir -p "${SUB_CRATE}/crates/crate-liar"
+printf '[workspace]\nmembers = ["crates/ata-core", "crates/crate-liar"]\n' > "${SUB_CRATE}/Cargo.toml"
+if "$CEK_AST" crates "$SUB_CRATE" "$CONF" >/dev/null 2>&1; then
+  echo "GAGAL TES JEBAKAN [crate_baru]: seharusnya menolak crate liar!" >&2
+  exit 1
+fi
+echo "  [OK] crates tolak crate baru tidak terdaftar"
+
 echo "OK: seluruh tes jebakan AST syn & UniFFI PR-K1 lulus."

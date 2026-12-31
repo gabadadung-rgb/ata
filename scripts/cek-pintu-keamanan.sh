@@ -53,9 +53,11 @@ if [[ ! -s "$PIPE_OUT" ]]; then
   exit 1
 fi
 
-# 3) Jalankan pemeriksaan AST pada ata-core, ata-server, dan ekspor UniFFI nyata.
+# 3) Jalankan pemeriksaan AST pada ata-core, ata-server, ekspor UniFFI nyata, ABI, dan crate baru.
 (cd "$ROOT_SCAN" && "$CEK_AST" core "crates/ata-core/src" "crates/ata-core/tests" "$FILE_UTANG")
 (cd "$ROOT_SCAN" && "$CEK_AST" server "crates/ata-server/src" "$FILE_UTANG")
 "$CEK_AST" ffi-exports "$PIPE_OUT" "$FILE_UTANG"
+"$CEK_AST" abi "$ROOT_SCAN"
+"$CEK_AST" crates "$ROOT_SCAN" "${ROOT_DEFAULT}/scripts/ui-target.conf"
 
 echo "OK: seluruh pagar AST ata-cek-ast dan ekspor UniFFI nyata lulus."
