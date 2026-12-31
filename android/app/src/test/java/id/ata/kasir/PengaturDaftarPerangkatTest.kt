@@ -281,6 +281,14 @@ class PengaturDaftarPerangkatTest {
             FakeKlien(jejak1) { balasanValid },
             FakeDb(jejak1, deviceRegistered = false),
             FakePemasang(jejak1),
+            rencanaSaatDibuka = { _, _, _, _, _ ->
+                uniffi.ata_ffi.FfiRencanaSaatDibuka(
+                    keputusanJikaSukses = uniffi.ata_ffi.FfiKeputusanAwalPendaftaran.TAMPILKAN_DAFTAR,
+                    keputusanJikaGagalEfek = uniffi.ata_ffi.FfiKeputusanAwalPendaftaran.TAMPILKAN_DAFTAR,
+                    perluSimpanTerdaftar = false,
+                    perluPasangKlien = false,
+                )
+            },
         )
         assertEquals(KeputusanAwalPendaftaran.TAMPILKAN_DAFTAR, p1.evaluasiSaatDibuka())
 
@@ -293,6 +301,14 @@ class PengaturDaftarPerangkatTest {
             FakeKlien(jejak2) { balasanValid },
             FakeDb(jejak2, deviceRegistered = false),
             FakePemasang(jejak2),
+            rencanaSaatDibuka = { _, _, _, _, _ ->
+                uniffi.ata_ffi.FfiRencanaSaatDibuka(
+                    keputusanJikaSukses = uniffi.ata_ffi.FfiKeputusanAwalPendaftaran.PULIHKAN_MINTA_KODE_BARU,
+                    keputusanJikaGagalEfek = uniffi.ata_ffi.FfiKeputusanAwalPendaftaran.PULIHKAN_MINTA_KODE_BARU,
+                    perluSimpanTerdaftar = false,
+                    perluPasangKlien = false,
+                )
+            },
         )
         assertEquals(KeputusanAwalPendaftaran.PULIHKAN_MINTA_KODE_BARU, p2.evaluasiSaatDibuka())
 
@@ -307,6 +323,14 @@ class PengaturDaftarPerangkatTest {
             FakeKlien(jejak3) { balasanValid },
             FakeDb(jejak3, deviceRegistered = true, initialSyncDone = false),
             pemasang3,
+            rencanaSaatDibuka = { _, _, _, _, _ ->
+                uniffi.ata_ffi.FfiRencanaSaatDibuka(
+                    keputusanJikaSukses = uniffi.ata_ffi.FfiKeputusanAwalPendaftaran.SIAPKAN_DATA_TOKO,
+                    keputusanJikaGagalEfek = uniffi.ata_ffi.FfiKeputusanAwalPendaftaran.ERROR_STATUS_ATAU_URL_HILANG,
+                    perluSimpanTerdaftar = true,
+                    perluPasangKlien = true,
+                )
+            },
         )
         assertEquals(KeputusanAwalPendaftaran.SIAPKAN_DATA_TOKO, p3.evaluasiSaatDibuka())
         assertEquals(StatusDaftar.TERDAFTAR, status3.status)
@@ -322,6 +346,14 @@ class PengaturDaftarPerangkatTest {
             FakeKlien(jejak4) { balasanValid },
             FakeDb(jejak4, deviceRegistered = true, initialSyncDone = true),
             pemasang4,
+            rencanaSaatDibuka = { _, _, _, _, _ ->
+                uniffi.ata_ffi.FfiRencanaSaatDibuka(
+                    keputusanJikaSukses = uniffi.ata_ffi.FfiKeputusanAwalPendaftaran.SIAP_MASUK,
+                    keputusanJikaGagalEfek = uniffi.ata_ffi.FfiKeputusanAwalPendaftaran.SIAP_MASUK_SINKRON_BERHENTI,
+                    perluSimpanTerdaftar = false,
+                    perluPasangKlien = true,
+                )
+            },
         )
         assertEquals(KeputusanAwalPendaftaran.SIAP_MASUK, p4.evaluasiSaatDibuka())
         assertEquals("https://toko.contoh.id", pemasang4.urlDipasang)
@@ -401,6 +433,7 @@ class PengaturDaftarPerangkatTest {
             FakeKlien(jejak) { balasanValid },
             db,
             pemasang,
+            pesanPeringatan = { _, _ -> "pesan peringatan uji status" },
         )
 
         val hasil = pengatur.daftarkan(qr)
@@ -427,6 +460,7 @@ class PengaturDaftarPerangkatTest {
             FakeKlien(jejak) { balasanValid },
             db,
             pemasang,
+            pesanPeringatan = { _, _ -> "pesan peringatan uji klien" },
         )
 
         val hasil = pengatur.daftarkan(qr)
@@ -453,6 +487,14 @@ class PengaturDaftarPerangkatTest {
                 FakeKlien(jejak) { balasanValid },
                 FakeDb(jejak, deviceRegistered = true, initialSyncDone = true),
                 pemasang,
+                rencanaSaatDibuka = { _, _, _, _, _ ->
+                    uniffi.ata_ffi.FfiRencanaSaatDibuka(
+                        keputusanJikaSukses = uniffi.ata_ffi.FfiKeputusanAwalPendaftaran.SIAP_MASUK_SINKRON_BERHENTI,
+                        keputusanJikaGagalEfek = uniffi.ata_ffi.FfiKeputusanAwalPendaftaran.SIAP_MASUK_SINKRON_BERHENTI,
+                        perluSimpanTerdaftar = false,
+                        perluPasangKlien = false,
+                    )
+                },
             )
 
             // Syarat #2 PR-4: sudah terdaftar + initialSyncDone == true -> boleh masuk dengan peringatan sinkron berhenti.
@@ -469,6 +511,14 @@ class PengaturDaftarPerangkatTest {
                 FakeKlien(jejak) { balasanValid },
                 FakeDb(jejak, deviceRegistered = true, initialSyncDone = false),
                 pemasang,
+                rencanaSaatDibuka = { _, _, _, _, _ ->
+                    uniffi.ata_ffi.FfiRencanaSaatDibuka(
+                        keputusanJikaSukses = uniffi.ata_ffi.FfiKeputusanAwalPendaftaran.ERROR_STATUS_ATAU_URL_HILANG,
+                        keputusanJikaGagalEfek = uniffi.ata_ffi.FfiKeputusanAwalPendaftaran.ERROR_STATUS_ATAU_URL_HILANG,
+                        perluSimpanTerdaftar = false,
+                        perluPasangKlien = false,
+                    )
+                },
             )
             assertEquals(
                 KeputusanAwalPendaftaran.ERROR_STATUS_ATAU_URL_HILANG,
@@ -486,7 +536,17 @@ class PengaturDaftarPerangkatTest {
         }
         try {
             File(dir, PenyimpanStatusDaftarFile.NAMA_FILE).writeText("{rusak", Charsets.UTF_8)
-            val store = PenyimpanStatusDaftarFile(dir)
+            val store = PenyimpanStatusDaftarFile(
+                dir,
+                parseJson = {
+                    uniffi.ata_ffi.FfiDataStatusDaftar(
+                        modeAktif = uniffi.ata_ffi.FfiModeAplikasi.BELUM_DIPILIH,
+                        serverUrl = null,
+                        statusDaftar = uniffi.ata_ffi.FfiStatusDaftar.BELUM,
+                        fileRusak = true,
+                    )
+                },
+            )
             val muat = store.muat()
             assertTrue("fileRusak wajib true saat JSON rusak", muat.fileRusak)
 
@@ -499,6 +559,14 @@ class PengaturDaftarPerangkatTest {
                 FakeKlien(jejak) { balasanValid },
                 FakeDb(jejak, deviceRegistered = true, initialSyncDone = true),
                 pemasang,
+                rencanaSaatDibuka = { _, _, _, _, _ ->
+                    uniffi.ata_ffi.FfiRencanaSaatDibuka(
+                        keputusanJikaSukses = uniffi.ata_ffi.FfiKeputusanAwalPendaftaran.SIAP_MASUK_SINKRON_BERHENTI,
+                        keputusanJikaGagalEfek = uniffi.ata_ffi.FfiKeputusanAwalPendaftaran.SIAP_MASUK_SINKRON_BERHENTI,
+                        perluSimpanTerdaftar = false,
+                        perluPasangKlien = false,
+                    )
+                },
             )
             assertEquals(
                 KeputusanAwalPendaftaran.SIAP_MASUK_SINKRON_BERHENTI,
@@ -513,6 +581,14 @@ class PengaturDaftarPerangkatTest {
                 FakeKlien(jejak) { balasanValid },
                 FakeDb(jejak, deviceRegistered = true, initialSyncDone = false),
                 pemasang,
+                rencanaSaatDibuka = { _, _, _, _, _ ->
+                    uniffi.ata_ffi.FfiRencanaSaatDibuka(
+                        keputusanJikaSukses = uniffi.ata_ffi.FfiKeputusanAwalPendaftaran.ERROR_STATUS_ATAU_URL_HILANG,
+                        keputusanJikaGagalEfek = uniffi.ata_ffi.FfiKeputusanAwalPendaftaran.ERROR_STATUS_ATAU_URL_HILANG,
+                        perluSimpanTerdaftar = false,
+                        perluPasangKlien = false,
+                    )
+                },
             )
             assertEquals(
                 KeputusanAwalPendaftaran.ERROR_STATUS_ATAU_URL_HILANG,

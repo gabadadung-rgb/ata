@@ -19,6 +19,7 @@ pub mod penjualan;
 pub mod perintah;
 pub mod pin_dan_bawaan;
 pub mod pratinjau_satuan;
+pub mod qr_dan_status_daftar;
 pub mod sesi;
 pub mod sinkron_naik;
 pub mod sinkron_turun;
