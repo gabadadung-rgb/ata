@@ -57,6 +57,12 @@ pub fn parse_rupiah_non_negatif_ffi(teks: String, nama_kolom: String) -> Result<
     })
 }
 
+/// Menentukan apakah klien sinkronisasi boleh dipasang ke mesin kasir di `ata-core`.
+#[uniffi::export]
+pub fn boleh_pasang_klien_sinkron_ffi(sedang_mode_latihan: bool, device_registered: bool) -> bool {
+    ata_core::ui::boleh_pasang_klien_sinkron(sedang_mode_latihan, device_registered)
+}
+
 /// Satuan tambahan yang dikirim dari layar untuk divalidasi ulang saat simpan.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiSatuanTambahanFormInput {

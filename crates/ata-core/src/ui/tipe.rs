@@ -350,6 +350,12 @@ pub struct SyncView {
     pub downlink_changes_done: u64,
     pub downlink_resyncing: bool,
     pub downlink_update_required: bool,
+    pub connection_label: String,
+    pub connection_positive: bool,
+    pub held_message: Option<String>,
+    pub show_connection_error_hint: bool,
+    pub downlink_status_label: String,
+    pub downlink_banner_message: Option<String>,
 }
 
 /// Satu pekerjaan cetak struk dalam antrean.

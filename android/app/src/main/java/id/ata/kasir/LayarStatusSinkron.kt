@@ -45,33 +45,13 @@ internal fun LayarStatusSinkron(
     modifier: Modifier = Modifier,
 ) {
     val sync = state.sync
-    // Syarat #5: jangan menulis "Terhubung" sebelum pernah ada sinkronisasi yang berhasil.
-    val teksKoneksi = when {
-        !sync.connected -> "Belum terhubung ke pusat Ata"
-        sync.heldStatus != null -> "Pengiriman ditahan"
-        sync.lastSyncAtMs == null -> "Menunggu kirim data pertama"
-        sync.online -> "Terhubung"
-        else -> "Sedang offline"
-    }
+    val teksKoneksi = sync.connectionLabel
     val fmtWaktu = SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale.forLanguageTag("id-ID"))
     val teksWaktuTerakhir = sync.lastSyncAtMs?.let { ms -> fmtWaktu.format(Date(ms)) } ?: "Belum pernah"
     val teksWaktuUnduhTerakhir = sync.downlinkLastAtMs?.let { ms -> fmtWaktu.format(Date(ms)) } ?: "Belum pernah"
     val teksUrutanTerkirim = if (sync.sentSeq == 0uL) "Belum ada" else "Urutan #${sync.sentSeq}"
     val teksUrutanCadangan = if (sync.durableSeq == 0uL) "Belum ada" else "Urutan #${sync.durableSeq}"
-    val teksStatusUnduh = when {
-        !sync.deviceRegistered -> "Menunggu pendaftaran perangkat"
-        sync.downlinkUpdateRequired ->
-            "Aplikasi perlu diperbarui agar bisa mengambil data terbaru dari pusat Ata"
-        sync.downlinkLastErrorCode == "EMPTY_RESYNC_DATA" ->
-            "Data barang dari pusat Ata kosong. Sementara pakai data lama, silakan hubungi tim Ata."
-        sync.downlinkResyncing && sync.initialSyncDone ->
-            "Sedang menyegarkan data barang dari pusat Ata. Beberapa harga mungkin berubah."
-        sync.downlinkInProgress -> "Sedang memperbarui data toko..."
-        sync.downlinkLastErrorCode != null -> "Gagal memperbarui (dicoba lagi otomatis)"
-        !sync.initialSyncDone -> "Menyiapkan data toko..."
-        sync.downlinkLastAtMs != null -> "Data toko sudah diperbarui"
-        else -> "Menunggu pembaruan otomatis"
-    }
+    val teksStatusUnduh = sync.downlinkStatusLabel
 
     Column(
         modifier = modifier
@@ -137,7 +117,7 @@ internal fun LayarStatusSinkron(
                 warnaBg = AtaColors.SurfaceSubtle,
                 warnaBorder = if (sync.heldStatus != null) AtaColors.BorderStrong else AtaColors.Border,
                 warnaTeks = AtaColors.Ink,
-                warnaTitik = if (sync.lastSyncAtMs != null && sync.online) AtaColors.Accent else AtaColors.OfflineDot,
+                warnaTitik = if (sync.connectionPositive) AtaColors.Accent else AtaColors.OfflineDot,
             )
             if (!sync.connected) {
                 Text(
@@ -147,12 +127,7 @@ internal fun LayarStatusSinkron(
                     lineHeight = 18.sp,
                 )
             }
-            if (sync.heldStatus != null) {
-                val pesanTahan = when (sync.heldStatus) {
-                    "DEVICE_REJECTED" -> "Perangkat perlu didaftarkan ulang. Data di HP tetap aman dan tidak hilang."
-                    "UNSUPPORTED_VERSION" -> "Aplikasi pusat Ata perlu diperbarui dulu sebelum catatan baru bisa dikirim."
-                    else -> "Ada catatan yang perlu diperiksa dulu sebelum pengiriman dilanjutkan. Anda tetap bisa berjualan seperti biasa."
-                }
+            sync.heldMessage?.let { pesanTahan ->
                 Text(
                     text = pesanTahan,
                     color = AtaColors.Ink,
@@ -161,7 +136,7 @@ internal fun LayarStatusSinkron(
                     lineHeight = 18.sp,
                 )
             }
-            if (sync.lastErrorCode != null && sync.heldStatus == null) {
+            if (sync.showConnectionErrorHint) {
                 Text(
                     text = "Koneksi ke pusat Ata sempat terganggu. Aplikasi akan mencoba mengirim ulang secara otomatis saat jaringan kembali stabil.",
                     color = AtaColors.Muted,

@@ -429,6 +429,12 @@ pub struct FfiSyncView {
     pub downlink_changes_done: u64,
     pub downlink_resyncing: bool,
     pub downlink_update_required: bool,
+    pub connection_label: String,
+    pub connection_positive: bool,
+    pub held_message: Option<String>,
+    pub show_connection_error_hint: bool,
+    pub downlink_status_label: String,
+    pub downlink_banner_message: Option<String>,
 }
 
 /// Satu baris barang pada struk penjualan yang sudah disimpan.
@@ -905,6 +911,12 @@ fn peta_sync(s: SyncView) -> FfiSyncView {
         downlink_changes_done: s.downlink_changes_done,
         downlink_resyncing: s.downlink_resyncing,
         downlink_update_required: s.downlink_update_required,
+        connection_label: s.connection_label,
+        connection_positive: s.connection_positive,
+        held_message: s.held_message,
+        show_connection_error_hint: s.show_connection_error_hint,
+        downlink_status_label: s.downlink_status_label,
+        downlink_banner_message: s.downlink_banner_message,
     }
 }
 
@@ -1849,5 +1861,98 @@ mod tests {
         assert_eq!(hitung.0.load(std::sync::atomic::Ordering::SeqCst), 1);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn peta_sync_meneruskan_enam_field_status_baru() {
+        let isi = SyncView {
+            online: true,
+            connected: false,
+            sent_seq: 1,
+            durable_seq: 1,
+            unsent_count: 0,
+            undurable_count: 0,
+            last_sync_at_ms: Some(1_700_000_000_000),
+            held_status: Some("DEVICE_REJECTED".to_owned()),
+            last_error_code: Some("TIMEOUT".to_owned()),
+            device_registered: true,
+            initial_sync_done: true,
+            downlink_in_progress: false,
+            downlink_last_at_ms: Some(1_700_000_000_000),
+            downlink_last_error_code: None,
+            downlink_pages_done: 2,
+            downlink_changes_done: 3,
+            downlink_resyncing: true,
+            downlink_update_required: true,
+            connection_label: "Belum terhubung ke pusat Ata".to_owned(),
+            connection_positive: true,
+            held_message: Some(
+                "Perangkat perlu didaftarkan ulang. Data di HP tetap aman dan tidak hilang."
+                    .to_owned(),
+            ),
+            show_connection_error_hint: true,
+            downlink_status_label:
+                "Sedang menyegarkan data barang dari pusat Ata. Beberapa harga mungkin berubah."
+                    .to_owned(),
+            downlink_banner_message: Some(
+                "Aplikasi perlu diperbarui agar bisa mengambil data terbaru dari pusat Ata. Penjualan tetap tersimpan aman."
+                    .to_owned(),
+            ),
+        };
+        let ffi = peta_sync(isi);
+        assert_eq!(ffi.connection_label, "Belum terhubung ke pusat Ata");
+        assert!(ffi.connection_positive);
+        assert_eq!(
+            ffi.held_message.as_deref(),
+            Some("Perangkat perlu didaftarkan ulang. Data di HP tetap aman dan tidak hilang.")
+        );
+        assert!(ffi.show_connection_error_hint);
+        assert_eq!(
+            ffi.downlink_status_label,
+            "Sedang menyegarkan data barang dari pusat Ata. Beberapa harga mungkin berubah."
+        );
+        assert_eq!(
+            ffi.downlink_banner_message.as_deref(),
+            Some(
+                "Aplikasi perlu diperbarui agar bisa mengambil data terbaru dari pusat Ata. Penjualan tetap tersimpan aman."
+            )
+        );
+
+        let kosong = SyncView {
+            online: false,
+            connected: false,
+            sent_seq: 0,
+            durable_seq: 0,
+            unsent_count: 0,
+            undurable_count: 0,
+            last_sync_at_ms: None,
+            held_status: None,
+            last_error_code: None,
+            device_registered: false,
+            initial_sync_done: false,
+            downlink_in_progress: false,
+            downlink_last_at_ms: None,
+            downlink_last_error_code: None,
+            downlink_pages_done: 0,
+            downlink_changes_done: 0,
+            downlink_resyncing: false,
+            downlink_update_required: false,
+            connection_label: "Belum terhubung ke pusat Ata".to_owned(),
+            connection_positive: false,
+            held_message: None,
+            show_connection_error_hint: false,
+            downlink_status_label: "Menunggu pendaftaran perangkat".to_owned(),
+            downlink_banner_message: None,
+        };
+        let ffi_kosong = peta_sync(kosong);
+        assert_eq!(ffi_kosong.connection_label, "Belum terhubung ke pusat Ata");
+        assert!(!ffi_kosong.connection_positive);
+        assert_eq!(ffi_kosong.held_message, None);
+        assert!(!ffi_kosong.show_connection_error_hint);
+        assert_eq!(
+            ffi_kosong.downlink_status_label,
+            "Menunggu pendaftaran perangkat"
+        );
+        assert_eq!(ffi_kosong.downlink_banner_message, None);
     }
 }

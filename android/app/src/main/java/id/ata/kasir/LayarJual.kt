@@ -140,15 +140,7 @@ internal fun LayarJual(
                 onLogout = onLogout,
             )
 
-            val pesanUnduhUlang = when {
-                state.sync.downlinkUpdateRequired ->
-                    "Aplikasi perlu diperbarui agar bisa mengambil data terbaru dari pusat Ata. Penjualan tetap tersimpan aman."
-                state.sync.downlinkLastErrorCode == "EMPTY_RESYNC_DATA" ->
-                    "Data barang dari pusat Ata kosong. Sementara pakai data lama, silakan hubungi tim Ata."
-                state.sync.downlinkResyncing && state.sync.initialSyncDone ->
-                    "Sedang menyegarkan data barang dari pusat Ata. Beberapa harga mungkin berubah."
-                else -> null
-            }
+            val pesanUnduhUlang = state.sync.downlinkBannerMessage
             if (pesanUnduhUlang != null) {
                 Box(
                     modifier = Modifier
