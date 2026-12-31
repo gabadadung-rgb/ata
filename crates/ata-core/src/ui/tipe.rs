@@ -260,6 +260,10 @@ pub struct CartView {
     /// Pajak masih `0` di MVP sampai keputusan akuntan ditetapkan.
     pub tax: i64,
     pub total: i64,
+    pub has_discount: bool,
+    pub has_tax: bool,
+    pub has_adjustment: bool,
+    pub ready_to_pay: bool,
 }
 
 /// Ringkasan keranjang yang sedang ditahan (`held`).
@@ -280,6 +284,7 @@ pub struct ReceiptLineView {
     pub qty_milli: i64,
     pub unit_price: i64,
     pub discount: i64,
+    pub has_discount: bool,
     pub tax: i64,
     pub line_total: i64,
     pub unit_name: Option<String>,

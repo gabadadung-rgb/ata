@@ -151,7 +151,7 @@ private fun TampilanInputBayar(
         )
     }
 
-    if (cart == null || cart.lines.isEmpty()) {
+    if (cart == null || !cart.readyToPay) {
         KartuUtama {
             BannerError("Tidak ada keranjang aktif untuk dibayar.")
             TombolSekunder(
@@ -197,15 +197,15 @@ private fun TampilanInputBayar(
                 color = AtaColors.Muted,
                 fontSize = 12.sp,
             )
-            if (cart.totalDiscount > 0L || cart.tax > 0L) {
+            if (cart.hasAdjustment) {
                 Spacer(modifier = Modifier.height(6.dp))
                 HorizontalDivider(color = AtaColors.Border)
                 Spacer(modifier = Modifier.height(6.dp))
                 BarisRingkasan("Subtotal", "Rp ${formatAngkaRibuan(cart.subtotal)}")
-                if (cart.totalDiscount > 0L) {
+                if (cart.hasDiscount) {
                     BarisRingkasan("Diskon", "- Rp ${formatAngkaRibuan(cart.totalDiscount)}")
                 }
-                if (cart.tax > 0L) {
+                if (cart.hasTax) {
                     BarisRingkasan("Pajak", "Rp ${formatAngkaRibuan(cart.tax)}")
                 }
             }
@@ -560,7 +560,7 @@ private fun BarisStruk(line: FfiReceiptLineView) {
             )
             Text(
                 text = "${formatQtyMilli(line.qtyMilli)} × Rp ${formatAngkaRibuan(line.unitPrice)}" +
-                    if (line.discount > 0L) "  ·  Diskon Rp ${formatAngkaRibuan(line.discount)}" else "",
+                    if (line.hasDiscount) "  ·  Diskon Rp ${formatAngkaRibuan(line.discount)}" else "",
                 color = AtaColors.Muted,
                 fontSize = 11.sp,
                 style = TextStyle(fontFeatureSettings = "tnum"),

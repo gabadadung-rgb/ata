@@ -396,3 +396,53 @@ pub fn hitung_kembalian(total: Rupiah, uang_diterima: Rupiah) -> Result<Rupiah, 
 
     uang_diterima.kurang(total)
 }
+
+/// Memvalidasi teks nominal uang bulat rupiah non-negatif dari layar kasir.
+///
+/// Seluruh kolom input uang di Android (`LayarBukaKasir`, `LayarBayar`, `LayarTutupKasir`)
+/// hanya mengirim digit ASCII tanpa titik ribuan (`all { it.isDigit() }`), sehingga tanda `-`,
+/// titik, koma, huruf, string kosong, serta nilai di atas `i64::MAX` ditolak dengan pesan awam.
+pub fn parse_rupiah_non_negatif(teks: &str, nama_kolom: &str) -> Result<i64, String> {
+    let label = nama_kolom.trim();
+    let label_tampil = if label.is_empty() { "nominal" } else { label };
+    let bersih = teks.trim();
+    if bersih.is_empty() || !bersih.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(format!(
+            "Masukkan {label_tampil} berupa angka bulat rupiah."
+        ));
+    }
+    bersih.parse::<i64>().map_err(|_| {
+        format!("Nilai {label_tampil} terlalu besar. Periksa kembali angka yang diisi.")
+    })
+}
+
+#[cfg(test)]
+mod tests_parse_rupiah {
+    use super::parse_rupiah_non_negatif;
+
+    #[test]
+    fn valid_digit_polos_diterima() {
+        assert_eq!(parse_rupiah_non_negatif("0", "modal awal"), Ok(0));
+        assert_eq!(
+            parse_rupiah_non_negatif("250000", "modal awal"),
+            Ok(250_000)
+        );
+        assert_eq!(
+            parse_rupiah_non_negatif(" 1000 ", "uang diterima"),
+            Ok(1_000)
+        );
+    }
+
+    #[test]
+    fn masukan_salah_dan_overflow_ditolak_dengan_pesan_awam() {
+        for salah in ["", "   ", "-100", "10.000", "10,5", "abc"] {
+            let err = parse_rupiah_non_negatif(salah, "uang diterima").unwrap_err();
+            assert_eq!(err, "Masukkan uang diterima berupa angka bulat rupiah.");
+        }
+        let err_overflow =
+            parse_rupiah_non_negatif("99999999999999999999999", "uang dihitung").unwrap_err();
+        assert!(err_overflow.contains("terlalu besar"));
+        assert!(!err_overflow.contains("code="));
+        assert!(!err_overflow.contains("detail="));
+    }
+}
