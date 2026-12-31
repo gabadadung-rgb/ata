@@ -11,7 +11,7 @@ use ata_core::penjualan::{
 };
 use ata_core::perintah::{ProductCreateBody, ProductUnitDraft, hash_awal};
 use ata_core::pratinjau_satuan::{
-    format_qty_milli, pratinjau_jual_satuan_db, ubah_qty_baris_stepper_db,
+    ModeJualSatuan, format_qty_milli, pratinjau_jual_satuan_db, ubah_qty_baris_stepper_db,
 };
 use ata_core::sesi::{InputBukaKasir, buka_kasir};
 
@@ -112,8 +112,14 @@ fn pratinjau_sama_persis_dengan_yang_tersimpan_dan_stepper_db()
     )?;
 
     // 1) NOMINAL: Rp 5.000 pada Rp 18.000/kg -> 278 gram, total terkunci Rp 5.000.
-    let p_nom =
-        pratinjau_jual_satuan_db(&db, &id(50), &id(51), "NOMINAL", "5000", 1_700_000_001_000)?;
+    let p_nom = pratinjau_jual_satuan_db(
+        &db,
+        &id(50),
+        &id(51),
+        ModeJualSatuan::Nominal,
+        "5000",
+        1_700_000_001_000,
+    )?;
     assert!(p_nom.pesan_gagal.is_none());
     assert_eq!(p_nom.teks_jumlah, "278 gram");
     assert_eq!(p_nom.total_rp, 5_000);
@@ -134,8 +140,14 @@ fn pratinjau_sama_persis_dengan_yang_tersimpan_dan_stepper_db()
     assert_eq!(s_nom.qty_milli, 278);
 
     // 2) BERAT: 1.500 gram pada Rp 18.000/kg -> Rp 27.000.
-    let p_berat =
-        pratinjau_jual_satuan_db(&db, &id(50), &id(51), "BERAT", "1500", 1_700_000_002_000)?;
+    let p_berat = pratinjau_jual_satuan_db(
+        &db,
+        &id(50),
+        &id(51),
+        ModeJualSatuan::Berat,
+        "1500",
+        1_700_000_002_000,
+    )?;
     assert!(p_berat.pesan_gagal.is_none());
     assert_eq!(p_berat.total_rp, 27_000);
     let s_berat = tambah_barang_satuan(
@@ -154,7 +166,14 @@ fn pratinjau_sama_persis_dengan_yang_tersimpan_dan_stepper_db()
     assert_eq!(s_berat.qty_milli, 1_500);
 
     // 3) UTUH: 2 Karung 25kg @ Rp 440.000 -> Rp 880.000 (= 50 satuan dasar).
-    let p_utuh = pratinjau_jual_satuan_db(&db, &id(50), &id(52), "UTUH", "2", 1_700_000_003_000)?;
+    let p_utuh = pratinjau_jual_satuan_db(
+        &db,
+        &id(50),
+        &id(52),
+        ModeJualSatuan::Utuh,
+        "2",
+        1_700_000_003_000,
+    )?;
     assert!(p_utuh.pesan_gagal.is_none());
     assert_eq!(p_utuh.teks_jumlah, "2 Karung 25kg (= 50 satuan dasar)");
     assert_eq!(p_utuh.total_rp, 880_000);
@@ -191,24 +210,49 @@ fn pratinjau_menolak_kosong_nol_negatif_nominal_kecil_dan_non_pecahan()
     let (_dir, db) = siapkan_db_dengan_barang()?;
 
     for buruk in ["", "   ", "0", "-500", "abc"] {
-        let p =
-            pratinjau_jual_satuan_db(&db, &id(50), &id(51), "NOMINAL", buruk, 1_700_000_001_000)?;
+        let p = pratinjau_jual_satuan_db(
+            &db,
+            &id(50),
+            &id(51),
+            ModeJualSatuan::Nominal,
+            buruk,
+            1_700_000_001_000,
+        )?;
         assert!(p.pesan_gagal.is_some(), "harus menolak masukan '{buruk}'");
         assert!(p.qty_milli.is_none());
         assert!(p.nominal_terkunci_rp.is_none());
     }
 
-    let kecil = pratinjau_jual_satuan_db(&db, &id(50), &id(51), "NOMINAL", "1", 1_700_000_001_000)?;
+    let kecil = pratinjau_jual_satuan_db(
+        &db,
+        &id(50),
+        &id(51),
+        ModeJualSatuan::Nominal,
+        "1",
+        1_700_000_001_000,
+    )?;
     assert_eq!(
         kecil.pesan_gagal.as_deref(),
         Some("Nominal terlalu kecil (kurang dari 1 gram).")
     );
 
-    let non_pecahan_berat =
-        pratinjau_jual_satuan_db(&db, &id(50), &id(52), "BERAT", "500", 1_700_000_001_000)?;
+    let non_pecahan_berat = pratinjau_jual_satuan_db(
+        &db,
+        &id(50),
+        &id(52),
+        ModeJualSatuan::Berat,
+        "500",
+        1_700_000_001_000,
+    )?;
     assert!(non_pecahan_berat.pesan_gagal.is_some());
-    let non_pecahan_nom =
-        pratinjau_jual_satuan_db(&db, &id(50), &id(52), "NOMINAL", "5000", 1_700_000_001_000)?;
+    let non_pecahan_nom = pratinjau_jual_satuan_db(
+        &db,
+        &id(50),
+        &id(52),
+        ModeJualSatuan::Nominal,
+        "5000",
+        1_700_000_001_000,
+    )?;
     assert!(non_pecahan_nom.pesan_gagal.is_some());
     Ok(())
 }

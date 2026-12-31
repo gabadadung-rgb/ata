@@ -6,13 +6,77 @@
 //! Tidak memakai `unsafe` dan tidak memakai *zero-copy*.
 
 use crate::{
-    FfiAction, FfiMesinKasir, FfiUiError, FfiUiErrorCode, FfiViewState, peta_error, peta_view_state,
+    FfiAction, FfiMesinKasir, FfiScreen, FfiUiError, FfiUiErrorCode, FfiViewState, peta_error,
+    peta_view_state,
 };
 use ata_core::perintah::PANJANG_ID;
 use ata_core::pratinjau_satuan::{
-    format_qty_milli, pratinjau_jual_satuan_db, ubah_qty_baris_stepper_db,
+    ModeJualSatuan, format_qty_milli, mode_jual_yang_diizinkan, pratinjau_jual_satuan_db,
+    ubah_qty_baris_stepper_db,
 };
 use ata_core::uang::SKALA_MILLI;
+use ata_core::ui::{
+    Screen, boleh_kembali_ke_pilihan_awal_di_layar, harus_keluar_menyiapkan_data_toko,
+};
+
+/// Mode penjualan satuan lewat UniFFI (enum, bukan teks bebas).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiModeJualSatuan {
+    Utuh,
+    Berat,
+    Nominal,
+}
+
+const fn dari_ffi_mode_jual(mode: FfiModeJualSatuan) -> ModeJualSatuan {
+    match mode {
+        FfiModeJualSatuan::Utuh => ModeJualSatuan::Utuh,
+        FfiModeJualSatuan::Berat => ModeJualSatuan::Berat,
+        FfiModeJualSatuan::Nominal => ModeJualSatuan::Nominal,
+    }
+}
+
+const fn ke_ffi_mode_jual(mode: ModeJualSatuan) -> FfiModeJualSatuan {
+    match mode {
+        ModeJualSatuan::Utuh => FfiModeJualSatuan::Utuh,
+        ModeJualSatuan::Berat => FfiModeJualSatuan::Berat,
+        ModeJualSatuan::Nominal => FfiModeJualSatuan::Nominal,
+    }
+}
+
+const fn dari_ffi_screen(screen: FfiScreen) -> Screen {
+    match screen {
+        FfiScreen::Masuk => Screen::Masuk,
+        FfiScreen::BukaKasir => Screen::BukaKasir,
+        FfiScreen::Jual => Screen::Jual,
+        FfiScreen::Bayar => Screen::Bayar,
+        FfiScreen::TutupKasir => Screen::TutupKasir,
+        FfiScreen::StatusSinkron => Screen::StatusSinkron,
+    }
+}
+
+/// Menentukan mode jual efektif berdasarkan `boleh_pecahan` di `ata-core`.
+#[uniffi::export]
+pub fn mode_jual_yang_diizinkan_ffi(
+    mode_diminta: FfiModeJualSatuan,
+    boleh_pecahan: bool,
+) -> FfiModeJualSatuan {
+    ke_ffi_mode_jual(mode_jual_yang_diizinkan(
+        dari_ffi_mode_jual(mode_diminta),
+        boleh_pecahan,
+    ))
+}
+
+/// Menentukan apakah tombol Kembali HP pada layar utama harus kembali ke Pilihan Awal.
+#[uniffi::export]
+pub fn boleh_kembali_ke_pilihan_awal_di_layar_ffi(screen: FfiScreen, boleh_kembali: bool) -> bool {
+    boleh_kembali_ke_pilihan_awal_di_layar(dari_ffi_screen(screen), boleh_kembali)
+}
+
+/// Menentukan apakah layar `MenyiapkanDataToko` harus langsung berpindah ke `Siap`.
+#[uniffi::export]
+pub fn harus_keluar_menyiapkan_data_toko_ffi(initial_sync_done: bool) -> bool {
+    harus_keluar_menyiapkan_data_toko(initial_sync_done)
+}
 
 /// Hasil pratinjau layar Jual Satuan (Utuh / Berat / Nominal) dari `ata-core`.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -212,17 +276,18 @@ impl FfiMesinKasir {
         &self,
         product_id: Vec<u8>,
         unit_id: Vec<u8>,
-        mode: String,
+        mode: FfiModeJualSatuan,
         teks_input: String,
         sekarang_ms: i64,
     ) -> Result<FfiPratinjauJualSatuan, FfiUiError> {
         let pid = ke_id_16(&product_id, "product_id")?;
         let uid = ke_id_16(&unit_id, "unit_id")?;
+        let mode_core = dari_ffi_mode_jual(mode);
         let hasil = self
             .mesin
             .dengan_db(|db| {
                 Ok(
-                    pratinjau_jual_satuan_db(db, &pid, &uid, &mode, &teks_input, sekarang_ms)
+                    pratinjau_jual_satuan_db(db, &pid, &uid, mode_core, &teks_input, sekarang_ms)
                         .map_err(|e| FfiUiError::Kode {
                             code: FfiUiErrorCode::InvalidInput,
                             detail: Some(e.to_string()),

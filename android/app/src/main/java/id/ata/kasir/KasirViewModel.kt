@@ -1105,7 +1105,7 @@ class KasirViewModel(
             instance.pratinjauJualSatuan(
                 productId = productId,
                 unitId = unitId,
-                mode = mode.name,
+                mode = mode.keFfi(),
                 teksInput = teksInput,
                 sekarangMs = System.currentTimeMillis(),
             )

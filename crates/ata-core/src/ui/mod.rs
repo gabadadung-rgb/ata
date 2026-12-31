@@ -11,6 +11,7 @@ mod baca;
 #[cfg(feature = "dev-seed")]
 mod contoh_dev;
 mod error;
+mod navigasi;
 mod notif;
 mod pekerja_sinkron;
 mod pekerja_unduh;
@@ -19,6 +20,10 @@ mod tipe;
 
 pub use error::{
     UiError, UiErrorCode, peta_error_buat_barang, peta_error_penjualan, peta_error_satuan,
+};
+pub use navigasi::{
+    apakah_barang_titipan, boleh_kembali_ke_pilihan_awal_di_layar,
+    harus_keluar_menyiapkan_data_toko, urutkan_barang_punya_satuan_dulu,
 };
 pub use tampilan::boleh_pasang_klien_sinkron;
 pub use tipe::{

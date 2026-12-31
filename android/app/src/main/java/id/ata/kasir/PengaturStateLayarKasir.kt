@@ -92,13 +92,10 @@ internal object PengaturStateLayarKasir {
     fun tombolKembaliHpKePilihanAwal(
         screen: FfiScreen,
         bolehKembaliKePilihanAwal: Boolean,
-    ): Boolean = bolehKembaliKePilihanAwal && when (screen) {
-        FfiScreen.MASUK,
-        FfiScreen.BUKA_KASIR,
-        FfiScreen.JUAL,
-        -> true
-        else -> false
-    }
+        cekTombolKembali: (FfiScreen, Boolean) -> Boolean = { layar, boleh ->
+            uniffi.ata_ffi.bolehKembaliKePilihanAwalDiLayarFfi(layar, boleh)
+        },
+    ): Boolean = cekTombolKembali(screen, bolehKembaliKePilihanAwal)
 
     /**
      * Memperbarui state saat callback `ata-core` masuk.
@@ -109,10 +106,13 @@ internal object PengaturStateLayarKasir {
     fun saatStateMesinBerubah(
         sekarang: UiKasirState,
         viewState: FfiViewState,
+        cekKeluarMenyiapkan: (Boolean) -> Boolean = { initialSyncDone ->
+            uniffi.ata_ffi.harusKeluarMenyiapkanDataTokoFfi(initialSyncDone)
+        },
     ): UiKasirState = when (sekarang) {
         is UiKasirState.Siap -> sekarang.copy(viewState = viewState)
         is UiKasirState.MenyiapkanDataToko -> {
-            if (viewState.sync.initialSyncDone) {
+            if (cekKeluarMenyiapkan(viewState.sync.initialSyncDone)) {
                 UiKasirState.Siap(viewState = viewState, sinkronBerhenti = false)
             } else {
                 sekarang.copy(viewState = viewState)
@@ -175,7 +175,10 @@ internal object PengaturStateLayarKasir {
     fun siapkanDataTokoAtauSiap(
         viewState: FfiViewState,
         pesanPeringatan: String?,
-    ): UiKasirState = if (viewState.sync.initialSyncDone) {
+        cekKeluarMenyiapkan: (Boolean) -> Boolean = { initialSyncDone ->
+            uniffi.ata_ffi.harusKeluarMenyiapkanDataTokoFfi(initialSyncDone)
+        },
+    ): UiKasirState = if (cekKeluarMenyiapkan(viewState.sync.initialSyncDone)) {
         UiKasirState.Siap(viewState = viewState, sinkronBerhenti = false)
     } else {
         UiKasirState.MenyiapkanDataToko(
