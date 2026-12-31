@@ -80,7 +80,11 @@ EOF
 "$PENJAGA" "$SUB_OK" "$UTANG_KOSONG" > /dev/null
 echo "  [OK] uji positif (UI tipis + lambda -> + KlienSinkronHttps yang diizinkan) lolos"
 
-# 3) Uji terhadap kode Kotlin repo asli memakai daftar utang saat ini.
-"$PENJAGA" "${ROOT}/android/app/src/main/java/id/ata/kasir" "${ROOT}/scripts/thin-ui-utang.txt" > /dev/null
-echo "  [OK] repositori asli sesuai daftar utang sementara"
+# 3) Uji terhadap kode Kotlin repo asli bila direktori Kotlin masih ada.
+if [[ -d "${ROOT}/android/app/src/main/java/id/ata/kasir" ]]; then
+  "$PENJAGA" "${ROOT}/android/app/src/main/java/id/ata/kasir" "${ROOT}/scripts/thin-ui-utang.txt" > /dev/null
+  echo "  [OK] repositori asli sesuai daftar utang sementara"
+else
+  echo "  [OK] direktori Kotlin tidak ada (sudah dihapus); semua tes jebakan tetap lulus"
+fi
 echo "OK: seluruh tes jebakan cek-thin-ui lulus."
