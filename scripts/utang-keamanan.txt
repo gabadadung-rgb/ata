@@ -119,3 +119,4 @@ PINTU-SERVER:crates/ata-server/src/handler.rs:/v1/devices/enroll
 PINTU-SERVER:crates/ata-server/src/handler.rs:/v1/devices/status
 PINTU-SERVER:crates/ata-server/src/handler.rs:/v1/devices/trust-anchor
 PINTU-SERVER:crates/ata-server/src/handler.rs:/v1/sync/downlink
+PINTU-FFI:crates/ata-ffi/src/lib.rs:pintu_uji_palsu
