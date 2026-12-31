@@ -108,3 +108,21 @@ Setiap baris mencantumkan **file dan nomor baris nyata** pada commit `6fd732e`.
 2. **Aturan PIN 6 digit (`ADR-0046`):** belum diterapkan di `main` (`BATAS_PANJANG_PIN = 12` di `crates/ata-core/src/pin_dan_bawaan.rs:11` dan `MAKS_PANJANG_PIN = 12` di `crates/ata-server/src/bootstrap.rs:33`).
 3. **Catatan penjaga:** `scripts/ui-target.conf` saat ini masih `status=belum_ada` (melarang folder `android/` dan berkas `.kt`/`.xml`/`.gradle`) dan **tidak disentuh** pada Langkah A ini.
 4. **Fitur bertanda `TUNDA`:** Daftar akun toko mandiri (`ADR-0047`), reset/verifikasi email, diskon manual & persetujuan atasan di UI (`Action::Approve`), kas masuk/keluar di FFI (`Action::CashMove`), cetak ulang struk di FFI (`Action::Reprint`), pembayaran non-tunai, serta ubah/hapus barang.
+
+---
+
+## 4. Kriptografi per Layar
+
+Semua klaim di bawah sudah diverifikasi langsung terhadap file dan nomor baris pada commit `6fd732e`:
+
+| Mekanisme | Status | Bukti file & nomor baris | Layar terkait |
+| --- | --- | --- | --- |
+| **Argon2id** (hash & verifikasi PIN) | **Sudah tersambung** | `FfiAction::Login` (`crates/ata-ffi/src/lib.rs:583`) → `Action::Login` (`crates/ata-core/src/ui/aksi.rs:80-81`) → `login_pin` (`crates/ata-core/src/sesi.rs:296,306`) → `verifikasi_pin` (`crates/ata-core/src/sesi.rs:280-285,365`). Dipakai juga oleh `terbitkan_tiket_tambah_barang` (`crates/ata-core/src/otorisasi.rs:186,205`). | `Masuk`, `Barang` (tambah barang Owner), dan nantinya `TutupKasir` (Q2). |
+| **SQLCipher** (enkripsi DB lokal) | **Inti siap; pembungkus kunci platform: `TUNDA`** | `FfiMesinKasir::buka` menerima `mut kunci_db: Vec<u8>` tepat 32 byte dan segera menimpa nol buffer sementara (`crates/ata-ffi/src/lib.rs:532-554`). Di `ata-core`, `KunciDb([u8; 32])` (`crates/ata-core/src/db.rs:68`) dipakai `buka_db` / `buka_dan_kunci_koneksi` untuk `PRAGMA key` (`crates/ata-core/src/db.rs:175,194-198`). Pembungkus kunci `AndroidKeyStore` (`AES/GCM/NoPadding`, `ata_db_key.bin` / `ata_toko_db_key.bin`, `PETA-ATURAN.md` §2): **`TUNDA`** sampai ada UI baru. | Seluruh 7 layar (saat membuka database aplikasi). |
+| **Ed25519** (bukti daftar & tanda tangan perangkat) | **Ekspor FFI ada; penyimpanan seed platform: `TUNDA`** | Ekspor FFI tersedia: `buat_bukti_daftar_ed25519` (`crates/ata-ffi/src/lib.rs:1031`), `ed25519_public_key` (`crates/ata-ffi/src/lib.rs:1069`), dan `ed25519_sign` (`crates/ata-ffi/src/lib.rs:1086`). Penyimpanan `ata_device_seed.bin` terbungkus `AndroidKeyStore` di platform dan `fill(0)` di `finally` (`PETA-ATURAN.md` §2–3): **`TUNDA`** sampai ada UI baru. | `StatusSinkron` / pendaftaran perangkat QR (`ADR-0029`). |
+| **`aws-lc-rs`** (enkripsi offline `harga_beli` / `harga_setor`) | **Di luar 7 layar kasir** | Diimplementasikan di `crates/ata-core/src/enkripsi_offline.rs:13-17,124,326` (X25519 + ML-KEM-768 + HKDF-SHA256 + AEAD). Tidak dipakai oleh 7 layar kasir MVP (`harga_beli`/`harga_setor` ditolak di `buat_barang.rs:77-80`). | Di luar 7 layar. |
+
+**Aturan keras:**
+- **Dilarang menanam kunci enkripsi, seed Ed25519, atau PIN/kata sandi asli di dalam kode** (termasuk UI, `ata-core`, `ata-ffi`, maupun `ata-server`).
+- Buffer kunci DB dan seed sementara wajib segera ditimpa nol (`zeroize` / `fill(0)`) setelah dipakai (`crates/ata-ffi/src/lib.rs:665-671`, `PETA-ATURAN.md` §2).
+
