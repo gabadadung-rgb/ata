@@ -67,9 +67,15 @@ pub const UKURAN_HALAMAN_CARI: u32 = 20;
 /// Sumber waktu yang disediakan platform (atau jam tiruan saat pengujian).
 pub trait SumberJam: Send + Sync {
     /// Waktu saat ini dalam milidetik sejak epoch UTC.
-    fn sekarang_ms(&self) -> i64;
+    ///
+    /// # Errors
+    /// Mengembalikan [`crate::jam_sistem::ErrorJam`] bila jam dinding tidak valid.
+    fn sekarang_ms(&self) -> Result<i64, crate::jam_sistem::ErrorJam>;
     /// Tanggal bisnis lokal dalam format `YYYYMMDD`.
-    fn tanggal_bisnis(&self) -> u32;
+    ///
+    /// # Errors
+    /// Mengembalikan [`crate::jam_sistem::ErrorJam`] bila jam dinding tidak valid.
+    fn tanggal_bisnis(&self) -> Result<u32, crate::jam_sistem::ErrorJam>;
     /// Waktu monotonik `CLOCK_BOOTTIME` (ms) yang tetap berjalan saat HP tidur.
     ///
     /// # Errors
@@ -80,7 +86,37 @@ pub trait SumberJam: Send + Sync {
 /// Pembuat ID unik 16 byte (misalnya UUIDv7 dari platform atau generator tes).
 pub trait PembuatId: Send + Sync {
     /// Menghasilkan ID unik baru sepanjang 16 byte.
-    fn id_baru(&self) -> [u8; PANJANG_ID];
+    ///
+    /// # Errors
+    /// Mengembalikan [`crate::id_uuid::ErrorUuid`] bila sumber acak atau jam gagal.
+    fn id_baru(&self) -> Result<[u8; PANJANG_ID], crate::id_uuid::ErrorUuid>;
+}
+
+pub(super) fn baca_wall_ms(jam: &dyn SumberJam) -> Result<i64, UiError> {
+    jam.sekarang_ms().map_err(|_| {
+        UiError::dengan_detail(UiErrorCode::DeviceNotReady, "jam_dinding_gagal".to_owned())
+    })
+}
+
+pub(super) fn baca_boot_ms(jam: &dyn SumberJam) -> Result<i64, UiError> {
+    jam.boot_ms().map_err(|_| {
+        UiError::dengan_detail(
+            UiErrorCode::DeviceNotReady,
+            "jam_monotonik_gagal".to_owned(),
+        )
+    })
+}
+
+pub(super) fn baca_tanggal_bisnis(jam: &dyn SumberJam) -> Result<u32, UiError> {
+    jam.tanggal_bisnis().map_err(|_| {
+        UiError::dengan_detail(UiErrorCode::DeviceNotReady, "jam_dinding_gagal".to_owned())
+    })
+}
+
+pub(super) fn buat_id_baru(id_gen: &dyn PembuatId) -> Result<[u8; PANJANG_ID], UiError> {
+    id_gen.id_baru().map_err(|_| {
+        UiError::dengan_detail(UiErrorCode::DeviceNotReady, "pembuat_id_gagal".to_owned())
+    })
 }
 
 /// Pengamat perubahan [`ViewState`] yang dapat didaftarkan lewat [`MesinKasir::subscribe`].
@@ -402,7 +438,7 @@ impl MesinKasir {
         input: &IdentitasPerangkatBaru,
         verify_key_ed25519: Option<&[u8; 32]>,
     ) -> Result<ViewState, UiError> {
-        let sekarang_ms = self.inti.jam.sekarang_ms();
+        let sekarang_ms = baca_wall_ms(&*self.inti.jam)?;
         let (seq, state) = {
             let mut dalam = self
                 .inti
@@ -444,6 +480,7 @@ impl MesinKasir {
             .lock()
             .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?
             .clone();
+        let sekarang_ms = baca_wall_ms(&*self.inti.jam)?;
         let (hasil, seq, state) = {
             let mut dalam = self
                 .inti
@@ -453,7 +490,7 @@ impl MesinKasir {
             let hasil = terapkan_unduh_online(
                 dalam.db.conn_mut(),
                 bytes_amplop,
-                self.inti.jam.sekarang_ms(),
+                sekarang_ms,
                 pemverifikasi
                     .as_deref()
                     .map(|v| v as &dyn PemverifikasiTandaTangan),
@@ -672,12 +709,13 @@ impl MesinKasir {
     /// # Errors
     /// Mengembalikan [`UiError`] bila gagal membaca database.
     pub fn cari_barcode_tepat(&self, barcode: &str) -> Result<Option<HasilCariBarcode>, UiError> {
+        let sekarang_ms = baca_wall_ms(&*self.inti.jam)?;
         let dalam = self
             .inti
             .dalam
             .lock()
             .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
-        cari_barcode_conn(dalam.db.conn(), barcode, self.inti.jam.sekarang_ms())
+        cari_barcode_conn(dalam.db.conn(), barcode, sekarang_ms)
     }
 
     /// Memproses satu [`Action`] dari UI, mengembalikan [`ViewState`] terbaru atau [`UiError`].

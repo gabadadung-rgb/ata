@@ -83,12 +83,13 @@ pub fn sekarang_boot_ms() -> Result<i64, ErrorJam> {
 pub struct JamSistem;
 
 impl SumberJam for JamSistem {
-    fn sekarang_ms(&self) -> i64 {
-        sekarang_wall_ms().unwrap_or(0)
+    fn sekarang_ms(&self) -> Result<i64, ErrorJam> {
+        sekarang_wall_ms()
     }
 
-    fn tanggal_bisnis(&self) -> u32 {
-        tanggal_bisnis_wib_dari_ms(self.sekarang_ms())
+    fn tanggal_bisnis(&self) -> Result<u32, ErrorJam> {
+        let ms = self.sekarang_ms()?;
+        Ok(tanggal_bisnis_wib_dari_ms(ms))
     }
 
     fn boot_ms(&self) -> Result<i64, ErrorJam> {
@@ -101,8 +102,8 @@ impl SumberJam for JamSistem {
 pub struct PembuatIdSistem;
 
 impl PembuatId for PembuatIdSistem {
-    fn id_baru(&self) -> [u8; 16] {
-        let ms = sekarang_wall_ms().unwrap_or(0);
-        buat_uuid_v7_baru(ms).unwrap_or([0u8; 16])
+    fn id_baru(&self) -> Result<[u8; 16], crate::id_uuid::ErrorUuid> {
+        let ms = sekarang_wall_ms().map_err(|_| crate::id_uuid::ErrorUuid::JamTidakValid)?;
+        buat_uuid_v7_baru(ms)
     }
 }

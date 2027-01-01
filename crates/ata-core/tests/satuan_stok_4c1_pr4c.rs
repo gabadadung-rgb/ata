@@ -29,16 +29,16 @@ use prost::Message;
 struct JamUji(i64);
 
 impl SumberJam for JamUji {
-    fn sekarang_ms(&self) -> i64 {
-        self.0
+    fn sekarang_ms(&self) -> Result<i64, ata_core::jam_sistem::ErrorJam> {
+        Ok(self.0)
     }
 
-    fn tanggal_bisnis(&self) -> u32 {
-        tanggal_bisnis_wib_dari_ms(self.0)
+    fn tanggal_bisnis(&self) -> Result<u32, ata_core::jam_sistem::ErrorJam> {
+        Ok(tanggal_bisnis_wib_dari_ms(self.0))
     }
 
     fn boot_ms(&self) -> Result<i64, ata_core::jam_sistem::ErrorJam> {
-        Ok(self.sekarang_ms())
+        self.sekarang_ms()
     }
 }
 

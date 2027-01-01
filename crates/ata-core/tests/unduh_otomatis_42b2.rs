@@ -57,16 +57,16 @@ impl JamUji {
 }
 
 impl SumberJam for JamUji {
-    fn sekarang_ms(&self) -> i64 {
-        self.ms.lock().map(|g| *g).unwrap_or(0)
+    fn sekarang_ms(&self) -> Result<i64, ata_core::jam_sistem::ErrorJam> {
+        Ok(self.ms.lock().map(|g| *g).unwrap_or(0))
     }
 
-    fn tanggal_bisnis(&self) -> u32 {
-        20_261_227
+    fn tanggal_bisnis(&self) -> Result<u32, ata_core::jam_sistem::ErrorJam> {
+        Ok(20_261_227)
     }
 
     fn boot_ms(&self) -> Result<i64, ata_core::jam_sistem::ErrorJam> {
-        Ok(self.sekarang_ms())
+        self.sekarang_ms()
     }
 }
 
@@ -83,11 +83,13 @@ impl IdUji {
 }
 
 impl PembuatId for IdUji {
-    fn id_baru(&self) -> [u8; 16] {
-        let v = self.n.fetch_add(1, Ordering::SeqCst) as u64;
-        let mut id = [0u8; 16];
-        id[8..].copy_from_slice(&v.to_be_bytes());
-        id
+    fn id_baru(&self) -> Result<[u8; 16], ata_core::id_uuid::ErrorUuid> {
+        Ok({
+            let v = self.n.fetch_add(1, Ordering::SeqCst) as u64;
+            let mut id = [0u8; 16];
+            id[8..].copy_from_slice(&v.to_be_bytes());
+            id
+        })
     }
 }
 
@@ -704,17 +706,18 @@ impl JamNyata {
 }
 
 impl SumberJam for JamNyata {
-    fn sekarang_ms(&self) -> i64 {
-        let elapsed = i64::try_from(self.awal.elapsed().as_millis()).unwrap_or(0);
-        self.dasar_ms.saturating_add(elapsed)
+    fn sekarang_ms(&self) -> Result<i64, ata_core::jam_sistem::ErrorJam> {
+        let elapsed = i64::try_from(self.awal.elapsed().as_millis())
+            .map_err(|_| ata_core::jam_sistem::ErrorJam::JamDindingTidakValid)?;
+        Ok(self.dasar_ms.saturating_add(elapsed))
     }
 
-    fn tanggal_bisnis(&self) -> u32 {
-        20_261_227
+    fn tanggal_bisnis(&self) -> Result<u32, ata_core::jam_sistem::ErrorJam> {
+        Ok(20_261_227)
     }
 
     fn boot_ms(&self) -> Result<i64, ata_core::jam_sistem::ErrorJam> {
-        Ok(self.sekarang_ms())
+        self.sekarang_ms()
     }
 }
 

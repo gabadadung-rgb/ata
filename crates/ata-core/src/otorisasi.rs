@@ -193,7 +193,9 @@ pub fn terbitkan_tiket_tambah_barang(
         return Err(ErrorOtorisasi::BelumLogin);
     };
 
-    let sekarang_ms = jam.sekarang_ms();
+    let sekarang_ms = jam
+        .sekarang_ms()
+        .map_err(|e| ErrorOtorisasi::Sesi(e.to_string()))?;
     let boot_ms = jam
         .boot_ms()
         .map_err(|e| ErrorOtorisasi::Sesi(e.to_string()))?;
@@ -298,16 +300,16 @@ mod tests {
     }
 
     impl SumberJam for JamPalsu {
-        fn sekarang_ms(&self) -> i64 {
-            self.sekarang.load(Ordering::SeqCst)
+        fn sekarang_ms(&self) -> Result<i64, crate::jam_sistem::ErrorJam> {
+            Ok(self.sekarang.load(Ordering::SeqCst))
         }
 
-        fn tanggal_bisnis(&self) -> u32 {
-            tanggal_bisnis_wib_dari_ms(self.sekarang_ms())
+        fn tanggal_bisnis(&self) -> Result<u32, crate::jam_sistem::ErrorJam> {
+            Ok(tanggal_bisnis_wib_dari_ms(self.sekarang_ms()?))
         }
 
         fn boot_ms(&self) -> Result<i64, crate::jam_sistem::ErrorJam> {
-            Ok(self.sekarang_ms())
+            self.sekarang_ms()
         }
     }
 
@@ -505,7 +507,7 @@ mod tests {
         let tx = db.conn_mut().transaction().unwrap();
         let state = baca_device_state(&tx).unwrap();
         assert!(matches!(
-            verifikasi_tiket_tambah_barang_tx(&tx, &tiket, &state, jam.sekarang_ms()),
+            verifikasi_tiket_tambah_barang_tx(&tx, &tiket, &state, jam.sekarang_ms().unwrap()),
             Err(ErrorOtorisasi::TiketKedaluwarsa { .. })
         ));
         assert!(matches!(

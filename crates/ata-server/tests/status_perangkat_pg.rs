@@ -158,33 +158,32 @@ async fn get_device_status_dan_isolasi_tenant() {
 
 struct JamTest;
 impl SumberJam for JamTest {
-    fn sekarang_ms(&self) -> i64 {
-        1_700_000_000_000
+    fn sekarang_ms(&self) -> Result<i64, ata_core::jam_sistem::ErrorJam> {
+        Ok(1_700_000_000_000)
     }
-    fn tanggal_bisnis(&self) -> u32 {
-        20_261_227
+    fn tanggal_bisnis(&self) -> Result<u32, ata_core::jam_sistem::ErrorJam> {
+        Ok(20_261_227)
     }
 
     fn boot_ms(&self) -> Result<i64, ata_core::jam_sistem::ErrorJam> {
-        Ok(self.sekarang_ms())
+        self.sekarang_ms()
     }
 }
 
 struct IdTest(Mutex<u64>);
 impl PembuatId for IdTest {
-    fn id_baru(&self) -> [u8; 16] {
-        let n = match self.0.lock() {
-            Ok(mut g) => {
-                let sekarang = *g;
-                *g += 1;
-                sekarang
-            }
-            Err(_) => 0,
-        };
+    fn id_baru(&self) -> Result<[u8; 16], ata_core::id_uuid::ErrorUuid> {
+        let mut g = self
+            .0
+            .lock()
+            .map_err(|_| ata_core::id_uuid::ErrorUuid::KunciRusak)?;
+        let n = *g;
+        *g += 1;
+        drop(g);
         let mut out = [0u8; 16];
         out[0..8].copy_from_slice(&0x0190_0000_0000_7000u64.to_be_bytes());
         out[8..16].copy_from_slice(&n.to_be_bytes());
-        out
+        Ok(out)
     }
 }
 

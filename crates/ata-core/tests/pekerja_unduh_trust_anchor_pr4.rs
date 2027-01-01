@@ -44,15 +44,15 @@ impl JamTetap {
     }
 }
 impl SumberJam for JamTetap {
-    fn sekarang_ms(&self) -> i64 {
-        self.0.load(Ordering::SeqCst) as i64
+    fn sekarang_ms(&self) -> Result<i64, ata_core::jam_sistem::ErrorJam> {
+        Ok(self.0.load(Ordering::SeqCst) as i64)
     }
-    fn tanggal_bisnis(&self) -> u32 {
-        20261229
+    fn tanggal_bisnis(&self) -> Result<u32, ata_core::jam_sistem::ErrorJam> {
+        Ok(20261229)
     }
 
     fn boot_ms(&self) -> Result<i64, ata_core::jam_sistem::ErrorJam> {
-        Ok(self.sekarang_ms())
+        self.sekarang_ms()
     }
 }
 
@@ -63,11 +63,13 @@ impl IdUrut {
     }
 }
 impl PembuatId for IdUrut {
-    fn id_baru(&self) -> [u8; 16] {
-        let n = self.0.fetch_add(1, Ordering::SeqCst);
-        let mut id = [0_u8; 16];
-        id[8..].copy_from_slice(&n.to_be_bytes());
-        id
+    fn id_baru(&self) -> Result<[u8; 16], ata_core::id_uuid::ErrorUuid> {
+        Ok({
+            let n = self.0.fetch_add(1, Ordering::SeqCst);
+            let mut id = [0_u8; 16];
+            id[8..].copy_from_slice(&n.to_be_bytes());
+            id
+        })
     }
 }
 

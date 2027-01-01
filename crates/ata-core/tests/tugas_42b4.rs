@@ -30,16 +30,16 @@ impl JamUji {
 }
 
 impl SumberJam for JamUji {
-    fn sekarang_ms(&self) -> i64 {
-        self.ms.load(Ordering::SeqCst)
+    fn sekarang_ms(&self) -> Result<i64, ata_core::jam_sistem::ErrorJam> {
+        Ok(self.ms.load(Ordering::SeqCst))
     }
 
-    fn tanggal_bisnis(&self) -> u32 {
-        20_261_227
+    fn tanggal_bisnis(&self) -> Result<u32, ata_core::jam_sistem::ErrorJam> {
+        Ok(20_261_227)
     }
 
     fn boot_ms(&self) -> Result<i64, ata_core::jam_sistem::ErrorJam> {
-        Ok(self.sekarang_ms())
+        self.sekarang_ms()
     }
 }
 
@@ -52,11 +52,13 @@ impl IdUrut {
 }
 
 impl PembuatId for IdUrut {
-    fn id_baru(&self) -> [u8; 16] {
-        let n = self.0.fetch_add(1, Ordering::SeqCst) as u64;
-        let mut out = [0u8; 16];
-        out[8..].copy_from_slice(&n.to_be_bytes());
-        out
+    fn id_baru(&self) -> Result<[u8; 16], ata_core::id_uuid::ErrorUuid> {
+        Ok({
+            let n = self.0.fetch_add(1, Ordering::SeqCst) as u64;
+            let mut out = [0u8; 16];
+            out[8..].copy_from_slice(&n.to_be_bytes());
+            out
+        })
     }
 }
 

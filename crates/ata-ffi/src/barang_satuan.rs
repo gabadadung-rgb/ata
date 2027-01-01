@@ -352,6 +352,16 @@ impl FfiMesinKasir {
         input: FfiTambahBarisSatuanInput,
     ) -> Result<FfiHasilTambahBarisSatuan, FfiUiError> {
         crate::pastikan_login_ffi(self, false)?;
+        let sekarang_ms = self
+            .mesin
+            .jam()
+            .sekarang_ms()
+            .map_err(|_| FfiUiError::Kode {
+                code: FfiUiErrorCode::DeviceNotReady,
+                detail: Some("jam_dinding_gagal".to_owned()),
+                sisa_percobaan: None,
+                locked_until_ms: None,
+            })?;
         let req = InputTambahBarangSatuan {
             cart_id: ke_id_16(&input.cart_id, "cart_id")?,
             expected_revision: input.expected_revision,
@@ -359,7 +369,7 @@ impl FfiMesinKasir {
             unit_id: ke_id_16(&input.unit_id, "unit_id")?,
             qty_milli: input.qty_milli,
             nominal_terkunci_rp: input.nominal_terkunci_rp,
-            sekarang_ms: self.mesin.jam().sekarang_ms(),
+            sekarang_ms,
         };
         let hasil = self
             .mesin
