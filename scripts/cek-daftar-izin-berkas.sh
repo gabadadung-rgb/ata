@@ -23,6 +23,7 @@ dir_izin=""
 berkas_akar_izin=""
 ekstensi_izin=""
 berkas_tanpa_ekstensi_izin=""
+berkas_jalur_izin=""
 
 while IFS= read -r baris || [[ -n "$baris" ]]; do
   [[ -z "$baris" || "$baris" == \#* ]] && continue
@@ -33,6 +34,7 @@ while IFS= read -r baris || [[ -n "$baris" ]]; do
     berkas_akar_izin) berkas_akar_izin="$nilai" ;;
     ekstensi_izin) ekstensi_izin="$nilai" ;;
     berkas_tanpa_ekstensi_izin) berkas_tanpa_ekstensi_izin="$nilai" ;;
+    berkas_jalur_izin) berkas_jalur_izin="$nilai" ;;
   esac
 done < "$CONF"
 
@@ -68,6 +70,10 @@ periksa_satu() {
   fi
 
   if ada_di_daftar "$jalur" "$berkas_tanpa_ekstensi_izin"; then
+    return 0
+  fi
+
+  if ada_di_daftar "$jalur" "$berkas_jalur_izin"; then
     return 0
   fi
 

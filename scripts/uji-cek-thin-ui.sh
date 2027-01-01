@@ -217,6 +217,44 @@ for jalur_luar in "server/A.kt" "crates/ata-core/src/B.kts" "docs/C.KT"; do
   echo "  [OK] jebakan kt_luar_android (DAFTAR-IZIN-LOKASI-KT) tertangkap di ${jalur_luar}"
 done
 
+# 7a) Uji izin jalur lengkap: gradlew, gradle-wrapper.jar, dan 5 font Plus Jakarta Sans lolos,
+#     sedangkan .ttf/.jar/.bat/tanpa-ekstensi lain tetap GAGAL.
+daftar_jalur_ok="${TMP_DIR}/daftar_jalur_ok.txt"
+cat <<'EOF' > "$daftar_jalur_ok"
+android/gradlew
+android/gradle/wrapper/gradle-wrapper.jar
+android/app/src/main/res/font/plus_jakarta_sans_regular.ttf
+android/app/src/main/res/font/plus_jakarta_sans_medium.ttf
+android/app/src/main/res/font/plus_jakarta_sans_semibold.ttf
+android/app/src/main/res/font/plus_jakarta_sans_bold.ttf
+android/app/src/main/res/font/plus_jakarta_sans_extrabold.ttf
+android/app/src/main/res/font/plus_jakarta_sans_ofl.txt
+EOF
+if ! "$CEK_IZIN" "$CONF" "$daftar_jalur_ok" >/dev/null; then
+  echo "GAGAL: daftar jalur lengkap yang diizinkan seharusnya lolos!" >&2
+  exit 1
+fi
+echo "  [OK] uji positif berkas_jalur_izin lolos"
+
+for jalur_tolak in \
+  "android/app/src/main/res/font/font_lain.ttf" \
+  "android/libs/lain.jar" \
+  "android/gradlew.bat" \
+  "android/skrip_tanpa_ekstensi"; do
+  daftar_tolak="${TMP_DIR}/daftar_tolak.txt"
+  printf '%s\n' "$jalur_tolak" > "$daftar_tolak"
+  if out_t="$("$CEK_IZIN" "$CONF" "$daftar_tolak" 2>&1)"; then
+    echo "GAGAL TES JEBAKAN [jalur_ext_tolak]: ${jalur_tolak} seharusnya ditolak!" >&2
+    exit 1
+  fi
+  if [[ "$out_t" != *"[DAFTAR-IZIN-EXT]"* ]]; then
+    echo "GAGAL TES JEBAKAN [jalur_ext_tolak]: tidak menyebut [DAFTAR-IZIN-EXT] untuk ${jalur_tolak}:" >&2
+    echo "$out_t" >&2
+    exit 1
+  fi
+  echo "  [OK] jebakan jalur_ext_tolak (DAFTAR-IZIN-EXT) tertangkap di ${jalur_tolak}"
+done
+
 # 7b) Uji source set test palsu (src/test atau src/androidTest di dalam src/main) wajib tetap dipindai.
 wajib_gagal_akar "src_test_palsu_1" "THIN-UI-01" \
   "android/app/src/main/java/id/ata/kasir/src/test/Buruk.kt" \
