@@ -80,11 +80,51 @@ EOF
 "$PENJAGA" "$SUB_OK" "$UTANG_KOSONG" > /dev/null
 echo "  [OK] uji positif (UI tipis + lambda -> + KlienSinkronHttps yang diizinkan) lolos"
 
-# 3) Uji terhadap kode Kotlin repo asli bila direktori Kotlin masih ada.
-if [[ -d "${ROOT}/android/app/src/main/java/id/ata/kasir" ]]; then
-  "$PENJAGA" "${ROOT}/android/app/src/main/java/id/ata/kasir" "${ROOT}/scripts/thin-ui-utang.txt" > /dev/null
+# 2b) Uji negatif pemindaian rekursif default android/*/src/{main,debug,release} untuk semua paket.
+wajib_gagal_akar() {
+  local label="$1"
+  local kode="$2"
+  local rel_path="$3"
+  local isi="$4"
+  local akar="$TMP_DIR/akar_${label}"
+  mkdir -p "${akar}/scripts" "$(dirname "${akar}/${rel_path}")"
+  : > "${akar}/scripts/thin-ui-utang.txt"
+  printf '%s\n' "$isi" > "${akar}/${rel_path}"
+
+  local out
+  if out="$(ATA_THIN_UI_ROOT="$akar" "$PENJAGA" 2>&1)"; then
+    echo "GAGAL TES JEBAKAN [${label}]: penjaga seharusnya menolak ${rel_path}, tetapi malah lolos!" >&2
+    exit 1
+  fi
+  if [[ "$out" != *"[${kode}]"* ]]; then
+    echo "GAGAL TES JEBAKAN [${label}]: keluar gagal tetapi tidak menyebut kode [${kode}]:" >&2
+    echo "$out" >&2
+    exit 1
+  fi
+  echo "  [OK] jebakan ${label} (${kode}) tertangkap di ${rel_path}"
+}
+
+wajib_gagal_akar "folder_dalam" "THIN-UI-01" \
+  "android/app/src/main/java/id/ata/kasir/ui/masuk/komponen/dalem/BurukDalam.kt" \
+  'val harga: Double = 10.5'
+wajib_gagal_akar "debug_variant" "THIN-UI-07" \
+  "android/app/src/debug/java/id/ata/kasir/BurukDebug.kt" \
+  'if (user.role == "owner") tampilkan()'
+wajib_gagal_akar "release_variant" "THIN-UI-02" \
+  "android/app/src/release/java/id/ata/kasir/BurukRelease.kt" \
+  'if (hargaInput <= 0) error("salah")'
+wajib_gagal_akar "paket_lain" "THIN-UI-05" \
+  "android/app/src/main/java/com/lain/fitur/BurukPaket.kt" \
+  'val obj = JSONObject(raw)'
+wajib_gagal_akar "modul_lain" "THIN-UI-03" \
+  "android/modul-lain/src/main/kotlin/org/contoh/BurukModul.kt" \
+  'import android.database.sqlite.SQLiteDatabase'
+
+# 3) Uji terhadap kode Kotlin repo asli bila direktori Kotlin sudah ada.
+if [[ -d "${ROOT}/android" ]]; then
+  "$PENJAGA" > /dev/null
   echo "  [OK] repositori asli sesuai daftar utang sementara"
 else
-  echo "  [OK] direktori Kotlin tidak ada (sudah dihapus); semua tes jebakan tetap lulus"
+  echo "  [OK] direktori Kotlin tidak ada (belum dibuat); semua tes jebakan tetap lulus"
 fi
 echo "OK: seluruh tes jebakan cek-thin-ui lulus."

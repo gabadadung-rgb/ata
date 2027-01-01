@@ -4,20 +4,30 @@
 # (scripts/thin-ui-utang.txt) atau daftar izin jaringan (KlienSinkronHttps.kt).
 #
 # Pemakaian:
+#   ./scripts/cek-thin-ui.sh                          # pindai android/*/src/{main,debug,release} rekursif
 #   ./scripts/cek-thin-ui.sh [direktori_kotlin] [berkas_utang]
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DIR_KT="${1:-${ROOT}/android/app/src/main/java/id/ata/kasir}"
+ROOT="${ATA_THIN_UI_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 FILE_UTANG="${2:-${ROOT}/scripts/thin-ui-utang.txt}"
 
-if [[ ! -d "$DIR_KT" ]]; then
-  if [[ $# -eq 0 ]]; then
-    echo "OK: cek-thin-ui dilewati karena direktori Kotlin belum ada (${DIR_KT})."
+DIR_LIST=()
+if [[ $# -ge 1 && -n "$1" ]]; then
+  if [[ ! -d "$1" ]]; then
+    echo "GAGAL: direktori Kotlin tidak ditemukan: $1" >&2
+    exit 1
+  fi
+  DIR_LIST=("$1")
+else
+  shopt -s nullglob
+  for d in "${ROOT}"/android/*/src/main "${ROOT}"/android/*/src/debug "${ROOT}"/android/*/src/release; do
+    [[ -d "$d" ]] && DIR_LIST+=("$d")
+  done
+  shopt -u nullglob
+  if [[ ${#DIR_LIST[@]} -eq 0 ]]; then
+    echo "OK: cek-thin-ui dilewati karena direktori Kotlin belum ada (${ROOT}/android/*/src/{main,debug,release})."
     exit 0
   fi
-  echo "GAGAL: direktori Kotlin tidak ditemukan: ${DIR_KT}" >&2
-  exit 1
 fi
 
 # Daftar izin eksplisit untuk klien jaringan dan parser protokol transport.
@@ -53,16 +63,20 @@ periksa_pola() {
   local file_izin="${4:-}"
 
   local berkas_list=()
-  while IFS= read -r -d '' f; do
-    berkas_list+=("$f")
-  done < <(find "$DIR_KT" -maxdepth 2 -name "*.kt" -type f -print0 | sort -z)
+  local d
+  for d in "${DIR_LIST[@]}"; do
+    while IFS= read -r -d '' f; do
+      berkas_list+=("$f")
+    done < <(find "$d" -name "*.kt" -type f -print0 | sort -z)
+  done
 
   [[ ${#berkas_list[@]} -eq 0 ]] && return 0
 
   local f
   for f in "${berkas_list[@]}"; do
-    local nama_file
+    local nama_file tampil_file
     nama_file="$(basename "$f")"
+    tampil_file="${f#"${ROOT}/"}"
     if [[ -n "$file_izin" && "$nama_file" == "$file_izin" ]]; then
       continue
     fi
@@ -79,7 +93,7 @@ periksa_pola() {
       [[ "$trim" == //* || "$trim" == \** || "$trim" == /\** ]] && continue
 
       if ! ada_di_utang "$kode" "$nama_file" "$baris"; then
-        echo "PELANGGARAN [${kode}] ${nama_file}:${no_baris} — ${penjelasan}" >&2
+        echo "PELANGGARAN [${kode}] ${tampil_file}:${no_baris} — ${penjelasan}" >&2
         echo "  ${trim}" >&2
         pelanggaran=$((pelanggaran + 1))
       fi
