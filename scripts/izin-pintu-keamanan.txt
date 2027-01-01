@@ -153,6 +153,7 @@ BACA:crates/ata-core/src/uang.rs:hitung_kembalian
 BACA:crates/ata-core/src/uang.rs:hitung_nilai_baris
 BACA:crates/ata-core/src/uang.rs:hitung_rincian_baris
 BACA:crates/ata-core/src/uang.rs:hitung_total_keranjang
+BACA:crates/ata-core/src/uang.rs:format_rupiah_ribuan
 BACA:crates/ata-core/src/uang.rs:parse_rupiah_non_negatif
 BACA:crates/ata-core/src/ui/error.rs:UiError::Display::fmt
 BACA:crates/ata-core/src/ui/error.rs:UiErrorCode::ke_str
@@ -320,6 +321,7 @@ PINTU-FFI:fn:mode_aplikasi_dari_teks_ffi
 PINTU-FFI:fn:mode_jual_yang_diizinkan_ffi
 PINTU-FFI:fn:parse_hex_32_bytes_ffi
 PINTU-FFI:fn:parse_qr_daftar_ffi
+PINTU-FFI:fn:format_rupiah_ribuan_ffi
 PINTU-FFI:fn:parse_rupiah_non_negatif_ffi
 PINTU-FFI:fn:parse_status_daftar_json_ffi
 PINTU-FFI:fn:parse_uuid_ke_bytes_ffi

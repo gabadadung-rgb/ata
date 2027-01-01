@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="430dp"
+    android:height="270dp"
+    android:viewportWidth="430"
+    android:viewportHeight="270">
+    <!-- Latar bukit lembut -->
+    <path
+        android:fillColor="#E2E8F0"
+        android:pathData="M-5,240 A220,70 0,1 0,435 240 A220,70 0,1 0,-5 240 Z" />
+    <path
+        android:fillColor="#CCFBF1"
+        android:pathData="M20,145 A76,76 0,1 0,172 145 A76,76 0,1 0,20 145 Z" />
+    <path
+        android:fillColor="#FFEDD5"
+        android:pathData="M264,138 A68,68 0,1 0,400 138 A68,68 0,1 0,264 138 Z" />
+
+    <!-- Rak toko kiri -->
+    <group android:translateX="26" android:translateY="72">
+        <path
+            android:fillColor="#F8FAFC"
+            android:strokeColor="#CBD5E1"
+            android:strokeWidth="2"
+            android:pathData="M8,0 H84 Q92,0 92,8 V120 Q92,128 84,128 H8 Q0,128 0,120 V8 Q0,0 8,0 Z" />
+        <path android:strokeColor="#CBD5E1" android:strokeWidth="3" android:strokeLineCap="round" android:pathData="M6,36 H86 M6,74 H86 M6,112 H86" />
+        <path android:fillColor="#0F766E" android:pathData="M16,14 H26 Q30,14 30,18 V32 Q30,36 26,36 H16 Q12,36 12,32 V18 Q12,14 16,14 Z" />
+        <path android:fillColor="#F59E0B" android:pathData="M38,18 H52 Q56,18 56,22 V32 Q56,36 52,36 H38 Q34,36 34,32 V22 Q34,18 38,18 Z" />
+        <path android:fillColor="#64748B" android:pathData="M65,12 H75 Q79,12 79,16 V32 Q79,36 75,36 H65 Q61,36 61,32 V16 Q61,12 65,12 Z" />
+        <path android:fillColor="#E07A5F" android:pathData="M18,48 H34 Q38,48 38,52 V70 Q38,74 34,74 H18 Q14,74 14,70 V52 Q14,48 18,48 Z" />
+        <path android:fillColor="#14B8A6" android:pathData="M41,60 A11,11 0,1 0,63 60 A11,11 0,1 0,41 60 Z" />
+        <path android:fillColor="#94A3B8" android:pathData="M69,50 H77 Q80,50 80,53 V71 Q80,74 77,74 H69 Q66,74 66,71 V53 Q66,50 69,50 Z" />
+        <path android:fillColor="#FDBA74" android:pathData="M16,88 H36 Q40,88 40,92 V108 Q40,112 36,112 H16 Q12,112 12,108 V92 Q12,88 16,88 Z" />
+        <path android:fillColor="#334155" android:pathData="M50,84 H74 Q78,84 78,88 V108 Q78,112 74,112 H50 Q46,112 46,108 V88 Q46,84 50,84 Z" />
+    </group>
+
+    <!-- Lampu gantung -->
+    <path android:strokeColor="#94A3B8" android:strokeWidth="2" android:pathData="M226,0 V38" />
+    <path android:fillColor="#334155" android:pathData="M206,54 C206,43 215,36 226,36 C237,36 246,43 246,54 H206 Z" />
+    <path android:fillColor="#FDE68A" android:pathData="M214,54 C214,60 219,64 226,64 C233,64 238,60 238,54" />
+
+    <!-- Penjaga toko -->
+    <group android:translateX="174" android:translateY="72">
+        <path android:fillColor="#0F766E" android:pathData="M12,126 C12,96 28,82 52,82 C76,82 92,96 92,126 V138 H12 V126 Z" />
+        <path android:fillColor="#E07A5F" android:pathData="M28,88 H76 V138 H28 V88 Z" />
+        <path android:strokeColor="#C26148" android:strokeWidth="4" android:strokeLineCap="round" android:pathData="M35,88 V78 H41 V88 M63,88 V78 H69 V88" />
+        <path android:fillColor="#E8B89A" android:pathData="M52,66 H52 Q60,66 60,74 V78 Q60,86 52,86 Q44,86 44,78 V74 Q44,66 52,66 Z" />
+        <path android:fillColor="#F2C8AD" android:pathData="M28,48 A24,24 0,1 0,76 48 A24,24 0,1 0,28 48 Z" />
+        <path android:fillColor="#1E293B" android:pathData="M28,45 C28,29 39,20 52,20 C65,20 76,29 76,45 C73,36 65,32 52,32 C39,32 31,36 28,45 Z" />
+        <path android:fillColor="#1E293B" android:pathData="M41.8,47 A2.2,2.2 0,1 0,46.2 47 A2.2,2.2 0,1 0,41.8 47 Z M57.8,47 A2.2,2.2 0,1 0,62.2 47 A2.2,2.2 0,1 0,57.8 47 Z" />
+        <path android:strokeColor="#9A4E3B" android:strokeWidth="2.2" android:strokeLineCap="round" android:pathData="M45,56 C48,59.5 56,59.5 59,56" />
+        <path android:strokeColor="#F2C8AD" android:strokeWidth="11" android:strokeLineCap="round" android:pathData="M18,104 C10,116 14,128 28,130 M86,104 C94,116 90,128 76,130" />
+    </group>
+
+    <!-- Tanaman hias -->
+    <group android:translateX="342" android:translateY="118">
+        <path android:fillColor="#0F766E" android:pathData="M32,58 C18,46 12,28 24,18 C34,26 36,42 32,58 Z" />
+        <path android:fillColor="#14B8A6" android:pathData="M34,58 C48,44 56,26 42,14 C32,22 30,40 34,58 Z" />
+        <path android:fillColor="#0D9488" android:pathData="M32,54 C30,34 24,12 34,2 C44,12 38,34 32,54 Z" />
+        <path android:fillColor="#E07A5F" android:pathData="M14,58 H50 L44,96 H20 L14,58 Z" />
+        <path android:fillColor="#C26148" android:pathData="M14,54 H50 Q54,54 54,58 Q54,62 50,62 H14 Q10,62 10,58 Q10,54 14,54 Z" />
+    </group>
+
+    <!-- Meja kasir -->
+    <group android:translateX="0" android:translateY="192">
+        <path android:fillColor="#334155" android:pathData="M27,0 H403 Q410,0 410,7 Q410,14 403,14 H27 Q20,14 20,7 Q20,0 27,0 Z" />
+        <path android:fillColor="#F1F5F9" android:strokeColor="#CBD5E1" android:strokeWidth="1.5" android:pathData="M34,14 H396 V78 H34 Z" />
+        <path android:fillColor="#E2E8F0" android:pathData="M60,28 H144 Q150,28 150,34 V58 Q150,64 144,64 H60 Q54,64 54,58 V34 Q54,28 60,28 Z" />
+        <path android:fillColor="#E2E8F0" android:pathData="M172,28 H256 Q262,28 262,34 V58 Q262,64 256,64 H172 Q166,64 166,58 V34 Q166,28 172,28 Z" />
+        <path android:fillColor="#E2E8F0" android:pathData="M284,28 H368 Q374,28 374,34 V58 Q374,64 368,64 H284 Q278,64 278,58 V34 Q278,28 284,28 Z" />
+    </group>
+
+    <!-- Tablet kasir -->
+    <group android:translateX="178" android:translateY="152">
+        <path android:fillColor="#1E293B" android:pathData="M5,0 H49 Q54,0 54,5 V31 Q54,36 49,36 H5 Q0,36 0,31 V5 Q0,0 5,0 Z" />
+        <path android:fillColor="#E0F2FE" android:pathData="M4,4 H50 V32 H4 Z" />
+        <path android:fillColor="#0F766E" android:pathData="M8,8 H26 V12 H8 Z" />
+        <path android:fillColor="#94A3B8" android:pathData="M8,16 H34 V19 H8 Z M8,22 H28 V25 H8 Z" />
+        <path android:fillColor="#F59E0B" android:pathData="M36,16 H46 V26 H36 Z" />
+        <path android:fillColor="#475569" android:pathData="M22,36 L16,42 H38 L32,36 H22 Z" />
+    </group>
+
+    <!-- Cangkir kopi -->
+    <group android:translateX="292" android:translateY="166">
+        <path android:fillColor="#F59E0B" android:pathData="M2,6 H24 V22 C24,26 20,28 13,28 C6,28 2,26 2,22 V6 Z" />
+        <path android:fillColor="#D97706" android:pathData="M2.5,3 H23.5 Q26,3 26,5.5 Q26,8 23.5,8 H2.5 Q0,8 0,5.5 Q0,3 2.5,3 Z" />
+    </group>
+
+    <!-- Tas belanja -->
+    <group android:translateX="106" android:translateY="148">
+        <path android:strokeColor="#0F766E" android:strokeWidth="2.5" android:strokeLineCap="round" android:pathData="M12,14 C12,6 28,6 28,14" />
+        <path android:fillColor="#FDBA74" android:pathData="M4,14 H36 L39,46 H1 L4,14 Z" />
+        <path android:fillColor="#FFFFFF" android:fillAlpha="0.7" android:pathData="M12,24 H28 V34 H12 Z" />
+    </group>
+</vector>
