@@ -71,6 +71,19 @@ class MainActivity : ComponentActivity() {
             AtaTheme {
                 val state = keadaan.viewState
                 when {
+                    keadaan.sedangDiDaftar && DaftarLokalKonfig.TERSEDIA -> {
+                        DaftarLokalKonfig.LayarDaftarAkun(
+                            dataTerenkripsi = keadaan.dataTerenkripsi,
+                            modeLatihanAktif = keadaan.sedangModeLatihan,
+                            terhubung = state?.sync?.connected ?: false,
+                            pesanError = keadaan.pesanErrorDaftar,
+                            onKembaliMasuk = { pengelola.tutupLayarDaftar() },
+                            onHapusError = { pengelola.hapusPesanErrorDaftar() },
+                            onKirimDaftar = { toko, nama, email, pin ->
+                                pengelola.kirimDaftarLokal(toko, nama, email, pin)
+                            },
+                        )
+                    }
                     state == null || state.screen == FfiScreen.MASUK -> {
                         LayarMasuk(
                             viewState = state,
@@ -82,6 +95,7 @@ class MainActivity : ComponentActivity() {
                             onToggleModeLatihan = {
                                 pengelola.bukaMode(modeLatihan = !keadaan.sedangModeLatihan)
                             },
+                            onBukaDaftar = { pengelola.bukaLayarDaftar() },
                             onKirimLogin = { userId, pin ->
                                 pengelola.kirimLogin(userId, pin)
                             },
@@ -89,11 +103,12 @@ class MainActivity : ComponentActivity() {
                             onCobaLagi = { pengelola.bukaMode(modeLatihan = keadaan.sedangModeLatihan) },
                         )
                     }
-                    state.screen == FfiScreen.BUKA_KASIR -> {
+                    state.screen == FfiScreen.BUKA_KASIR || !keadaan.modalAwalDibukaTeks.isNullOrEmpty() -> {
                         LayarBukaKasir(
                             viewState = state,
                             dataTerenkripsi = keadaan.dataTerenkripsi,
                             modeLatihanAktif = keadaan.sedangModeLatihan,
+                            modalAwalDibukaTeks = keadaan.modalAwalDibukaTeks,
                             pesanError = keadaan.pesanErrorModalAwal,
                             formatRupiah = { nilai -> pengelola.formatRupiahDariRust(nilai) },
                             formatDigitModal = { teks -> pengelola.formatDigitModalDariRust(teks) },

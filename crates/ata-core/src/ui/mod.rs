@@ -10,6 +10,8 @@ mod aksi;
 mod baca;
 #[cfg(feature = "dev-seed")]
 mod contoh_dev;
+#[cfg(feature = "daftar-lokal")]
+mod daftar_lokal;
 mod error;
 mod navigasi;
 mod notif;

@@ -58,6 +58,7 @@ fun LayarBukaKasir(
     viewState: FfiViewState,
     dataTerenkripsi: Boolean,
     modeLatihanAktif: Boolean,
+    modalAwalDibukaTeks: String?,
     pesanError: String?,
     formatRupiah: (Long) -> String,
     formatDigitModal: (String) -> String,
@@ -188,7 +189,7 @@ fun LayarBukaKasir(
                             )
                             Spacer(modifier = Modifier.width(12.dp))
                             BasicTextField(
-                                value = inputDigit,
+                                value = tampilanRupiah.ifEmpty { inputDigit },
                                 onValueChange = { mentah ->
                                     onHapusError()
                                     val hanyaDigit = mentah.filter { it.isDigit() }
@@ -276,29 +277,61 @@ fun LayarBukaKasir(
                                 modifier = Modifier.testTag("pesan_error_modal"),
                             )
                         }
+                    }
+                }
 
-                        Spacer(modifier = Modifier.height(18.dp))
-
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = AtaSlateDark,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { onBukaShift(inputDigit) }
-                                .testTag("btn_buka_shift"),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = "Buka Shift",
-                                    fontFamily = PlusJakartaSans,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 15.sp,
-                                    color = Color.White,
-                                )
-                            }
+                // Kartu hijau status shift berhasil dibuka (persis HTML)
+                if (!modalAwalDibukaTeks.isNullOrEmpty()) {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xFFECFDF5),
+                        border = BorderStroke(1.dp, Color(0xFFA7F3D0)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("kartu_shift_berhasil"),
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text(
+                                text = "Shift berhasil dibuka",
+                                fontFamily = PlusJakartaSans,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.5.sp,
+                                color = Color(0xFF064E3B),
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "Modal awal laci tercatat Rp $modalAwalDibukaTeks.",
+                                fontFamily = PlusJakartaSans,
+                                fontWeight = FontWeight.Normal,
+                                fontSize = 12.5.sp,
+                                color = Color(0xFF047857),
+                            )
                         }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(24.dp))
+
+                // Tombol Buka Shift di luar kartu putih (persis HTML)
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = AtaSlateDark,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onBukaShift(inputDigit) }
+                        .testTag("btn_buka_shift"),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "Buka Shift",
+                            fontFamily = PlusJakartaSans,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.sp,
+                            color = Color.White,
+                        )
                     }
                 }
             }

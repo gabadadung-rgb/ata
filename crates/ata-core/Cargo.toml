@@ -7,6 +7,7 @@ publish.workspace = true
 [features]
 default = []
 dev-seed = []
+daftar-lokal = []
 
 [dependencies]
 argon2 = "=0.6.0"

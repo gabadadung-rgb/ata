@@ -378,7 +378,7 @@ jobs:
           ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
         run: |
           set -euo pipefail
-          POLA_TERLARANG='isi_data_contoh_dev|isiDataContohDev|Siti \(Contoh\)|Budi \(Contoh\)|Sandbox aktif|Mode Latihan'
+          POLA_TERLARANG='isi_data_contoh_dev|isiDataContohDev|Siti \(Contoh\)|Budi \(Contoh\)|Sandbox aktif|Mode Latihan|daftar_akun_lokal|daftarAkunLokal|daftar_lokal_profil|DaftarLokalKonfig|Belum punya akun|Daftar & Masuk'
 
           # Pemeriksaan bebas pipe/SIGPIPE: simpan keluaran strings ke berkas sementara,
           # gagal bila berkas tidak ada, strings error, atau grep menemukan pola / error.
@@ -482,7 +482,7 @@ jobs:
             export ANDROID_NDK_HOME
           fi
           rm -rf android/app/src/main/jniLibs android/app/build/generated/source/uniffi
-          cargo ndk -t x86_64 -o android/app/src/main/jniLibs build -p ata-ffi --features dev-seed
+          cargo ndk -t x86_64 -o android/app/src/main/jniLibs build -p ata-ffi --features "daftar-lokal dev-seed"
 
           # Uji negatif tambahan: pemeriksa tanpa pipe WAJIB MERAH pada libata_ffi.so DEBUG.
           TMP_DBG="$(mktemp)"
@@ -497,7 +497,7 @@ jobs:
           echo "OK: self-test terhadap libata_ffi.so debug berhasil menangkap dev-seed."
 
           mkdir -p android/app/build/generated/source/uniffi/main/kotlin
-          cargo run -p ata-ffi --features "cli dev-seed" --bin uniffi-bindgen -- \
+          cargo run -p ata-ffi --features "cli daftar-lokal dev-seed" --bin uniffi-bindgen -- \
             generate \
             --library target/x86_64-linux-android/debug/libata_ffi.so \
             --language kotlin \
@@ -607,7 +607,7 @@ jobs:
             export ANDROID_NDK_HOME
           fi
           rm -rf android/app/src/main/jniLibs android/app/build/generated/source/uniffi
-          cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build -p ata-ffi --features dev-seed
+          cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build -p ata-ffi --features "daftar-lokal dev-seed"
 
           SO_ARM64="android/app/src/main/jniLibs/arm64-v8a/libata_ffi.so"
           if [[ ! -s "$SO_ARM64" ]]; then
@@ -616,7 +616,7 @@ jobs:
           fi
 
           mkdir -p android/app/build/generated/source/uniffi/main/kotlin
-          cargo run -p ata-ffi --features "cli dev-seed" --bin uniffi-bindgen -- \
+          cargo run -p ata-ffi --features "cli daftar-lokal dev-seed" --bin uniffi-bindgen -- \
             generate \
             --library target/aarch64-linux-android/debug/libata_ffi.so \
             --language kotlin \

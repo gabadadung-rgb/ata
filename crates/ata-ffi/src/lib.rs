@@ -330,6 +330,7 @@ pub struct FfiUserSummary {
     pub role: FfiPeran,
     pub is_locked: bool,
     pub locked_until_ms: Option<i64>,
+    pub locked_remaining_minutes: Option<i64>,
 }
 
 /// Informasi kasir yang sedang login.
@@ -668,6 +669,28 @@ impl FfiMesinKasir {
     }
 }
 
+#[cfg(feature = "daftar-lokal")]
+#[uniffi::export]
+impl FfiMesinKasir {
+    /// Mendaftarkan akun pemilik toko baru secara lokal sementara tanpa server
+    /// (`daftar-lokal`). Tidak ada pada build rilis.
+    ///
+    /// # Errors
+    /// Mengembalikan [`FfiUiError`] jika masukan tidak valid atau gagal menulis database lokal.
+    pub fn daftar_akun_lokal(
+        &self,
+        nama_toko: String,
+        nama_lengkap: String,
+        email: String,
+        pin: String,
+    ) -> Result<FfiViewState, FfiUiError> {
+        self.mesin
+            .daftar_akun_lokal(&nama_toko, &nama_lengkap, &email, &pin)
+            .map(peta_view_state)
+            .map_err(peta_error)
+    }
+}
+
 /// Menimpa buffer sementara dengan nol memakai `zeroize` (`BUG-0045`).
 fn hapus_sementara_vec(buf: &mut [u8]) {
     buf.zeroize();
@@ -861,6 +884,7 @@ fn peta_user(u: UserSummary) -> FfiUserSummary {
         role: peta_peran(u.role),
         is_locked: u.is_locked,
         locked_until_ms: u.locked_until_ms,
+        locked_remaining_minutes: u.locked_remaining_minutes,
     }
 }
 

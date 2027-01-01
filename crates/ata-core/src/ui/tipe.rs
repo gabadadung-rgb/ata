@@ -146,6 +146,7 @@ pub struct UserSummary {
     pub role: Peran,
     pub is_locked: bool,
     pub locked_until_ms: Option<i64>,
+    pub locked_remaining_minutes: Option<i64>,
 }
 
 /// Informasi kasir yang sedang login.

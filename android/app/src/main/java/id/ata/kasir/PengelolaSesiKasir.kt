@@ -17,8 +17,11 @@ data class KeadaanLayarKasir(
     val viewState: FfiViewState? = null,
     val dataTerenkripsi: Boolean = false,
     val sedangModeLatihan: Boolean = false,
+    val sedangDiDaftar: Boolean = false,
+    val modalAwalDibukaTeks: String? = null,
     val pesanErrorLayar: String? = null,
     val pesanErrorPin: String? = null,
+    val pesanErrorDaftar: String? = null,
     val pesanErrorModalAwal: String? = null,
     val kodeErrorFatal: FfiUiErrorCode? = null,
     val sedangMemuat: Boolean = false,
@@ -28,7 +31,7 @@ data class KeadaanLayarKasir(
  * Pengelola tipis antara Compose UI dan `FfiMesinKasir` (Rust).
  *
  * Seluruh aturan bisnis (PIN, batas percobaan, kunci akun, validasi dan format uang,
- * serta status koneksi/perangkat) berasal dari Rust.
+ * pendaftaran lokal khusus debug, serta status koneksi/perangkat) berasal dari Rust.
  */
 class PengelolaSesiKasir(private val appContext: Context) {
     private var mesin: FfiMesinKasir? = null
@@ -42,9 +45,22 @@ class PengelolaSesiKasir(private val appContext: Context) {
         tutupMesin()
         modeLatihanAktif = pakaiLatihan
 
-        val namaDb = if (pakaiLatihan) NAMA_DB_LATIHAN else NAMA_DB_TOKO
-        val aliasKey = if (pakaiLatihan) ALIAS_PEMBUNGKUS_LATIHAN else ALIAS_PEMBUNGKUS_TOKO
-        val namaBerkasKey = if (pakaiLatihan) NAMA_BERKAS_LATIHAN else NAMA_BERKAS_TOKO
+        val pakaiDaftarLokal = !pakaiLatihan && DaftarLokalKonfig.TERSEDIA
+        val namaDb = when {
+            pakaiLatihan -> NAMA_DB_LATIHAN
+            pakaiDaftarLokal -> DaftarLokalKonfig.NAMA_DB
+            else -> NAMA_DB_TOKO
+        }
+        val aliasKey = when {
+            pakaiLatihan -> ALIAS_PEMBUNGKUS_LATIHAN
+            pakaiDaftarLokal -> DaftarLokalKonfig.ALIAS_PEMBUNGKUS
+            else -> ALIAS_PEMBUNGKUS_TOKO
+        }
+        val namaBerkasKey = when {
+            pakaiLatihan -> NAMA_BERKAS_LATIHAN
+            pakaiDaftarLokal -> DaftarLokalKonfig.NAMA_BERKAS_KUNCI
+            else -> NAMA_BERKAS_TOKO
+        }
         val dirDb = File(appContext.noBackupFilesDir, "db")
         if (!dirDb.exists()) {
             dirDb.mkdirs()
@@ -85,8 +101,11 @@ class PengelolaSesiKasir(private val appContext: Context) {
                 viewState = state,
                 dataTerenkripsi = true,
                 sedangModeLatihan = pakaiLatihan,
+                sedangDiDaftar = false,
+                modalAwalDibukaTeks = null,
                 pesanErrorLayar = null,
                 pesanErrorPin = null,
+                pesanErrorDaftar = null,
                 pesanErrorModalAwal = null,
                 kodeErrorFatal = null,
                 sedangMemuat = false,
@@ -132,24 +151,92 @@ class PengelolaSesiKasir(private val appContext: Context) {
         }
     }
 
+    fun bukaLayarDaftar() {
+        if (!DaftarLokalKonfig.TERSEDIA) return
+        _keadaan.value = _keadaan.value.copy(
+            sedangDiDaftar = true,
+            pesanErrorDaftar = null,
+            pesanErrorPin = null,
+        )
+    }
+
+    fun tutupLayarDaftar() {
+        _keadaan.value = _keadaan.value.copy(
+            sedangDiDaftar = false,
+            pesanErrorDaftar = null,
+        )
+    }
+
+    fun hapusPesanErrorDaftar() {
+        _keadaan.value = _keadaan.value.copy(pesanErrorDaftar = null)
+    }
+
+    fun kirimDaftarLokal(
+        namaToko: String,
+        namaLengkap: String,
+        email: String,
+        pin: String,
+    ) {
+        if (!DaftarLokalKonfig.TERSEDIA) return
+        val aktif = mesin ?: return
+        try {
+            val terbaru = DaftarLokalKonfig.daftarAkun(
+                mesin = aktif,
+                namaToko = namaToko,
+                namaLengkap = namaLengkap,
+                email = email,
+                pin = pin,
+            )
+            _keadaan.value = _keadaan.value.copy(
+                viewState = terbaru,
+                sedangDiDaftar = false,
+                modalAwalDibukaTeks = null,
+                pesanErrorDaftar = null,
+                pesanErrorPin = null,
+                pesanErrorLayar = null,
+                kodeErrorFatal = null,
+            )
+        } catch (err: FfiUiException) {
+            _keadaan.value = _keadaan.value.copy(
+                pesanErrorDaftar = TeksPesanAwam.untukError(err),
+                kodeErrorFatal = if (TeksPesanAwam.kodeDari(err) == FfiUiErrorCode.DEVICE_NOT_READY) {
+                    TeksPesanAwam.kodeDari(err)
+                } else {
+                    null
+                },
+            )
+        }
+    }
+
     fun kirimLogin(userId: ByteArray, pin: String): Boolean {
         val aktif = mesin ?: return false
         return try {
             val terbaru = aktif.dispatch(FfiAction.Login(userId = userId, pin = pin))
             _keadaan.value = _keadaan.value.copy(
                 viewState = terbaru,
+                sedangDiDaftar = false,
+                modalAwalDibukaTeks = null,
                 pesanErrorPin = null,
                 pesanErrorLayar = null,
                 kodeErrorFatal = null,
             )
             true
         } catch (err: FfiUiException) {
-            // Segarkan state dari Rust agar status kunci / sisa percobaan selalu akurat.
+            // Segarkan state dari Rust agar status kunci dan sisa menit selalu akurat.
             val stateSegar = runCatching { aktif.stateSaatIni() }.getOrNull()
+            val kode = TeksPesanAwam.kodeDari(err)
+            val pesan = if (kode == FfiUiErrorCode.USER_LOCKED) {
+                val sisaMenit = stateSegar?.users
+                    ?.find { it.userId.contentEquals(userId) }
+                    ?.lockedRemainingMinutes
+                TeksPesanAwam.pesanTerkunci(sisaMenit)
+            } else {
+                TeksPesanAwam.untukError(err)
+            }
             _keadaan.value = _keadaan.value.copy(
                 viewState = stateSegar ?: _keadaan.value.viewState,
-                pesanErrorPin = TeksPesanAwam.untukError(err),
-                kodeErrorFatal = if (TeksPesanAwam.kodeDari(err) == FfiUiErrorCode.DEVICE_NOT_READY) TeksPesanAwam.kodeDari(err) else null,
+                pesanErrorPin = pesan,
+                kodeErrorFatal = if (kode == FfiUiErrorCode.DEVICE_NOT_READY) kode else null,
             )
             false
         }
@@ -173,6 +260,7 @@ class PengelolaSesiKasir(private val appContext: Context) {
             val terbaru = aktif.dispatch(FfiAction.OpenSession(openingCash = nominal))
             _keadaan.value = _keadaan.value.copy(
                 viewState = terbaru,
+                modalAwalDibukaTeks = formatRupiahRibuanFfi(nominal),
                 pesanErrorModalAwal = null,
                 pesanErrorLayar = null,
                 kodeErrorFatal = null,
@@ -197,7 +285,10 @@ class PengelolaSesiKasir(private val appContext: Context) {
             val terbaru = aktif.dispatch(FfiAction.Logout)
             _keadaan.value = _keadaan.value.copy(
                 viewState = terbaru,
+                sedangDiDaftar = false,
+                modalAwalDibukaTeks = null,
                 pesanErrorPin = null,
+                pesanErrorDaftar = null,
                 pesanErrorModalAwal = null,
                 pesanErrorLayar = null,
             )
