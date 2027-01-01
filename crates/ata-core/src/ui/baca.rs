@@ -225,6 +225,68 @@ pub(super) fn baca_daftar_pengguna_aktif(
     Ok(hasil)
 }
 
+/// Menyelaraskan jangkar `locked_until_boot_ms` untuk baris lama atau pasca-restart
+/// saat [`super::MesinKasir`] dibuka (jalur `TULIS`).
+///
+/// Hanya membaca `boot_ms` bila memang ada baris pengguna yang sedang memiliki kolom kunci.
+/// Gagal membaca `boot_ms` atau gagal menyimpan ke DB dikembalikan sebagai [`UiError`].
+pub(super) fn selaraskan_jangkar_kunci_awal(
+    conn: &rusqlite::Connection,
+    jam: &dyn super::SumberJam,
+) -> Result<(), UiError> {
+    let mut baris_kunci = Vec::new();
+    {
+        let mut stmt = conn
+            .prepare(
+                "SELECT user_id, failed_tries, locked_until, locked_until_boot_ms
+                 FROM app_user
+                 WHERE locked_until IS NOT NULL OR locked_until_boot_ms IS NOT NULL",
+            )
+            .map_err(peta_error_sqlite)?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, Vec<u8>>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, Option<i64>>(2)?,
+                    r.get::<_, Option<i64>>(3)?,
+                ))
+            })
+            .map_err(peta_error_sqlite)?;
+        for row in rows {
+            baris_kunci.push(row.map_err(peta_error_sqlite)?);
+        }
+    }
+
+    if baris_kunci.is_empty() {
+        return Ok(());
+    }
+
+    let boot_ms = jam.boot_ms().map_err(|_| {
+        UiError::dengan_detail(
+            UiErrorCode::DeviceNotReady,
+            "jam_monotonik_gagal".to_owned(),
+        )
+    })?;
+
+    for (uid_vec, failed_tries, locked_until_wall, locked_until_boot_ms) in baris_kunci {
+        let user_id = vec_ke_16(&uid_vec)?;
+        if let crate::sesi::StatusKunciEvaluasi::Terkunci {
+            locked_until_boot_ms: target,
+            perlu_simpan: true,
+        } = crate::sesi::evaluasi_kunci_pengguna(
+            failed_tries,
+            locked_until_wall,
+            locked_until_boot_ms,
+            boot_ms,
+        ) {
+            crate::sesi::simpan_jangkar_kunci_conn(conn, &user_id, target)
+                .map_err(peta_error_sqlite)?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn ada_sesi_terbuka_conn(conn: &rusqlite::Connection) -> Result<bool, UiError> {
     let ada: Option<i64> = conn
         .query_row(

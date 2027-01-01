@@ -357,6 +357,22 @@ pub(crate) fn evaluasi_kunci_pengguna(
     }
 }
 
+/// Menyimpan jangkar `locked_until_boot_ms` baru saat baris lama atau pasca-restart dievaluasi.
+///
+/// # Errors
+/// Mengembalikan [`rusqlite::Error`] bila penulisan ke `app_user` gagal.
+pub(crate) fn simpan_jangkar_kunci_conn(
+    conn: &rusqlite::Connection,
+    user_id: &[u8; PANJANG_ID],
+    target_boot_ms: i64,
+) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "UPDATE app_user SET locked_until_boot_ms = ?1 WHERE user_id = ?2",
+        (target_boot_ms, &user_id[..]),
+    )?;
+    Ok(())
+}
+
 /// Memperbarui `device_state.last_seen_wall_ms` secara monotonik hanya untuk peringatan jam mundur.
 /// Tidak pernah memblokir transaksi maupun membuka kunci PIN.
 pub(crate) fn perbarui_last_seen_wall_ms_peringatan_tx(
@@ -481,10 +497,7 @@ pub(crate) fn verifikasi_login_tx(
     } = evaluasi_kunci_pengguna(failed_tries, locked_until, locked_until_boot_ms, boot_ms)
     {
         if perlu_simpan {
-            tx.execute(
-                "UPDATE app_user SET locked_until_boot_ms = ?1 WHERE user_id = ?2",
-                (target_baru, &user_id[..]),
-            )?;
+            simpan_jangkar_kunci_conn(tx, user_id, target_baru)?;
         }
         let sisa_ms = target_baru.saturating_sub(boot_ms);
         let tampil_wall_ms = sekarang_ms.saturating_add(sisa_ms);

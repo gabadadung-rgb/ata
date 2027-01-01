@@ -207,6 +207,7 @@ impl MesinKasir {
         id_gen: Arc<dyn PembuatId>,
         catalog_version: u64,
     ) -> Result<Self, UiError> {
+        baca::selaraskan_jangkar_kunci_awal(db.conn(), &*jam)?;
         let active_cart_id = cari_keranjang_terbuka_terbaru(db.conn())?;
         let has_print_failure = ada_cetak_gagal(db.conn())?;
         let konteks = KonteksDalam {

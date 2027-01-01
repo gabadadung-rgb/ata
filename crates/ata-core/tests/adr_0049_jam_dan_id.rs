@@ -483,3 +483,157 @@ fn tutup_kasir_lewat_batas_kunci_boot_ms_berhasil() {
         .expect("tutup shift setelah masa kunci boot berakhir");
     assert!(st_akhir.session.is_none());
 }
+
+#[test]
+fn baca_status_setelah_restart_menyimpan_jangkar_dan_terbuka_setelah_d() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let jalur = dir.path().join("restart_hanya_baca.db");
+    let _ = siapkan_db(&jalur).expect("siapkan db");
+
+    let wall0 = 1_767_000_000_000_i64;
+    let boot_besar = 50_000_000_i64;
+    let durasi5 = durasi_kunci_ms(5).expect("durasi 5x");
+    let jam = Arc::new(JamUji::baru(wall0, boot_besar));
+    let mesin = MesinKasir::buka(
+        &jalur,
+        &KunciDb::dari_bytes(KUNCI),
+        Arc::clone(&jam) as Arc<dyn SumberJam>,
+        Arc::new(IdUji(AtomicU8::new(90))),
+        1,
+    )
+    .expect("buka mesin awal");
+
+    kunci_lima_kali(&mesin, ID_KASIR).expect("kunci 5x pada boot_ms besar");
+    drop(mesin);
+
+    // Restart: boot_ms kembali kecil. HANYA baca status (tanpa Action::Login).
+    let boot_kecil = 1_000_i64;
+    let jam_r = Arc::new(JamUji::baru(wall0 + 60_000, boot_kecil));
+    let mesin_r = MesinKasir::buka(
+        &jalur,
+        &KunciDb::dari_bytes(KUNCI),
+        Arc::clone(&jam_r) as Arc<dyn SumberJam>,
+        Arc::new(IdUji(AtomicU8::new(100))),
+        1,
+    )
+    .expect("buka mesin setelah restart");
+
+    let st_awal = mesin_r.state_saat_ini().expect("baca status pertama");
+    let u_awal = st_awal
+        .users
+        .iter()
+        .find(|u| u.user_id == ID_KASIR)
+        .expect("kasir");
+    assert!(u_awal.is_locked, "harus masih terkunci setelah restart");
+
+    // Jangkar baru wajib sudah tersimpan di DB hanya dari baca status.
+    let (_, _, target_tersimpan) = baca_kunci_boot(&jalur, &ID_KASIR).expect("baca kunci");
+    assert_eq!(
+        target_tersimpan,
+        Some(boot_kecil + durasi5),
+        "baca status wajib menyimpan jangkar locked_until_boot_ms baru"
+    );
+
+    // Baca di tengah jalan (1 ms sebelum habis): tetap terkunci dan tidak mengulang hitung mundur.
+    jam_r.atur(wall0 + 60_000 + durasi5 - 1, boot_kecil + durasi5 - 1);
+    let st_tengah = mesin_r.state_saat_ini().expect("baca status tengah");
+    assert!(
+        st_tengah
+            .users
+            .iter()
+            .find(|u| u.user_id == ID_KASIR)
+            .expect("kasir")
+            .is_locked,
+        "1 ms sebelum D masih terkunci"
+    );
+
+    // Majukan boot_ms tepat sebesar D -> wajib terbuka hanya dengan baca status.
+    jam_r.atur(wall0 + 60_000 + durasi5, boot_kecil + durasi5);
+    let st_akhir = mesin_r.state_saat_ini().expect("baca status akhir");
+    let u_akhir = st_akhir
+        .users
+        .iter()
+        .find(|u| u.user_id == ID_KASIR)
+        .expect("kasir");
+    assert!(
+        !u_akhir.is_locked,
+        "setelah boot_ms maju sebesar D wajib terbuka tanpa login"
+    );
+    assert_eq!(u_akhir.locked_until_ms, None);
+}
+
+#[test]
+fn baca_status_baris_lama_tanpa_locked_until_boot_ms_menyimpan_jangkar() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let jalur = dir.path().join("legacy_hanya_baca.db");
+    {
+        let db = siapkan_db(&jalur).expect("siapkan db");
+        db.conn()
+            .execute(
+                "UPDATE app_user
+                 SET failed_tries = 5, locked_until = 1000, locked_until_boot_ms = NULL
+                 WHERE user_id = ?1",
+                [&ID_KASIR[..]],
+            )
+            .expect("seed legacy row");
+    }
+
+    let wall0 = 1_767_000_000_000_i64;
+    let boot0 = 50_000_i64;
+    let durasi5 = durasi_kunci_ms(5).expect("durasi 5x");
+    let jam = Arc::new(JamUji::baru(wall0, boot0));
+    let mesin = MesinKasir::buka(
+        &jalur,
+        &KunciDb::dari_bytes(KUNCI),
+        Arc::clone(&jam) as Arc<dyn SumberJam>,
+        Arc::new(IdUji(AtomicU8::new(110))),
+        1,
+    )
+    .expect("buka mesin");
+
+    // HANYA baca status (tanpa Action::Login).
+    let st_awal = mesin.state_saat_ini().expect("baca status awal");
+    assert!(
+        st_awal
+            .users
+            .iter()
+            .find(|u| u.user_id == ID_KASIR)
+            .expect("kasir")
+            .is_locked,
+        "baris lama wajib terkunci"
+    );
+
+    let (_, _, target_tersimpan) = baca_kunci_boot(&jalur, &ID_KASIR).expect("baca kunci");
+    assert_eq!(
+        target_tersimpan,
+        Some(boot0 + durasi5),
+        "baca status baris lama wajib menyimpan jangkar locked_until_boot_ms"
+    );
+
+    // 1 ms sebelum habis masih terkunci.
+    jam.atur(wall0 + durasi5 - 1, boot0 + durasi5 - 1);
+    assert!(
+        mesin
+            .state_saat_ini()
+            .expect("baca status tengah")
+            .users
+            .iter()
+            .find(|u| u.user_id == ID_KASIR)
+            .expect("kasir")
+            .is_locked
+    );
+
+    // Majukan boot_ms tepat sebesar D -> wajib terbuka tanpa login.
+    jam.atur(wall0 + durasi5, boot0 + durasi5);
+    let st_akhir = mesin.state_saat_ini().expect("baca status akhir");
+    let u_akhir = st_akhir
+        .users
+        .iter()
+        .find(|u| u.user_id == ID_KASIR)
+        .expect("kasir");
+    assert!(
+        !u_akhir.is_locked,
+        "baris lama wajib terbuka setelah boot_ms maju sebesar D tanpa login"
+    );
+    assert_eq!(u_akhir.locked_until_ms, None);
+}
