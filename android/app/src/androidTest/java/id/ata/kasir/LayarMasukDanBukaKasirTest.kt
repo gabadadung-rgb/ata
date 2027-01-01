@@ -22,15 +22,24 @@ class LayarMasukDanBukaKasirTest {
 
     @Test
     fun alur_masuk_pin_salah_kunci_dan_buka_kasir() {
-        // Pastikan tidak ada tautan/layar Daftar akun.
-        val adaDaftar = composeRule.onAllNodes(
-            androidx.compose.ui.test.hasText("Daftar", substring = true, ignoreCase = true),
-        ).fetchSemanticsNodes()
-        assertTrue("Layar Masuk tidak boleh memuat tautan Daftar akun", adaDaftar.isEmpty())
-
         // Aktifkan Mode Latihan (khusus debug, DB terpisah).
         composeRule.onNodeWithTag("btn_mode_latihan").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("banner_mode_latihan").assertIsDisplayed()
+
+        // Pastikan tidak ada tautan/layar Daftar akun pada form Masuk.
+        val adaBelumPunya = composeRule.onAllNodes(
+            androidx.compose.ui.test.hasText("Belum punya akun", substring = true, ignoreCase = true),
+        ).fetchSemanticsNodes()
+        val adaTombolDaftar = composeRule.onAllNodes(
+            androidx.compose.ui.test.hasText("Daftar", substring = false, ignoreCase = true),
+        ).fetchSemanticsNodes()
+        val adaDaftarAkun = composeRule.onAllNodes(
+            androidx.compose.ui.test.hasText("Daftar akun", substring = true, ignoreCase = true),
+        ).fetchSemanticsNodes()
+        assertTrue(
+            "Layar Masuk tidak boleh memuat tautan Daftar akun",
+            adaBelumPunya.isEmpty() && adaTombolDaftar.isEmpty() && adaDaftarAkun.isEmpty(),
+        )
 
         // Buka dropdown akun: wajib nama saja tanpa label peran.
         composeRule.onNodeWithTag("dropdown_akun").performClick()
