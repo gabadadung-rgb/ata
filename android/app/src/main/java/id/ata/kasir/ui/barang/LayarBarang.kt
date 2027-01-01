@@ -567,7 +567,7 @@ private fun KotakInputSederhana(
 ) {
     Box(
         contentAlignment = Alignment.CenterStart,
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
             .height(42.dp)
             .clip(RoundedCornerShape(12.dp))
@@ -599,7 +599,7 @@ private fun KotakInputSederhana(
             } else {
                 androidx.compose.ui.text.input.VisualTransformation.None
             },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = modifier.fillMaxWidth(),
         )
     }
 }
