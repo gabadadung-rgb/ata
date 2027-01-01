@@ -79,6 +79,10 @@ periksa_satu() {
       echo "GAGAL [DAFTAR-IZIN-EXT]: jenis berkas '${ext_kecil}' tidak diizinkan (${jalur})" >&2
       gagal=1
     fi
+    if [[ ( "$ext_kecil" == ".kt" || "$ext_kecil" == ".kts" ) && "$dir_atas" != "android" ]]; then
+      echo "GAGAL [DAFTAR-IZIN-LOKASI-KT]: berkas '${ext_kecil}' hanya diizinkan di bawah android/ (${jalur})" >&2
+      gagal=1
+    fi
   else
     echo "GAGAL [DAFTAR-IZIN-EXT]: berkas tanpa ekstensi tidak terdaftar: ${jalur}" >&2
     gagal=1

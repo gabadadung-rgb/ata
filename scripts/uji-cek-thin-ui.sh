@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Tes jebakan otomatis untuk scripts/cek-thin-ui.sh.
-# Membuktikan setiap aturan (THIN-UI-01 s.d. THIN-UI-07) benar-benar MENOLAK pelanggaran,
-# termasuk hitungan biasa (+ - * / += sum sumOf), nama variabel tersamar ("harga * jumlah"),
-# dan validasi nilai isian di Kotlin, sementara UI tipis murni tetap LOLOS.
+# Tes jebakan otomatis untuk scripts/cek-thin-ui.sh dan lokasi .kt/.kts di cek-daftar-izin-berkas.sh.
+# Membuktikan setiap aturan (THIN-UI-01 s.d. THIN-UI-09), symlink, jalur lengkap pengecualian,
+# komentar /* */ inline, serta pengecualian eksplisit saja benar-benar bekerja.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PENJAGA="${ROOT}/scripts/cek-thin-ui.sh"
+CEK_IZIN="${ROOT}/scripts/cek-daftar-izin-berkas.sh"
+CONF="${ROOT}/scripts/ui-target.conf"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
@@ -59,28 +60,36 @@ wajib_gagal "08_local_date_now" "THIN-UI-08" "LayarUji.kt" 'val tgl = LocalDate.
 wajib_gagal "09_math_abs" "THIN-UI-09" "LayarUji.kt" 'import kotlin.math.abs'
 wajib_gagal "09_selisih_banding" "THIN-UI-09" "LayarUji.kt" 'if (selisih > 0L) "Lebih"'
 
-# 2) Uji positif: Kotlin tipis murni + file jaringan yang diizinkan + lambda -> wajib lolos.
+# 2) Uji positif: Kotlin tipis murni + lambda + satu jalur lengkap KlienSinkronHttps.kt -> wajib lolos.
 SUB_OK="${TMP_DIR}/kasus_ok"
-mkdir -p "$SUB_OK"
-cat > "${SUB_OK}/LayarBersih.kt" << 'EOF'
+mkdir -p "${SUB_OK}/scripts" "${SUB_OK}/android/app/src/main/java/id/ata/kasir"
+: > "${SUB_OK}/scripts/thin-ui-utang.txt"
+cat > "${SUB_OK}/android/app/src/main/java/id/ata/kasir/LayarBersih.kt" << 'EOF'
 // Hanya merender state dari Rust dan mengirim kejadian mentah.
 fun LayarBersih(namaBarang: String, onKirim: (Long?) -> Unit) {
     val cb = { nominalRp: Long? -> onKirim(nominalRp) }
-    val catatan = "Pastikan Gula Pasir tampil utuh."
+    val catatan = "Pastikan Gula Pasir tampil utuh." /* komentar x * y */
     println(namaBarang)
     println(catatan)
     cb(null)
 }
 EOF
-cat > "${SUB_OK}/KlienSinkronHttps.kt" << 'EOF'
+cat > "${SUB_OK}/android/app/src/main/java/id/ata/kasir/KlienSinkronHttps.kt" << 'EOF'
 import java.net.HttpURLConnection
 import org.json.JSONObject
 class KlienSinkronHttps
 EOF
-"$PENJAGA" "$SUB_OK" "$UTANG_KOSONG" > /dev/null
-echo "  [OK] uji positif (UI tipis + lambda -> + KlienSinkronHttps yang diizinkan) lolos"
+# Pengecualian eksplisit: src/test/, src/androidTest/, dan build/ tidak dilacak git.
+mkdir -p "${SUB_OK}/android/app/src/test/java/id/ata" \
+         "${SUB_OK}/android/app/src/androidTest/java/id/ata" \
+         "${SUB_OK}/android/app/build/generated"
+printf 'val x = a * b\n' > "${SUB_OK}/android/app/src/test/java/id/ata/Tes.kt"
+printf 'val x = a * b\n' > "${SUB_OK}/android/app/src/androidTest/java/id/ata/TesInstr.kt"
+printf 'val x = a * b\n' > "${SUB_OK}/android/app/build/generated/HasilBuild.kt"
+"$PENJAGA" "$SUB_OK" "${SUB_OK}/scripts/thin-ui-utang.txt" > /dev/null
+echo "  [OK] uji positif (UI tipis + jalur resmi KlienSinkronHttps.kt + src/test + src/androidTest + build tak dilacak) lolos"
 
-# 2b) Uji negatif pemindaian rekursif default android/*/src/{main,debug,release} untuk semua paket.
+# 3) Uji negatif pemindaian menyeluruh android/ (tolak secara bawaan).
 wajib_gagal_akar() {
   local label="$1"
   local kode="$2"
@@ -92,7 +101,7 @@ wajib_gagal_akar() {
   printf '%s\n' "$isi" > "${akar}/${rel_path}"
 
   local out
-  if out="$(ATA_THIN_UI_ROOT="$akar" "$PENJAGA" 2>&1)"; then
+  if out="$("$PENJAGA" "$akar" "${akar}/scripts/thin-ui-utang.txt" 2>&1)"; then
     echo "GAGAL TES JEBAKAN [${label}]: penjaga seharusnya menolak ${rel_path}, tetapi malah lolos!" >&2
     exit 1
   fi
@@ -119,12 +128,100 @@ wajib_gagal_akar "paket_lain" "THIN-UI-05" \
 wajib_gagal_akar "modul_lain" "THIN-UI-03" \
   "android/modul-lain/src/main/kotlin/org/contoh/BurukModul.kt" \
   'import android.database.sqlite.SQLiteDatabase'
+wajib_gagal_akar "src_toko" "THIN-UI-01" \
+  "android/app/src/toko/java/id/ata/kasir/Toko.kt" \
+  'val x = a * b'
+wajib_gagal_akar "src_latihan" "THIN-UI-01" \
+  "android/app/src/latihan/java/id/ata/kasir/Latihan.kt" \
+  'val x = a * b'
+wajib_gagal_akar "modul_bertingkat" "THIN-UI-01" \
+  "android/fitur/bayar/src/main/kotlin/id/ata/Bayar.kt" \
+  'val x = a * b'
+wajib_gagal_akar "app_kotlin" "THIN-UI-01" \
+  "android/app/kotlin/A.kt" \
+  'val x = a * b'
+wajib_gagal_akar "ext_kapital" "THIN-UI-01" \
+  "android/app/src/main/java/id/ata/kasir/A.KT" \
+  'val x = a * b'
+wajib_gagal_akar "klien_palsu" "THIN-UI-04" \
+  "android/app/src/main/java/com/palsu/KlienSinkronHttps.kt" \
+  'import java.net.HttpURLConnection'
+wajib_gagal_akar "komentar_awal_baris" "THIN-UI-01" \
+  "android/app/src/main/java/id/ata/kasir/Komentar.kt" \
+  '/* ok */ val x = a * b'
 
-# 3) Uji terhadap kode Kotlin repo asli bila direktori Kotlin sudah ada.
+# 4) Uji symlink di bawah android/ wajib GAGAL.
+AKAR_SYM="${TMP_DIR}/akar_symlink"
+mkdir -p "${AKAR_SYM}/scripts" "${AKAR_SYM}/android/app/src/main/java/id/ata/kasir"
+: > "${AKAR_SYM}/scripts/thin-ui-utang.txt"
+printf 'val aman = 1\n' > "${TMP_DIR}/berkas_luar.kt"
+ln -s "${TMP_DIR}/berkas_luar.kt" "${AKAR_SYM}/android/app/src/main/java/id/ata/kasir/Tautan.kt"
+if out_sym="$("$PENJAGA" "$AKAR_SYM" "${AKAR_SYM}/scripts/thin-ui-utang.txt" 2>&1)"; then
+  echo "GAGAL TES JEBAKAN [symlink]: symlink di bawah android/ seharusnya ditolak!" >&2
+  exit 1
+fi
+if [[ "$out_sym" != *"[THIN-UI-SYMLINK]"* ]]; then
+  echo "GAGAL TES JEBAKAN [symlink]: keluar gagal tetapi tidak menyebut [THIN-UI-SYMLINK]:" >&2
+  echo "$out_sym" >&2
+  exit 1
+fi
+echo "  [OK] jebakan symlink (THIN-UI-SYMLINK) tertangkap"
+
+# 5) Uji berkas bernama build/ yang DILACAK git tetap wajib dipindai.
+AKAR_BUILD="${TMP_DIR}/akar_build_tracked"
+mkdir -p "${AKAR_BUILD}/scripts" "${AKAR_BUILD}/android/app/build/src"
+: > "${AKAR_BUILD}/scripts/thin-ui-utang.txt"
+printf 'val x = a * b\n' > "${AKAR_BUILD}/android/app/build/src/Dilacak.kt"
+git -C "$AKAR_BUILD" init -q
+git -C "$AKAR_BUILD" add android/app/build/src/Dilacak.kt
+if out_b="$("$PENJAGA" "$AKAR_BUILD" "${AKAR_BUILD}/scripts/thin-ui-utang.txt" 2>&1)"; then
+  echo "GAGAL TES JEBAKAN [build_tracked]: berkas dilacak git di build/ seharusnya tetap dipindai!" >&2
+  exit 1
+fi
+if [[ "$out_b" != *"[THIN-UI-01]"* ]]; then
+  echo "GAGAL TES JEBAKAN [build_tracked]: tidak menyebut [THIN-UI-01]:" >&2
+  echo "$out_b" >&2
+  exit 1
+fi
+echo "  [OK] jebakan build_tracked (THIN-UI-01) tertangkap"
+
+# 6) Uji pencocokan thin-ui-utang.txt wajib jalur relatif lengkap (bukan nama berkas).
+AKAR_UTANG="${TMP_DIR}/akar_utang_jalur"
+mkdir -p "${AKAR_UTANG}/scripts" "${AKAR_UTANG}/android/app/src/main/java/com/palsu"
+printf 'THIN-UI-01:android/app/src/main/java/id/ata/kasir/Sama.kt:val x = a * b\n' > "${AKAR_UTANG}/scripts/thin-ui-utang.txt"
+printf 'val x = a * b\n' > "${AKAR_UTANG}/android/app/src/main/java/com/palsu/Sama.kt"
+if out_u="$("$PENJAGA" "$AKAR_UTANG" "${AKAR_UTANG}/scripts/thin-ui-utang.txt" 2>&1)"; then
+  echo "GAGAL TES JEBAKAN [utang_jalur_penuh]: nama berkas sama di jalur lain seharusnya DITOLAK!" >&2
+  exit 1
+fi
+if [[ "$out_u" != *"[THIN-UI-01]"* ]]; then
+  echo "GAGAL TES JEBAKAN [utang_jalur_penuh]: tidak menyebut [THIN-UI-01]:" >&2
+  echo "$out_u" >&2
+  exit 1
+fi
+echo "  [OK] jebakan utang_jalur_penuh (THIN-UI-01) tertangkap"
+
+# 7) Uji .kt/.kts di luar android/ wajib GAGAL di cek-daftar-izin-berkas.sh.
+for jalur_luar in "server/A.kt" "crates/ata-core/src/B.kts" "docs/C.KT"; do
+  daftar_luar="${TMP_DIR}/daftar_luar.txt"
+  printf '%s\n' "$jalur_luar" > "$daftar_luar"
+  if out_l="$("$CEK_IZIN" "$CONF" "$daftar_luar" 2>&1)"; then
+    echo "GAGAL TES JEBAKAN [kt_luar_android]: ${jalur_luar} seharusnya ditolak!" >&2
+    exit 1
+  fi
+  if [[ "$out_l" != *"[DAFTAR-IZIN-LOKASI-KT]"* ]]; then
+    echo "GAGAL TES JEBAKAN [kt_luar_android]: tidak menyebut [DAFTAR-IZIN-LOKASI-KT] untuk ${jalur_luar}:" >&2
+    echo "$out_l" >&2
+    exit 1
+  fi
+  echo "  [OK] jebakan kt_luar_android (DAFTAR-IZIN-LOKASI-KT) tertangkap di ${jalur_luar}"
+done
+
+# 8) Uji terhadap kode Kotlin repo asli bila direktori android/ sudah ada.
 if [[ -d "${ROOT}/android" ]]; then
   "$PENJAGA" > /dev/null
   echo "  [OK] repositori asli sesuai daftar utang sementara"
 else
-  echo "  [OK] direktori Kotlin tidak ada (belum dibuat); semua tes jebakan tetap lulus"
+  echo "  [OK] direktori android/ tidak ada (belum dibuat); semua tes jebakan tetap lulus"
 fi
 echo "OK: seluruh tes jebakan cek-thin-ui lulus."
