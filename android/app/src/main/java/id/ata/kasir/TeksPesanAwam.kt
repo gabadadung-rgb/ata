@@ -64,8 +64,13 @@ object TeksPesanAwam {
         }
     }
 
-    const val PESAN_BELUM_TERDAFTAR =
-        "Perangkat belum terdaftar. Hubungi pemilik toko untuk menyiapkan perangkat ini."
+    fun pesanTerkunci(sisaMenit: Long?): String {
+        return if (sisaMenit != null) {
+            "Terlalu banyak percobaan. Coba lagi dalam $sisaMenit menit"
+        } else {
+            "Terlalu banyak percobaan. Coba lagi nanti."
+        }
+    }
 
     const val PESAN_KEYSTORE_GAGAL =
         "Kunci keamanan perangkat tidak dapat dibuka. Data lama tidak dihapus. Hubungi pemilik toko."

@@ -26,6 +26,26 @@ pub const UMUR_TIKET_TAMBAH_BARANG_MS: i64 = 60_000;
 #[derive(Debug)]
 pub struct TambahBarang;
 
+/// Penanda jenis aksi khusus APK DEBUG (`feature = "daftar-lokal"`):
+/// pendaftaran akun lokal sementara tanpa server. Tidak ada pada build rilis.
+#[cfg(feature = "daftar-lokal")]
+#[derive(Debug)]
+pub struct DaftarLokal;
+
+/// Menerbitkan tiket sekali pakai untuk alur pendaftaran lokal khusus APK DEBUG.
+#[cfg(feature = "daftar-lokal")]
+#[must_use]
+pub const fn terbitkan_tiket_daftar_lokal() -> TiketAksi<DaftarLokal> {
+    TiketAksi::buat_internal(
+        [0u8; PANJANG_ID],
+        Peran::Owner,
+        [0u8; PANJANG_ID],
+        [0u8; PANJANG_ID],
+        0,
+        i64::MAX,
+    )
+}
+
 /// Tiket izin bertipe yang hanya dapat diterbitkan di dalam `ata-core`.
 ///
 /// Tidak mengimplementasikan `Clone`, `Copy`, maupun `Default` sehingga:

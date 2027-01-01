@@ -1,8 +1,11 @@
 package id.ata.kasir
 
+import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -10,10 +13,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -47,6 +53,16 @@ import uniffi.ata_ffi.FfiScreen
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(
+                AndroidColor.TRANSPARENT,
+                AndroidColor.TRANSPARENT,
+            ),
+            navigationBarStyle = SystemBarStyle.light(
+                AndroidColor.TRANSPARENT,
+                AndroidColor.TRANSPARENT,
+            ),
+        )
         super.onCreate(savedInstanceState)
         setContent {
             val pengelola = remember { PengelolaSesiKasir(applicationContext) }
@@ -71,6 +87,26 @@ class MainActivity : ComponentActivity() {
             AtaTheme {
                 val state = keadaan.viewState
                 when {
+                    keadaan.sedangMemuat && state == null -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.White),
+                        )
+                    }
+                    keadaan.sedangDiDaftar && DaftarLokalKonfig.TERSEDIA -> {
+                        DaftarLokalKonfig.LayarDaftarAkun(
+                            dataTerenkripsi = keadaan.dataTerenkripsi,
+                            modeLatihanAktif = keadaan.sedangModeLatihan,
+                            terhubung = state?.sync?.connected ?: false,
+                            pesanError = keadaan.pesanErrorDaftar,
+                            onKembaliMasuk = { pengelola.tutupLayarDaftar() },
+                            onHapusError = { pengelola.hapusPesanErrorDaftar() },
+                            onKirimDaftar = { toko, nama, email, pin ->
+                                pengelola.kirimDaftarLokal(toko, nama, email, pin)
+                            },
+                        )
+                    }
                     state == null || state.screen == FfiScreen.MASUK -> {
                         LayarMasuk(
                             viewState = state,
@@ -82,6 +118,7 @@ class MainActivity : ComponentActivity() {
                             onToggleModeLatihan = {
                                 pengelola.bukaMode(modeLatihan = !keadaan.sedangModeLatihan)
                             },
+                            onBukaDaftar = { pengelola.bukaLayarDaftar() },
                             onKirimLogin = { userId, pin ->
                                 pengelola.kirimLogin(userId, pin)
                             },
@@ -89,11 +126,12 @@ class MainActivity : ComponentActivity() {
                             onCobaLagi = { pengelola.bukaMode(modeLatihan = keadaan.sedangModeLatihan) },
                         )
                     }
-                    state.screen == FfiScreen.BUKA_KASIR -> {
+                    state.screen == FfiScreen.BUKA_KASIR || !keadaan.modalAwalDibukaTeks.isNullOrEmpty() -> {
                         LayarBukaKasir(
                             viewState = state,
                             dataTerenkripsi = keadaan.dataTerenkripsi,
                             modeLatihanAktif = keadaan.sedangModeLatihan,
+                            modalAwalDibukaTeks = keadaan.modalAwalDibukaTeks,
                             pesanError = keadaan.pesanErrorModalAwal,
                             formatRupiah = { nilai -> pengelola.formatRupiahDariRust(nilai) },
                             formatDigitModal = { teks -> pengelola.formatDigitModalDariRust(teks) },
@@ -125,7 +163,8 @@ private fun LayarShiftSudahTerbuka(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.White)
-            .padding(24.dp),
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(horizontal = 24.dp, vertical = 16.dp),
     ) {
         LogoAta(ukuranIkon = 32.dp, ukuranTeks = 26.sp)
         Surface(

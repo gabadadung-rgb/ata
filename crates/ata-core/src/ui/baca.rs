@@ -204,14 +204,15 @@ pub(super) fn baca_daftar_pengguna_aktif(
             locked_until_boot_ms,
             boot_ms,
         );
-        let (is_locked, tampil_locked_until_ms) = match status_kunci {
-            crate::sesi::StatusKunciEvaluasi::Terbuka => (false, None),
+        let (is_locked, tampil_locked_until_ms, sisa_menit_kunci) = match status_kunci {
+            crate::sesi::StatusKunciEvaluasi::Terbuka => (false, None, None),
             crate::sesi::StatusKunciEvaluasi::Terkunci {
                 locked_until_boot_ms: target,
                 ..
             } => {
                 let sisa_ms = target.saturating_sub(boot_ms);
-                (true, Some(sekarang_ms.saturating_add(sisa_ms)))
+                let menit = (sisa_ms.saturating_add(59_999) / 60_000).max(1);
+                (true, Some(sekarang_ms.saturating_add(sisa_ms)), Some(menit))
             }
         };
         hasil.push(UserSummary {
@@ -220,6 +221,7 @@ pub(super) fn baca_daftar_pengguna_aktif(
             role,
             is_locked,
             locked_until_ms: tampil_locked_until_ms,
+            locked_remaining_minutes: sisa_menit_kunci,
         });
     }
     Ok(hasil)

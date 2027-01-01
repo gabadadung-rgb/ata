@@ -3,6 +3,7 @@ package id.ata.kasir.ui.masuk
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,14 +12,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -34,8 +38,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -45,6 +51,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import id.ata.kasir.ModeLatihanKonfig
+import id.ata.kasir.R
 import id.ata.kasir.TeksPesanAwam
 import id.ata.kasir.ui.komponen.FooterTerenkripsi
 import id.ata.kasir.ui.komponen.LatarIlustrasiUmkm
@@ -75,6 +82,7 @@ fun LayarMasuk(
     pesanErrorPin: String?,
     kodeErrorFatal: FfiUiErrorCode?,
     onToggleModeLatihan: () -> Unit,
+    onBukaDaftar: () -> Unit,
     onKirimLogin: (ByteArray, String) -> Boolean,
     onHapusErrorPin: () -> Unit,
     onCobaLagi: () -> Unit,
@@ -127,7 +135,8 @@ fun LayarMasuk(
             verticalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 24.dp, vertical = 24.dp),
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = 24.dp, vertical = 16.dp),
         ) {
             // Header: Mode Latihan (hanya DEBUG) + titik status koneksi nyata dari Rust
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -184,24 +193,8 @@ fun LayarMasuk(
                             tag = "pesan_device_not_ready",
                         )
                     }
-                    !modeLatihanAktif && !ModeLatihanKonfig.TERSEDIA && !viewState.sync.deviceRegistered -> {
-                        KartuPesanAwam(
-                            pesan = TeksPesanAwam.PESAN_BELUM_TERDAFTAR,
-                            tombolTeks = null,
-                            onAksi = null,
-                            tag = "pesan_belum_terdaftar",
-                        )
-                    }
-                    !modeLatihanAktif && !viewState.sync.deviceRegistered && daftarPengguna.isEmpty() -> {
-                        KartuPesanAwam(
-                            pesan = TeksPesanAwam.PESAN_BELUM_TERDAFTAR,
-                            tombolTeks = null,
-                            onAksi = null,
-                            tag = "pesan_belum_terdaftar",
-                        )
-                    }
                     else -> {
-                        // Label "Masuk" + dropdown akun (nama saja, tanpa label peran)
+                        // Label "Masuk" + dropdown akun (avatar inisial + nama saja, tanpa label peran)
                         Column(modifier = Modifier.fillMaxWidth()) {
                             Text(
                                 text = "Masuk",
@@ -236,19 +229,31 @@ fun LayarMasuk(
                                         .fillMaxSize()
                                         .padding(horizontal = 16.dp),
                                 ) {
-                                    Text(
-                                        text = aktifTerpilih?.name ?: "Pilih akun",
-                                        fontFamily = PlusJakartaSans,
-                                        fontWeight = if (aktifTerpilih != null) FontWeight.SemiBold else FontWeight.Medium,
-                                        fontSize = 15.sp,
-                                        color = if (aktifTerpilih != null) AtaInk else AtaSlateHint,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = if (dropdownTerbuka) "▲" else "▼",
-                                        fontSize = 11.sp,
-                                        color = AtaSlateHint,
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        AvatarAkun(
+                                            nama = aktifTerpilih?.name,
+                                            terpilih = aktifTerpilih != null,
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Text(
+                                            text = aktifTerpilih?.name ?: "Pilih akun",
+                                            fontFamily = PlusJakartaSans,
+                                            fontWeight = if (aktifTerpilih != null) FontWeight.SemiBold else FontWeight.Medium,
+                                            fontSize = 15.sp,
+                                            color = if (aktifTerpilih != null) AtaInk else AtaSlateHint,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Image(
+                                        painter = painterResource(id = R.drawable.ic_ata_chevron_down),
+                                        contentDescription = null,
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .rotate(if (dropdownTerbuka) 180f else 0f),
                                     )
                                 }
                             }
@@ -264,39 +269,54 @@ fun LayarMasuk(
                                         .fillMaxWidth()
                                         .testTag("daftar_akun"),
                                 ) {
-                                    LazyColumn(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 6.dp),
-                                    ) {
-                                        items(daftarPengguna, key = { it.userId.toList().hashCode() }) { akun ->
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clickable {
-                                                        penggunaTerpilih = akun
-                                                        dropdownTerbuka = false
-                                                        pinMasukan = ""
-                                                        onHapusErrorPin()
-                                                    }
-                                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                            ) {
-                                                Text(
-                                                    text = akun.name,
-                                                    fontFamily = PlusJakartaSans,
-                                                    fontWeight = FontWeight.Medium,
-                                                    fontSize = 15.sp,
-                                                    color = AtaInk,
-                                                )
-                                                if (akun.isLocked) {
+                                    if (daftarPengguna.isEmpty()) {
+                                        Text(
+                                            text = "Belum ada akun",
+                                            fontFamily = PlusJakartaSans,
+                                            fontWeight = FontWeight.Medium,
+                                            fontSize = 14.sp,
+                                            color = AtaSlateHint,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 16.dp, horizontal = 16.dp),
+                                        )
+                                    } else {
+                                        LazyColumn(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 6.dp),
+                                        ) {
+                                            items(daftarPengguna, key = { it.userId.toList().hashCode() }) { akun ->
+                                                val sedangDipilih = aktifTerpilih != null &&
+                                                    aktifTerpilih.userId.contentEquals(akun.userId)
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.Start,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .background(if (sedangDipilih) AtaSurfaceSoft else Color.White)
+                                                        .clickable {
+                                                            penggunaTerpilih = akun
+                                                            dropdownTerbuka = false
+                                                            pinMasukan = ""
+                                                            onHapusErrorPin()
+                                                        }
+                                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                                ) {
+                                                    AvatarAkun(
+                                                        nama = akun.name,
+                                                        terpilih = sedangDipilih,
+                                                    )
+                                                    Spacer(modifier = Modifier.width(12.dp))
                                                     Text(
-                                                        text = "Terkunci",
+                                                        text = akun.name,
                                                         fontFamily = PlusJakartaSans,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        fontSize = 11.5.sp,
-                                                        color = AtaRed,
+                                                        fontWeight = if (sedangDipilih) FontWeight.SemiBold else FontWeight.Medium,
+                                                        fontSize = 15.sp,
+                                                        color = if (sedangDipilih) AtaSlateDark else AtaInk,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
                                                     )
                                                 }
                                             }
@@ -306,7 +326,14 @@ fun LayarMasuk(
                             }
                         }
 
-                        // TIDAK ADA tautan atau layar Daftar akun.
+                        // Tautan "Belum punya akun? Daftar" hanya muncul pada build DEBUG
+                        // dan disembunyikan saat keypad PIN terbuka (persis HTML).
+                        if (aktifTerpilih == null && id.ata.kasir.DaftarLokalKonfig.TERSEDIA) {
+                            Spacer(modifier = Modifier.height(20.dp))
+                            id.ata.kasir.DaftarLokalKonfig.TautanBelumPunyaAkun(
+                                onBukaDaftar = onBukaDaftar,
+                            )
+                        }
 
                         // Titik PIN 6 digit & keypad satu tangan (muncul setelah akun dipilih)
                         if (aktifTerpilih != null) {
@@ -349,7 +376,9 @@ fun LayarMasuk(
                             Spacer(modifier = Modifier.height(10.dp))
 
                             val pesanStatusPin = when {
-                                aktifTerpilih.isLocked -> TeksPesanAwam.untukKode(FfiUiErrorCode.USER_LOCKED)
+                                aktifTerpilih.isLocked -> TeksPesanAwam.pesanTerkunci(
+                                    aktifTerpilih.lockedRemainingMinutes,
+                                )
                                 !pesanErrorPin.isNullOrEmpty() -> pesanErrorPin
                                 else -> ""
                             }
@@ -387,6 +416,37 @@ fun LayarMasuk(
             }
 
             FooterTerenkripsi(dataTerenkripsi = dataTerenkripsi)
+        }
+    }
+}
+
+@Composable
+private fun AvatarAkun(
+    nama: String?,
+    terpilih: Boolean,
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(32.dp)
+            .clip(CircleShape)
+            .background(if (terpilih) AtaSlateDark else AtaSurfaceSoft),
+    ) {
+        if (nama == null) {
+            Image(
+                painter = painterResource(id = R.drawable.ic_ata_user),
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+        } else {
+            val inisial = nama.firstOrNull()?.uppercase() ?: "?"
+            Text(
+                text = inisial,
+                fontFamily = PlusJakartaSans,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                color = if (terpilih) Color.White else AtaSlateMuted,
+            )
         }
     }
 }
@@ -496,16 +556,23 @@ private fun KeypadPin(
                     .weight(1f)
                     .testTag("pin_key_0"),
             )
-            TombolKeypad(
-                teks = "⌫",
-                aktif = aktif,
-                warnaTeks = AtaSlateDark,
-                onClick = onHapus,
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .weight(1f)
+                    .height(56.dp)
+                    .clip(CircleShape)
+                    .clickable(enabled = aktif, onClick = onHapus)
                     .semantics { contentDescription = "Hapus digit" }
                     .testTag("pin_key_hapus"),
-            )
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.ic_ata_backspace),
+                    contentDescription = null,
+                    alpha = if (aktif) 1f else 0.4f,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
         }
     }
 }

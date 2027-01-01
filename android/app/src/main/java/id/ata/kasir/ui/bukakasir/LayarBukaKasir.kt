@@ -1,6 +1,7 @@
 package id.ata.kasir.ui.bukakasir
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,11 +10,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -29,11 +34,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import id.ata.kasir.R
 import id.ata.kasir.ui.komponen.FooterTerenkripsi
 import id.ata.kasir.ui.komponen.LatarIlustrasiUmkm
 import id.ata.kasir.ui.komponen.LogoAta
@@ -58,6 +65,7 @@ fun LayarBukaKasir(
     viewState: FfiViewState,
     dataTerenkripsi: Boolean,
     modeLatihanAktif: Boolean,
+    modalAwalDibukaTeks: String?,
     pesanError: String?,
     formatRupiah: (Long) -> String,
     formatDigitModal: (String) -> String,
@@ -80,7 +88,8 @@ fun LayarBukaKasir(
             verticalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 24.dp, vertical = 24.dp),
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = 24.dp, vertical = 16.dp),
         ) {
             // Header: logo ata ringkas + badge LATIHAN (bila aktif di debug) + titik koneksi + Keluar
             Row(
@@ -111,18 +120,28 @@ fun LayarBukaKasir(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TitikStatusKoneksi(terhubung = viewState.sync.connected)
                     Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = "Keluar",
-                        fontFamily = PlusJakartaSans,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.5.sp,
-                        color = AtaSlateMuted,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .clickable(onClick = onKeluar)
                             .padding(horizontal = 10.dp, vertical = 6.dp)
                             .testTag("btn_keluar"),
-                    )
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_ata_logout),
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Keluar",
+                            fontFamily = PlusJakartaSans,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.5.sp,
+                            color = AtaSlateMuted,
+                        )
+                    }
                 }
             }
 
@@ -188,7 +207,7 @@ fun LayarBukaKasir(
                             )
                             Spacer(modifier = Modifier.width(12.dp))
                             BasicTextField(
-                                value = inputDigit,
+                                value = tampilanRupiah.ifEmpty { inputDigit },
                                 onValueChange = { mentah ->
                                     onHapusError()
                                     val hanyaDigit = mentah.filter { it.isDigit() }
@@ -276,29 +295,61 @@ fun LayarBukaKasir(
                                 modifier = Modifier.testTag("pesan_error_modal"),
                             )
                         }
+                    }
+                }
 
-                        Spacer(modifier = Modifier.height(18.dp))
-
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = AtaSlateDark,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { onBukaShift(inputDigit) }
-                                .testTag("btn_buka_shift"),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = "Buka Shift",
-                                    fontFamily = PlusJakartaSans,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 15.sp,
-                                    color = Color.White,
-                                )
-                            }
+                // Kartu hijau status shift berhasil dibuka (persis HTML)
+                if (!modalAwalDibukaTeks.isNullOrEmpty()) {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xFFECFDF5),
+                        border = BorderStroke(1.dp, Color(0xFFA7F3D0)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("kartu_shift_berhasil"),
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text(
+                                text = "Shift berhasil dibuka",
+                                fontFamily = PlusJakartaSans,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.5.sp,
+                                color = Color(0xFF064E3B),
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "Modal awal laci tercatat Rp $modalAwalDibukaTeks.",
+                                fontFamily = PlusJakartaSans,
+                                fontWeight = FontWeight.Normal,
+                                fontSize = 12.5.sp,
+                                color = Color(0xFF047857),
+                            )
                         }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(24.dp))
+
+                // Tombol Buka Shift di luar kartu putih (persis HTML)
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = AtaSlateDark,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onBukaShift(inputDigit) }
+                        .testTag("btn_buka_shift"),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "Buka Shift",
+                            fontFamily = PlusJakartaSans,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.sp,
+                            color = Color.White,
+                        )
                     }
                 }
             }

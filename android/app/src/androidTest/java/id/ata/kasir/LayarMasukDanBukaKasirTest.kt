@@ -5,6 +5,8 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -12,8 +14,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Tes instrumentasi emulator Android untuk Layar Masuk & Buka Kasir
- * terhadap pustaka Rust nyata (`libata_ffi.so`, fitur `dev-seed`).
+ * Tes instrumentasi emulator Android untuk alur Daftar akun, Masuk, dan Buka Kasir
+ * terhadap pustaka Rust nyata (`libata_ffi.so`, fitur `daftar-lokal`).
  */
 @RunWith(AndroidJUnit4::class)
 class LayarMasukDanBukaKasirTest {
@@ -21,73 +23,74 @@ class LayarMasukDanBukaKasirTest {
     val composeRule = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun alur_masuk_pin_salah_kunci_dan_buka_kasir() {
-        // Aktifkan Mode Latihan (khusus debug, DB terpisah).
-        composeRule.onNodeWithTag("btn_mode_latihan").assertIsDisplayed().performClick()
-        composeRule.onNodeWithTag("banner_mode_latihan").assertIsDisplayed()
+    fun alur_daftar_buka_kasir_masuk_pin_salah_dan_terkunci() {
+        // Pastikan tidak ada pesan "Perangkat belum terdaftar".
+        val adaBelumTerdaftar = composeRule.onAllNodes(
+            androidx.compose.ui.test.hasText("Perangkat belum terdaftar", substring = true, ignoreCase = true),
+        ).fetchSemanticsNodes()
+        assertTrue("Pesan 'Perangkat belum terdaftar' tidak boleh muncul", adaBelumTerdaftar.isEmpty())
+
+        // 1) Layar Masuk awal menampilkan tautan Daftar.
+        composeRule.onNodeWithTag("btn_buka_daftar").assertIsDisplayed()
         simpanScreenshot("01_masuk_awal.png")
 
-        // Pastikan tidak ada tautan/layar Daftar akun pada form Masuk.
-        val adaBelumPunya = composeRule.onAllNodes(
-            androidx.compose.ui.test.hasText("Belum punya akun", substring = true, ignoreCase = true),
-        ).fetchSemanticsNodes()
-        val adaTombolDaftar = composeRule.onAllNodes(
-            androidx.compose.ui.test.hasText("Daftar", substring = false, ignoreCase = true),
-        ).fetchSemanticsNodes()
-        val adaDaftarAkun = composeRule.onAllNodes(
-            androidx.compose.ui.test.hasText("Daftar akun", substring = true, ignoreCase = true),
-        ).fetchSemanticsNodes()
-        assertTrue(
-            "Layar Masuk tidak boleh memuat tautan Daftar akun",
-            adaBelumPunya.isEmpty() && adaTombolDaftar.isEmpty() && adaDaftarAkun.isEmpty(),
-        )
+        // 2) Buka layar Daftar akun, isi data uji baru (bukan PIN contoh HTML), lalu Daftar & Masuk.
+        composeRule.onNodeWithTag("btn_buka_daftar").performClick()
+        composeRule.onNodeWithTag("btn_daftar_dan_masuk").assertIsDisplayed()
+        simpanScreenshot("02_daftar_akun.png")
 
-        // Buka dropdown akun: wajib nama saja tanpa label peran.
-        composeRule.onNodeWithTag("dropdown_akun").performClick()
-        composeRule.onNodeWithText("Siti (Contoh)").assertIsDisplayed()
-        composeRule.onNodeWithText("Budi (Contoh)").assertIsDisplayed()
+        composeRule.onNodeWithTag("input_reg_store").performTextInput("Warung Uji")
+        composeRule.onNodeWithTag("input_reg_name").performTextInput("Rina Uji")
+        composeRule.onNodeWithTag("input_reg_email").performTextInput("rina@uji.test")
+        composeRule.onNodeWithTag("input_reg_pin").performTextInput("482913")
+        composeRule.onNodeWithTag("btn_daftar_dan_masuk").performScrollTo().performClick()
+
+        // 3) Langsung masuk ke layar Buka Kasir dengan sapaan nama lengkap.
+        composeRule.onNodeWithTag("teks_sapaan_kasir").assertIsDisplayed()
+        composeRule.onNodeWithText("Halo, Rina Uji").assertIsDisplayed()
+        simpanScreenshot("03_buka_kasir.png")
+
+        // Pilih chip Rp 100.000 lalu ketuk Buka Shift -> kartu hijau tampil di layar Buka Kasir.
+        composeRule.onNodeWithText("Rp 100.000").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("btn_buka_shift").performClick()
+        composeRule.onNodeWithTag("kartu_shift_berhasil").assertIsDisplayed()
+        composeRule.onNodeWithText("Shift berhasil dibuka").assertIsDisplayed()
+        composeRule.onNodeWithText("Modal awal laci tercatat Rp 100.000.").assertIsDisplayed()
+        simpanScreenshot("04_shift_dibuka.png")
+
+        // 4) Keluar ke layar Masuk -> akun baru muncul di dropdown (tanpa label peran).
+        composeRule.onNodeWithTag("btn_keluar").performClick()
+        composeRule.onNodeWithTag("dropdown_akun").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Rina Uji").assertIsDisplayed()
         val adaRole = composeRule.onAllNodes(
-            androidx.compose.ui.test.hasText("cashier", substring = true, ignoreCase = true),
+            androidx.compose.ui.test.hasText("owner", substring = true, ignoreCase = true),
         ).fetchSemanticsNodes()
         assertTrue("Dropdown akun tidak boleh menampilkan label peran", adaRole.isEmpty())
-        simpanScreenshot("02_daftar_akun_terbuka.png")
+        simpanScreenshot("05_daftar_akun_terbuka.png")
 
-        // Pilih Budi untuk uji keypad, PIN salah (sisa percobaan dari Rust), dan kunci 5x.
-        composeRule.onNodeWithText("Budi (Contoh)").performClick()
+        // 5) Pilih akun -> keypad PIN muncul.
+        composeRule.onNodeWithText("Rina Uji").performClick()
         composeRule.waitForIdle()
-        simpanScreenshot("03_keypad_pin.png")
+        simpanScreenshot("06_keypad_pin.png")
 
+        // 6) PIN salah -> sisa percobaan tampil.
         ketikPin("000000")
         composeRule.onNodeWithText("Sisa percobaan", substring = true).assertIsDisplayed()
-        simpanScreenshot("04_pin_salah.png")
+        simpanScreenshot("07_pin_salah.png")
 
+        // 7) 4x PIN salah lagi -> akun terkunci dengan X menit dari Rust.
         repeat(4) {
             ketikPin("000000")
         }
-        composeRule.onNodeWithText("terkunci", substring = true, ignoreCase = true).assertIsDisplayed()
-        simpanScreenshot("05_terkunci.png")
-
-        // Ganti ke Siti dan masuk dengan PIN 6 digit benar (kirim otomatis).
-        composeRule.onNodeWithTag("btn_ganti_akun").performClick()
-        composeRule.onNodeWithTag("dropdown_akun").performClick()
-        composeRule.onNodeWithText("Siti (Contoh)").performClick()
-        ketikPin("123456")
-
-        // Layar Buka Kasir tampil dengan sapaan dan chip nominal berformat ribuan dari Rust.
-        composeRule.onNodeWithTag("teks_sapaan_kasir").assertIsDisplayed()
-        composeRule.onNodeWithText("Rp 100.000").assertIsDisplayed().performClick()
-        composeRule.onNodeWithTag("pratinjau_modal_rupiah").assertIsDisplayed()
-        simpanScreenshot("06_buka_kasir.png")
-
-        composeRule.onNodeWithTag("btn_buka_shift").performClick()
-
-        // Setelah Buka Shift berhasil, status shift terbuka tampil.
-        composeRule.onNodeWithTag("layar_shift_terbuka").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn_keluar_shift_terbuka").performClick()
+        composeRule.onNodeWithText("Terlalu banyak percobaan. Coba lagi dalam", substring = true)
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("menit", substring = true).assertIsDisplayed()
+        simpanScreenshot("08_terkunci.png")
     }
 
     private fun simpanScreenshot(namaBerkas: String) {
         composeRule.waitForIdle()
+        Thread.sleep(250L)
         val instr = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
         val argDir = androidx.test.platform.app.InstrumentationRegistry.getArguments()
             .getString("additionalTestOutputDir")

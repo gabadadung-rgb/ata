@@ -19,11 +19,13 @@ find "$OUTPUT_DIR" -maxdepth 3 -ls
 
 for nama in \
   01_masuk_awal.png \
-  02_daftar_akun_terbuka.png \
-  03_keypad_pin.png \
-  04_pin_salah.png \
-  05_terkunci.png \
-  06_buka_kasir.png; do
+  02_daftar_akun.png \
+  03_buka_kasir.png \
+  04_shift_dibuka.png \
+  05_daftar_akun_terbuka.png \
+  06_keypad_pin.png \
+  07_pin_salah.png \
+  08_terkunci.png; do
   ditemukan="$(find "$OUTPUT_DIR" -type f -name "$nama" -size +0c -print -quit)"
   if [[ -z "$ditemukan" ]]; then
     echo "GAGAL: screenshot tidak ditemukan atau kosong di ${OUTPUT_DIR}: ${nama}" >&2
@@ -31,4 +33,4 @@ for nama in \
   fi
 done
 
-echo "OK: seluruh 6 screenshot emulator ditemukan dan tidak kosong di ${OUTPUT_DIR}."
+echo "OK: seluruh 8 screenshot emulator ditemukan dan tidak kosong di ${OUTPUT_DIR}."
