@@ -318,7 +318,10 @@ impl MesinKasir {
     /// Memasang kunci publik + trust-anchor uji yang dibuat saat jalan khusus DB `daftar-lokal`.
     /// Tidak pernah menimpa trust-anchor yang sudah ada; kunci privat langsung dibuang dari memori.
     #[cfg(feature = "daftar-lokal")]
-    pub fn pasang_kunci_uji_daftar_lokal(&self) -> Result<(), UiError> {
+    pub fn pasang_kunci_uji_daftar_lokal(
+        &self,
+        _tiket: crate::otorisasi::TiketAksi<crate::otorisasi::DaftarLokal>,
+    ) -> Result<(), UiError> {
         let sekarang_ms = super::baca_wall_ms(self.inti.jam.as_ref())?;
         let mut dalam = self
             .inti
@@ -531,5 +534,29 @@ mod tests {
                 )
                 .is_err()
         );
+    }
+
+    #[test]
+    fn pasang_kunci_uji_daftar_lokal_idempoten() -> Result<(), Box<dyn std::error::Error>> {
+        let mesin = MesinKasir::buka_memori(
+            &KunciDb::dari_bytes([0x61; 32]),
+            Arc::new(JamTetap),
+            Arc::new(IdUrut(AtomicU64::new(1))),
+            1,
+        )?;
+        let _ = mesin.daftar_akun_lokal(
+            crate::otorisasi::terbitkan_tiket_daftar_lokal(),
+            "Toko Uji",
+            "Rina",
+            "",
+            "482913",
+        )?;
+        let anchor_awal =
+            mesin.dengan_db(|db| Ok(crate::kunci_server_lokal::muat_trust_anchor(db.conn())))??;
+        mesin.pasang_kunci_uji_daftar_lokal(crate::otorisasi::terbitkan_tiket_daftar_lokal())?;
+        let anchor_akhir =
+            mesin.dengan_db(|db| Ok(crate::kunci_server_lokal::muat_trust_anchor(db.conn())))??;
+        assert_eq!(anchor_awal, anchor_akhir);
+        Ok(())
     }
 }

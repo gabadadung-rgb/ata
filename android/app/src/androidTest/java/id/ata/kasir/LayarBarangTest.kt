@@ -14,6 +14,8 @@ import java.io.File
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.RuleChain
+import org.junit.rules.TestRule
 import org.junit.runner.RunWith
 
 /**
@@ -22,39 +24,38 @@ import org.junit.runner.RunWith
  */
 @RunWith(AndroidJUnit4::class)
 class LayarBarangTest {
+    private val composeRule = createAndroidComposeRule<MainActivity>()
+
     @get:Rule
-    val composeRule = createAndroidComposeRule<MainActivity>()
+    val ruleChain: TestRule = RuleChain
+        .outerRule(PembersihDataUji.rule())
+        .around(composeRule)
 
     @Test
     fun owner_kelola_barang_potrait_dan_lanskap() {
         val pinOwner = "482913"
 
-        // Daftar akun Owner lokal (uji debug) jika belum ada.
-        val adaDaftar = composeRule.onAllNodes(
-            androidx.compose.ui.test.hasTestTag("btn_buka_daftar"),
-        ).fetchSemanticsNodes()
-        if (adaDaftar.isNotEmpty()) {
-            composeRule.onNodeWithTag("btn_buka_daftar").performClick()
-            composeRule.onNodeWithTag("input_reg_store").performTextInput("Toko Uji Barang")
-            composeRule.onNodeWithTag("input_reg_name").performTextInput("Pemilik Uji")
-            composeRule.onNodeWithTag("input_reg_email").performTextInput("pemilik@uji.test")
-            composeRule.onNodeWithTag("input_reg_pin").performTextInput(pinOwner)
-            composeRule.onNodeWithTag("btn_daftar_dan_masuk").performScrollTo().performClick()
-            composeRule.onNodeWithText("Rp 100.000").assertIsDisplayed().performClick()
-            composeRule.onNodeWithTag("btn_buka_shift").performClick()
-            composeRule.onNodeWithTag("btn_keluar").performClick()
-        }
+        // Mulai selalu dari DB bersih: daftar akun Owner lokal (khusus debug).
+        composeRule.onNodeWithTag("btn_buka_daftar").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("input_reg_store").performTextInput("Toko Uji Barang")
+        composeRule.onNodeWithTag("input_reg_name").performTextInput("Pemilik Uji")
+        composeRule.onNodeWithTag("input_reg_email").performTextInput("pemilik@uji.test")
+        composeRule.onNodeWithTag("input_reg_pin").performTextInput(pinOwner)
+        composeRule.onNodeWithTag("btn_daftar_dan_masuk").performScrollTo().performClick()
+        composeRule.onNodeWithText("Rp 100.000").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("btn_buka_shift").performClick()
+        composeRule.onNodeWithTag("kartu_shift_berhasil").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_keluar").performClick()
 
-        // Login sebagai Owner saat shift sudah terbuka -> masuk ke layar utama dengan tab bawah.
+        // Login sebagai Owner melalui keypad PIN LayarMasuk saat shift sudah terbuka.
         composeRule.onNodeWithTag("dropdown_akun").assertIsDisplayed().performClick()
         composeRule.onNodeWithText("Pemilik Uji").assertIsDisplayed().performClick()
-        composeRule.onNodeWithTag("input_pin").performTextInput(pinOwner)
-        composeRule.onNodeWithTag("btn_masuk").performClick()
+        ketikPin(pinOwner)
 
         composeRule.onNodeWithTag("nav_tab_barang").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("layar_barang").assertIsDisplayed()
 
-        // Pastikan harga beli tidak pernah ditampilkan di layar daftar.
+        // Tambah barang beserta harga beli write-only dan verifikasi tidak pernah tampil balik.
         composeRule.onNodeWithTag("btn_tambah_barang").performClick()
         composeRule.onNodeWithTag("sheet_tambah_barang").assertIsDisplayed()
         composeRule.onNodeWithTag("input_nama_barang").performTextInput("Gula Pasir Uji")
@@ -65,7 +66,6 @@ class LayarBarangTest {
 
         composeRule.onNodeWithTag("btn_simpan_barang").performScrollTo().performClick()
         composeRule.onNodeWithText("Gula Pasir Uji").assertIsDisplayed()
-        // Pastikan nominal harga beli polos tidak muncul di layar.
         val bocor = composeRule.onAllNodes(
             androidx.compose.ui.test.hasText("14.789", substring = true),
         ).fetchSemanticsNodes()
@@ -85,6 +85,13 @@ class LayarBarangTest {
         composeRule.activityRule.scenario.onActivity { activity ->
             activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
+    }
+
+    private fun ketikPin(pin: String) {
+        pin.forEach { digit ->
+            composeRule.onNodeWithTag("pin_key_$digit").performClick()
+        }
+        composeRule.waitForIdle()
     }
 
     private fun simpanScreenshot(namaBerkas: String) {

@@ -696,8 +696,9 @@ impl FfiMesinKasir {
     /// Memasang pasangan kunci uji sementara khusus DB `daftar-lokal`.
     /// Tidak ada pada build rilis dan tidak pernah menimpa trust-anchor yang sudah ada.
     pub fn pasang_kunci_uji_daftar_lokal(&self) -> Result<(), FfiUiError> {
+        let tiket = ata_core::otorisasi::terbitkan_tiket_daftar_lokal();
         self.mesin
-            .pasang_kunci_uji_daftar_lokal()
+            .pasang_kunci_uji_daftar_lokal(tiket)
             .map_err(peta_error)
     }
 }

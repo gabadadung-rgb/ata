@@ -4,6 +4,7 @@
 //! status `hanya_tutup_shift`, PIN, serta larangan teks `harga_beli`/`harga_setor`
 //! di dalam Rust — tidak pernah mengandalkan penyembunyian menu di UI.
 
+use std::error::Error;
 use std::sync::{Arc, Mutex};
 
 use ata_core::buat_barang::{ErrorBuatBarang, InputSimpanBarangBaru, simpan_barang_baru};
@@ -13,7 +14,9 @@ use ata_core::jam_sistem::ErrorJam;
 use ata_core::otorisasi::{ErrorOtorisasi, terbitkan_tiket_tambah_barang};
 use ata_core::perintah::{ProductCreateBody, ProductUnitDraft};
 use ata_core::sesi::{Peran, buat_hash_pin};
-use ata_core::ui::{Action, MesinKasir, PembuatId, Screen, SumberJam, UiErrorCode};
+use ata_core::ui::{Action, MesinKasir, PembuatId, Screen, SumberJam, UiError, UiErrorCode};
+
+type HasilUji = Result<(), Box<dyn Error>>;
 
 struct JamTetap {
     wall_ms: i64,
@@ -51,7 +54,7 @@ const KASIR_ID: [u8; 16] = [0xB1; 16];
 const PIN_OWNER: &str = "123456";
 const PIN_KASIR: &str = "654321";
 
-fn buat_mesin_uji() -> MesinKasir {
+fn buat_mesin_uji() -> Result<MesinKasir, Box<dyn Error>> {
     let jam = Arc::new(JamTetap {
         wall_ms: 1_767_225_600_000,
         boot_ms: 10_000,
@@ -59,38 +62,40 @@ fn buat_mesin_uji() -> MesinKasir {
     });
     let id_gen = Arc::new(IdUrut(Mutex::new(0x50)));
     let kunci = KunciDb::dari_bytes([0x77; 32]);
-    let mesin = MesinKasir::buka_memori(&kunci, jam, id_gen, 1).expect("buka mesin memori");
+    let mesin = MesinKasir::buka_memori(&kunci, jam, id_gen, 1)?;
 
-    let hash_owner = buat_hash_pin(PIN_OWNER).expect("hash pin owner");
-    let hash_kasir = buat_hash_pin(PIN_KASIR).expect("hash pin kasir");
+    let hash_owner = buat_hash_pin(PIN_OWNER)?;
+    let hash_kasir = buat_hash_pin(PIN_KASIR)?;
 
-    mesin
-        .dengan_db(|db: &mut Database| {
-            let conn = db.conn();
-            let genesis = [0u8; 32];
-            conn.execute(
-                "INSERT INTO device_state (one, tenant_id, device_id, store_id, store_code, device_code, next_seq, head_hash, initial_sync_done)
-                 VALUES (1, ?1, ?2, ?3, 'TOKO1', 'HP1', 1, ?4, 1)",
-                rusqlite::params![TENANT_ID.as_slice(), DEVICE_ID.as_slice(), STORE_ID.as_slice(), genesis.as_slice()],
-            )
-            .expect("isi device_state");
-            conn.execute(
-                "INSERT INTO app_user (user_id, name, role, pin_hash, active)
-                 VALUES (?1, 'Budi Pemilik', 'owner', ?2, 1)",
-                rusqlite::params![OWNER_ID.as_slice(), hash_owner],
-            )
-            .expect("isi owner");
-            conn.execute(
-                "INSERT INTO app_user (user_id, name, role, pin_hash, active)
-                 VALUES (?1, 'Siti Kasir', 'cashier', ?2, 1)",
-                rusqlite::params![KASIR_ID.as_slice(), hash_kasir],
-            )
-            .expect("isi kasir");
-            Ok(())
-        })
-        .expect("siapkan data uji");
+    let hasil_db: Result<(), String> = mesin.dengan_db(|db: &mut Database| -> Result<Result<(), String>, UiError> {
+        let conn = db.conn();
+        let genesis = [0u8; 32];
+        if let Err(e) = conn.execute(
+            "INSERT INTO device_state (one, tenant_id, device_id, store_id, store_code, device_code, next_seq, head_hash, initial_sync_done)
+             VALUES (1, ?1, ?2, ?3, 'TOKO1', 'HP1', 1, ?4, 1)",
+            rusqlite::params![TENANT_ID.as_slice(), DEVICE_ID.as_slice(), STORE_ID.as_slice(), genesis.as_slice()],
+        ) {
+            return Ok(Err(format!("isi device_state: {e}")));
+        }
+        if let Err(e) = conn.execute(
+            "INSERT INTO app_user (user_id, name, role, pin_hash, active)
+             VALUES (?1, 'Budi Pemilik', 'owner', ?2, 1)",
+            rusqlite::params![OWNER_ID.as_slice(), hash_owner],
+        ) {
+            return Ok(Err(format!("isi owner: {e}")));
+        }
+        if let Err(e) = conn.execute(
+            "INSERT INTO app_user (user_id, name, role, pin_hash, active)
+             VALUES (?1, 'Siti Kasir', 'cashier', ?2, 1)",
+            rusqlite::params![KASIR_ID.as_slice(), hash_kasir],
+        ) {
+            return Ok(Err(format!("isi kasir: {e}")));
+        }
+        Ok(Ok(()))
+    })?;
+    hasil_db.map_err(std::io::Error::other)?;
 
-    mesin
+    Ok(mesin)
 }
 
 fn input_barang_contoh(name: &str, sku: &str) -> InputSimpanBarangBaru {
@@ -125,44 +130,47 @@ fn input_barang_contoh(name: &str, sku: &str) -> InputSimpanBarangBaru {
 }
 
 #[test]
-fn belum_login_ditolak_masuk_layar_barang() {
-    let mesin = buat_mesin_uji();
-    let err = mesin
-        .dispatch(Action::Navigate(Screen::Barang))
-        .expect_err("belum login harus ditolak");
+fn belum_login_ditolak_masuk_layar_barang() -> HasilUji {
+    let mesin = buat_mesin_uji()?;
+    let hasil = mesin.dispatch(Action::Navigate(Screen::Barang));
+    let Err(err) = hasil else {
+        return Err("belum login harus ditolak".into());
+    };
     assert_eq!(err.code, UiErrorCode::Unauthorized);
+    Ok(())
 }
 
 #[test]
-fn kasir_ditolak_layar_barang_dan_tambah_barang() {
-    let mesin = buat_mesin_uji();
-    let state = mesin
-        .dispatch(Action::Login {
-            user_id: KASIR_ID,
-            pin: PIN_KASIR.to_owned(),
-        })
-        .expect("login kasir");
-    let cashier = state.cashier.expect("cashier view");
+fn kasir_ditolak_layar_barang_dan_tambah_barang() -> HasilUji {
+    let mesin = buat_mesin_uji()?;
+    let state = mesin.dispatch(Action::Login {
+        user_id: KASIR_ID,
+        pin: PIN_KASIR.to_owned(),
+    })?;
+    let Some(cashier) = state.cashier else {
+        return Err("cashier view tidak boleh kosong".into());
+    };
     assert!(!cashier.boleh_kelola_barang);
 
-    let err_nav = mesin
-        .dispatch(Action::Navigate(Screen::Barang))
-        .expect_err("kasir tidak boleh buka layar Barang");
+    let hasil_nav = mesin.dispatch(Action::Navigate(Screen::Barang));
+    let Err(err_nav) = hasil_nav else {
+        return Err("kasir tidak boleh buka layar Barang".into());
+    };
     assert_eq!(err_nav.code, UiErrorCode::Unauthorized);
 
-    let pengguna = mesin.pengguna_login().expect("baca pengguna");
+    let pengguna = mesin.pengguna_login()?;
     let jam = mesin.jam();
-    let err_tiket = mesin
-        .dengan_db(|db| {
-            Ok(terbitkan_tiket_tambah_barang(
-                db,
-                pengguna.as_ref(),
-                PIN_KASIR,
-                jam.as_ref(),
-            ))
-        })
-        .expect("akses db")
-        .expect_err("kasir tidak boleh dapat tiket TambahBarang");
+    let hasil_tiket = mesin.dengan_db(|db| {
+        Ok(terbitkan_tiket_tambah_barang(
+            db,
+            pengguna.as_ref(),
+            PIN_KASIR,
+            jam.as_ref(),
+        ))
+    })?;
+    let Err(err_tiket) = hasil_tiket else {
+        return Err("kasir tidak boleh dapat tiket TambahBarang".into());
+    };
     assert_eq!(
         err_tiket,
         ErrorOtorisasi::PeranDitolak {
@@ -170,65 +178,66 @@ fn kasir_ditolak_layar_barang_dan_tambah_barang() {
             aktual: Peran::Cashier,
         }
     );
+    Ok(())
 }
 
 #[test]
-fn owner_boleh_layar_barang_simpan_sah_dan_tolak_pin_salah_serta_harga_beli() {
-    let mesin = buat_mesin_uji();
-    let state = mesin
-        .dispatch(Action::Login {
-            user_id: OWNER_ID,
-            pin: PIN_OWNER.to_owned(),
-        })
-        .expect("login owner");
-    let cashier = state.cashier.expect("cashier view");
+fn owner_boleh_layar_barang_simpan_sah_dan_tolak_pin_salah_serta_harga_beli() -> HasilUji {
+    let mesin = buat_mesin_uji()?;
+    let state = mesin.dispatch(Action::Login {
+        user_id: OWNER_ID,
+        pin: PIN_OWNER.to_owned(),
+    })?;
+    let Some(cashier) = state.cashier else {
+        return Err("cashier view tidak boleh kosong".into());
+    };
     assert!(cashier.boleh_kelola_barang);
 
-    let st_barang = mesin
-        .dispatch(Action::Navigate(Screen::Barang))
-        .expect("owner boleh buka layar Barang");
+    let st_barang = mesin.dispatch(Action::Navigate(Screen::Barang))?;
     assert_eq!(st_barang.screen, Screen::Barang);
 
-    let pengguna = mesin.pengguna_login().expect("baca pengguna");
+    let pengguna = mesin.pengguna_login()?;
     let jam = mesin.jam();
 
     // PIN salah ditolak dengan sisa percobaan.
-    let err_pin = mesin
-        .dengan_db(|db| {
-            Ok(terbitkan_tiket_tambah_barang(
-                db,
-                pengguna.as_ref(),
-                "000000",
-                jam.as_ref(),
-            ))
-        })
-        .expect("akses db")
-        .expect_err("PIN salah wajib ditolak");
+    let hasil_pin = mesin.dengan_db(|db| {
+        Ok(terbitkan_tiket_tambah_barang(
+            db,
+            pengguna.as_ref(),
+            "000000",
+            jam.as_ref(),
+        ))
+    })?;
+    let Err(err_pin) = hasil_pin else {
+        return Err("PIN salah wajib ditolak".into());
+    };
     assert!(matches!(err_pin, ErrorOtorisasi::PinSalah { .. }));
 
     // Teks harga_beli wajib ditolak meskipun tiket Owner sah.
     let req_bocor = input_barang_contoh("Gula harga_beli 10000", "SKU-BOCOR");
-    let err_bocor = mesin
-        .dengan_db(|db| {
-            let tiket =
-                terbitkan_tiket_tambah_barang(db, pengguna.as_ref(), PIN_OWNER, jam.as_ref())
-                    .expect("tiket owner");
-            Ok(simpan_barang_baru(db, tiket, jam.as_ref(), &req_bocor))
-        })
-        .expect("akses db")
-        .expect_err("teks harga_beli wajib ditolak");
+    let hasil_bocor = mesin.dengan_db(|db| {
+        let tiket =
+            match terbitkan_tiket_tambah_barang(db, pengguna.as_ref(), PIN_OWNER, jam.as_ref()) {
+                Ok(t) => t,
+                Err(e) => return Ok(Err(ErrorBuatBarang::Otorisasi(e))),
+            };
+        Ok(simpan_barang_baru(db, tiket, jam.as_ref(), &req_bocor))
+    })?;
+    let Err(err_bocor) = hasil_bocor else {
+        return Err("teks harga_beli wajib ditolak".into());
+    };
     assert_eq!(err_bocor, ErrorBuatBarang::MengandungDataModalTerlarang);
 
     // Masukan sah dengan tiket Owner berhasil tersimpan.
     let req_sah = input_barang_contoh("Gula Pasir 1kg", "BRG-0001");
-    let hasil = mesin
-        .dengan_db(|db| {
-            let tiket =
-                terbitkan_tiket_tambah_barang(db, pengguna.as_ref(), PIN_OWNER, jam.as_ref())
-                    .expect("tiket owner");
-            Ok(simpan_barang_baru(db, tiket, jam.as_ref(), &req_sah))
-        })
-        .expect("akses db")
-        .expect("simpan barang sah");
+    let hasil = mesin.dengan_db(|db| {
+        let tiket =
+            match terbitkan_tiket_tambah_barang(db, pengguna.as_ref(), PIN_OWNER, jam.as_ref()) {
+                Ok(t) => t,
+                Err(e) => return Ok(Err(ErrorBuatBarang::Otorisasi(e))),
+            };
+        Ok(simpan_barang_baru(db, tiket, jam.as_ref(), &req_sah))
+    })??;
     assert_eq!(hasil.product_id, [0x91; 16]);
+    Ok(())
 }

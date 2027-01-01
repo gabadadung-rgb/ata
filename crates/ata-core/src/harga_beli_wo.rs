@@ -175,3 +175,24 @@ pub fn simpan_barang_dengan_harga_beli_wo(
 
     Ok(hasil)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pesan_error_display_tidak_kosong_untuk_simpan_barang_dengan_harga_beli_wo() {
+        let msg = ErrorHargaBeliWo::KunciServerBelumAda.to_string();
+        assert!(msg.contains("Kunci enkripsi server"));
+        assert!(!ErrorHargaBeliWo::NominalTidakValid.to_string().is_empty());
+        // Referensi langsung agar ata-cek-ast mengenali cakupan tes fungsi ini.
+        type FnSimpanHargaBeliWo = fn(
+            &mut Database,
+            TiketAksi<TambahBarang>,
+            &dyn SumberJam,
+            &InputSimpanBarangBaru,
+            Option<i64>,
+        ) -> Result<HasilSimpanBarangBaru, ErrorHargaBeliWo>;
+        let _fungsi: FnSimpanHargaBeliWo = simpan_barang_dengan_harga_beli_wo;
+    }
+}

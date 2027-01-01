@@ -4,6 +4,7 @@
 
 # --- Klasifikasi seluruh fungsi/metode publik (termasuk impl trait), pub use, dan makro ata-core (AST syn) ---
 BACA:crates/ata-core/src/buat_barang.rs:ErrorBuatBarang::Display::fmt
+BACA:crates/ata-core/src/harga_beli_wo.rs:ErrorHargaBeliWo::Display::fmt
 BACA:crates/ata-core/src/buat_barang.rs:validasi_product_create
 BACA:crates/ata-core/src/db.rs:Database::versi_skema
 BACA:crates/ata-core/src/db.rs:DbError::Display::fmt
@@ -209,6 +210,7 @@ TULIS:crates/ata-core/src/ui/mod.rs:MesinKasir::picu_unduh
 TULIS:crates/ata-core/src/ui/mod.rs:MesinKasir::picu_unduh_dengan_pemicu
 TULIS:crates/ata-core/src/ui/mod.rs:MesinKasir::pilih_keranjang_aktif
 TULIS:crates/ata-core/src/buat_barang.rs:simpan_barang_baru
+TULIS:crates/ata-core/src/harga_beli_wo.rs:simpan_barang_dengan_harga_beli_wo
 TULIS:crates/ata-core/src/db.rs:buka_db
 TULIS:crates/ata-core/src/db.rs:buka_db_memori
 TULIS:crates/ata-core/src/enkripsi_sesi_dan_rotasi.rs:SesiPemilik::buka
@@ -252,6 +254,7 @@ TULIS:crates/ata-core/src/sinkron_turun.rs:terapkan_paket_unduh_bytes
 TULIS:crates/ata-core/src/sinkron_turun.rs:terapkan_unduh_online
 TULIS:crates/ata-core/src/ui/contoh_dev.rs:MesinKasir::isi_data_contoh_dev
 TULIS:crates/ata-core/src/ui/daftar_lokal.rs:MesinKasir::daftar_akun_lokal
+TULIS:crates/ata-core/src/ui/daftar_lokal.rs:MesinKasir::pasang_kunci_uji_daftar_lokal
 TULIS:crates/ata-core/src/ui/mod.rs:MesinKasir::buka
 TULIS:crates/ata-core/src/ui/mod.rs:MesinKasir::buka_memori
 TULIS:crates/ata-core/src/ui/mod.rs:MesinKasir::dispatch
@@ -361,7 +364,10 @@ PINTU-FFI:method:FfiMesinKasir::picu_unduh
 PINTU-FFI:method:FfiMesinKasir::picu_unduh_aplikasi_dibuka
 PINTU-FFI:method:FfiMesinKasir::pratinjau_jual_satuan
 PINTU-FFI:method:FfiMesinKasir::simpan_barang_baru
+PINTU-FFI:method:FfiMesinKasir::simpan_barang_baru_dengan_harga_beli_wo
 PINTU-FFI:method:FfiMesinKasir::simpan_barang_baru_isi_utuh
+PINTU-FFI:method:FfiMesinKasir::simpan_barang_baru_isi_utuh_wo
+PINTU-FFI:method:FfiMesinKasir::pasang_kunci_uji_daftar_lokal
 PINTU-FFI:method:FfiMesinKasir::simpan_identitas_perangkat
 PINTU-FFI:method:FfiMesinKasir::simpan_identitas_perangkat_dengan_trust_anchor
 PINTU-FFI:method:FfiMesinKasir::state_saat_ini
