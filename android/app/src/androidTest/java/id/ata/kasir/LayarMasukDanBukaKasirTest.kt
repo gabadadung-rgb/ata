@@ -89,9 +89,15 @@ class LayarMasukDanBukaKasirTest {
     private fun simpanScreenshot(namaBerkas: String) {
         composeRule.waitForIdle()
         val instr = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
-        val dir = java.io.File(instr.targetContext.getExternalFilesDir("screenshots"), "")
-        if (!dir.exists()) {
-            dir.mkdirs()
+        val argDir = androidx.test.platform.app.InstrumentationRegistry.getArguments()
+            .getString("additionalTestOutputDir")
+            ?.takeIf { it.isNotBlank() }
+            ?: throw AssertionError(
+                "Argumen additionalTestOutputDir tidak tersedia; jalankan tes melalui Gradle connectedDebugAndroidTest.",
+            )
+        val dir = java.io.File(argDir)
+        if (!dir.exists() && !dir.mkdirs()) {
+            throw AssertionError("Gagal membuat folder additionalTestOutputDir: $argDir")
         }
         val bitmap = instr.uiAutomation.takeScreenshot()
             ?: throw AssertionError("Gagal mengambil screenshot emulator: $namaBerkas")

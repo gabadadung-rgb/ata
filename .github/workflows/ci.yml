@@ -512,24 +512,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           working-directory: android
-          script: |
-            set -euo pipefail
-            mkdir -p build/screenshots
-            ./gradlew --no-daemon :app:connectedDebugAndroidTest
-            adb pull /sdcard/Android/data/id.ata.kasir/files/screenshots/. build/screenshots/
-            ls -la build/screenshots/
-            for nama in \
-              01_masuk_awal.png \
-              02_daftar_akun_terbuka.png \
-              03_keypad_pin.png \
-              04_pin_salah.png \
-              05_terkunci.png \
-              06_buka_kasir.png; do
-              if [[ ! -s "build/screenshots/${nama}" ]]; then
-                echo "GAGAL: screenshot tidak ditemukan atau kosong: ${nama}" >&2
-                exit 1
-              fi
-            done
+          script: bash ../scripts/tes-emulator-android.sh
 
       - name: Pastikan tes emulator benar-benar berjalan (gagal bila 0 tes)
         run: |
@@ -574,6 +557,6 @@ jobs:
         if: always()
         with:
           name: screenshot-emulator-masuk-buka-kasir
-          path: android/build/screenshots/*.png
+          path: android/app/build/outputs/connected_android_test_additional_output/debugAndroidTest/connected/**/*.png
           if-no-files-found: error
 
