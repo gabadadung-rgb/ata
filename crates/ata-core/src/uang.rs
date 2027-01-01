@@ -416,6 +416,28 @@ pub fn parse_rupiah_non_negatif(teks: &str, nama_kolom: &str) -> Result<i64, Str
     })
 }
 
+/// Memformat bilangan bulat rupiah dengan pemisah ribuan titik (`'.'`), tanpa float.
+///
+/// Contoh: `0` -> `"0"`, `100_000` -> `"100.000"`, `1_250_000` -> `"1.250.000"`.
+/// Nilai negatif memakai awalan `'-'` dan memakai `unsigned_abs()` sehingga aman untuk `i64::MIN`.
+#[must_use]
+pub fn format_rupiah_ribuan(nilai: i64) -> String {
+    let negatif = nilai < 0;
+    let angka = nilai.unsigned_abs().to_string();
+    let len = angka.len();
+    let mut hasil = String::with_capacity(len + len / 3 + usize::from(negatif));
+    if negatif {
+        hasil.push('-');
+    }
+    for (i, ch) in angka.chars().enumerate() {
+        if i > 0 && (len - i).is_multiple_of(3) {
+            hasil.push('.');
+        }
+        hasil.push(ch);
+    }
+    hasil
+}
+
 #[cfg(test)]
 mod tests_parse_rupiah {
     use super::parse_rupiah_non_negatif;
@@ -444,5 +466,24 @@ mod tests_parse_rupiah {
         assert!(err_overflow.contains("terlalu besar"));
         assert!(!err_overflow.contains("code="));
         assert!(!err_overflow.contains("detail="));
+    }
+
+    #[test]
+    fn format_rupiah_ribuan_nol_ribuan_jutaan_dan_maksimum() {
+        assert_eq!(super::format_rupiah_ribuan(0), "0");
+        assert_eq!(super::format_rupiah_ribuan(999), "999");
+        assert_eq!(super::format_rupiah_ribuan(1_000), "1.000");
+        assert_eq!(super::format_rupiah_ribuan(100_000), "100.000");
+        assert_eq!(super::format_rupiah_ribuan(500_000), "500.000");
+        assert_eq!(super::format_rupiah_ribuan(1_250_000), "1.250.000");
+        assert_eq!(
+            super::format_rupiah_ribuan(i64::MAX),
+            "9.223.372.036.854.775.807"
+        );
+        assert_eq!(super::format_rupiah_ribuan(-100_000), "-100.000");
+        assert_eq!(
+            super::format_rupiah_ribuan(i64::MIN),
+            "-9.223.372.036.854.775.808"
+        );
     }
 }

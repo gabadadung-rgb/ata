@@ -1,0 +1,181 @@
+package id.ata.kasir
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import id.ata.kasir.ui.bukakasir.LayarBukaKasir
+import id.ata.kasir.ui.komponen.FooterTerenkripsi
+import id.ata.kasir.ui.komponen.LogoAta
+import id.ata.kasir.ui.masuk.LayarMasuk
+import id.ata.kasir.ui.theme.AtaBorder
+import id.ata.kasir.ui.theme.AtaInk
+import id.ata.kasir.ui.theme.AtaSlateDark
+import id.ata.kasir.ui.theme.AtaSurfaceSoft
+import id.ata.kasir.ui.theme.AtaTheme
+import id.ata.kasir.ui.theme.PlusJakartaSans
+import kotlinx.coroutines.delay
+import uniffi.ata_ffi.FfiScreen
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            val pengelola = remember { PengelolaSesiKasir(applicationContext) }
+            DisposableEffect(pengelola) {
+                pengelola.bukaMode(modeLatihan = false)
+                onDispose { pengelola.tutupMesin() }
+            }
+
+            val keadaan by pengelola.keadaan.collectAsState()
+
+            // Baca ulang status dari Rust secara berkala saat di Layar Masuk
+            // agar perubahan status kunci ditentukan 100% oleh Rust.
+            LaunchedEffect(keadaan.viewState?.screen, keadaan.sedangModeLatihan) {
+                if (keadaan.viewState?.screen == FfiScreen.MASUK) {
+                    while (true) {
+                        delay(5_000L)
+                        pengelola.segarState()
+                    }
+                }
+            }
+
+            AtaTheme {
+                val state = keadaan.viewState
+                when {
+                    state == null || state.screen == FfiScreen.MASUK -> {
+                        LayarMasuk(
+                            viewState = state,
+                            dataTerenkripsi = keadaan.dataTerenkripsi,
+                            modeLatihanAktif = keadaan.sedangModeLatihan,
+                            pesanErrorLayar = keadaan.pesanErrorLayar,
+                            pesanErrorPin = keadaan.pesanErrorPin,
+                            kodeErrorFatal = keadaan.kodeErrorFatal,
+                            onToggleModeLatihan = {
+                                pengelola.bukaMode(modeLatihan = !keadaan.sedangModeLatihan)
+                            },
+                            onKirimLogin = { userId, pin ->
+                                pengelola.kirimLogin(userId, pin)
+                            },
+                            onHapusErrorPin = { pengelola.hapusPesanErrorPin() },
+                            onCobaLagi = { pengelola.bukaMode(modeLatihan = keadaan.sedangModeLatihan) },
+                        )
+                    }
+                    state.screen == FfiScreen.BUKA_KASIR -> {
+                        LayarBukaKasir(
+                            viewState = state,
+                            dataTerenkripsi = keadaan.dataTerenkripsi,
+                            modeLatihanAktif = keadaan.sedangModeLatihan,
+                            pesanError = keadaan.pesanErrorModalAwal,
+                            formatRupiah = { nilai -> pengelola.formatRupiahDariRust(nilai) },
+                            formatDigitModal = { teks -> pengelola.formatDigitModalDariRust(teks) },
+                            onBukaShift = { teks -> pengelola.bukaShift(teks) },
+                            onHapusError = { pengelola.hapusPesanErrorModalAwal() },
+                            onKeluar = { pengelola.keluar() },
+                        )
+                    }
+                    else -> {
+                        LayarShiftSudahTerbuka(
+                            dataTerenkripsi = keadaan.dataTerenkripsi,
+                            onKeluar = { pengelola.keluar() },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LayarShiftSudahTerbuka(
+    dataTerenkripsi: Boolean,
+    onKeluar: () -> Unit,
+) {
+    Column(
+        verticalArrangement = Arrangement.SpaceBetween,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.White)
+            .padding(24.dp),
+    ) {
+        LogoAta(ukuranIkon = 32.dp, ukuranTeks = 26.sp)
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = AtaSurfaceSoft,
+            border = BorderStroke(1.dp, AtaBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("layar_shift_terbuka"),
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.padding(24.dp),
+            ) {
+                Text(
+                    text = "Shift sudah terbuka.",
+                    fontFamily = PlusJakartaSans,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                    color = AtaInk,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Layar penjualan akan hadir pada tahap berikutnya.",
+                    fontFamily = PlusJakartaSans,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 14.sp,
+                    color = AtaInk,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(modifier = Modifier.height(20.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = AtaSlateDark,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onKeluar)
+                        .testTag("btn_keluar_shift_terbuka"),
+                ) {
+                    Text(
+                        text = "Keluar",
+                        fontFamily = PlusJakartaSans,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
+                    )
+                }
+            }
+        }
+        FooterTerenkripsi(dataTerenkripsi = dataTerenkripsi)
+    }
+}

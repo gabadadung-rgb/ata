@@ -163,6 +163,13 @@ pub fn parse_rupiah_non_negatif_ffi(teks: String, nama_kolom: String) -> Result<
     })
 }
 
+/// Memformat bilangan bulat rupiah dengan pemisah ribuan titik (`'.'`) di `ata-core`.
+#[uniffi::export]
+#[must_use]
+pub fn format_rupiah_ribuan_ffi(nilai: i64) -> String {
+    ata_core::uang::format_rupiah_ribuan(nilai)
+}
+
 /// Menentukan apakah klien sinkronisasi boleh dipasang ke mesin kasir di `ata-core`.
 #[uniffi::export]
 pub fn boleh_pasang_klien_sinkron_ffi(sedang_mode_latihan: bool, device_registered: bool) -> bool {
