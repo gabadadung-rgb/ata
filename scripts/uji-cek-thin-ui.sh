@@ -237,10 +237,16 @@ wajib_gagal_akar "komentar_dalam_string" "THIN-UI-01" \
   $'val buka = "/*"\nval x = a * b\nval tutup = "*/"'
 wajib_gagal_akar "template_string_kode" "THIN-UI-01" \
   "android/app/src/main/java/id/ata/kasir/Template.kt" \
-  'val s = "${a * b}"'
+  "$(cat <<'EOF'
+val s = "${a * b}"
+EOF
+)"
 wajib_gagal_akar "raw_string_template_kode" "THIN-UI-01" \
   "android/app/src/main/java/id/ata/kasir/RawTemplate.kt" \
-  'val r = """${/* ok */ harga + 1}"""'
+  "$(cat <<'EOF'
+val r = """${/* ok */ harga + 1}"""
+EOF
+)"
 wajib_gagal_akar "komentar_bersarang" "THIN-UI-01" \
   "android/app/src/main/java/id/ata/kasir/Bersarang.kt" \
   '/* luar /* dalam */ tetap */ val x = a * b'
