@@ -1,15 +1,19 @@
 package id.ata.kasir
 
-import uniffi.ata_ffi.FfiUiError
 import uniffi.ata_ffi.FfiUiErrorCode
+import uniffi.ata_ffi.FfiUiException
 
 /**
  * Mengubah kode error terstruktur dari Rust menjadi pesan bahasa Indonesia yang awam.
  * Tidak ada keputusan keamanan atau perhitungan waktu yang dilakukan di sini.
  */
 object TeksPesanAwam {
-    fun untukError(error: FfiUiError): String = when (error) {
-        is FfiUiError.Kode -> untukKode(
+    fun kodeDari(error: FfiUiException): FfiUiErrorCode = when (error) {
+        is FfiUiException.Kode -> error.code
+    }
+
+    fun untukError(error: FfiUiException): String = when (error) {
+        is FfiUiException.Kode -> untukKode(
             code = error.code,
             sisaPercobaan = error.sisaPercobaan,
             detail = error.detail,

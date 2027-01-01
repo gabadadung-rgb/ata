@@ -7,8 +7,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import uniffi.ata_ffi.FfiAction
 import uniffi.ata_ffi.FfiMesinKasir
-import uniffi.ata_ffi.FfiUiError
 import uniffi.ata_ffi.FfiUiErrorCode
+import uniffi.ata_ffi.FfiUiException
 import uniffi.ata_ffi.FfiViewState
 import uniffi.ata_ffi.formatRupiahRibuanFfi
 import uniffi.ata_ffi.parseRupiahNonNegatifFfi
@@ -91,13 +91,13 @@ class PengelolaSesiKasir(private val appContext: Context) {
                 kodeErrorFatal = null,
                 sedangMemuat = false,
             )
-        } catch (err: FfiUiError) {
+        } catch (err: FfiUiException) {
             _keadaan.value = KeadaanLayarKasir(
                 viewState = null,
                 dataTerenkripsi = false,
                 sedangModeLatihan = pakaiLatihan,
                 pesanErrorLayar = TeksPesanAwam.untukError(err),
-                kodeErrorFatal = err.code(),
+                kodeErrorFatal = TeksPesanAwam.kodeDari(err),
                 sedangMemuat = false,
             )
         } catch (_: Throwable) {
@@ -124,10 +124,10 @@ class PengelolaSesiKasir(private val appContext: Context) {
                 kodeErrorFatal = null,
                 pesanErrorLayar = null,
             )
-        } catch (err: FfiUiError) {
+        } catch (err: FfiUiException) {
             _keadaan.value = _keadaan.value.copy(
                 pesanErrorLayar = TeksPesanAwam.untukError(err),
-                kodeErrorFatal = err.code(),
+                kodeErrorFatal = TeksPesanAwam.kodeDari(err),
             )
         }
     }
@@ -143,13 +143,13 @@ class PengelolaSesiKasir(private val appContext: Context) {
                 kodeErrorFatal = null,
             )
             true
-        } catch (err: FfiUiError) {
+        } catch (err: FfiUiException) {
             // Segarkan state dari Rust agar status kunci / sisa percobaan selalu akurat.
             val stateSegar = runCatching { aktif.stateSaatIni() }.getOrNull()
             _keadaan.value = _keadaan.value.copy(
                 viewState = stateSegar ?: _keadaan.value.viewState,
                 pesanErrorPin = TeksPesanAwam.untukError(err),
-                kodeErrorFatal = if (err.code() == FfiUiErrorCode.DEVICE_NOT_READY) err.code() else null,
+                kodeErrorFatal = if (TeksPesanAwam.kodeDari(err) == FfiUiErrorCode.DEVICE_NOT_READY) TeksPesanAwam.kodeDari(err) else null,
             )
             false
         }
@@ -163,7 +163,7 @@ class PengelolaSesiKasir(private val appContext: Context) {
         val aktif = mesin ?: return
         val nominal = try {
             parseRupiahNonNegatifFfi(teksModalDigit, "modal awal")
-        } catch (err: FfiUiError) {
+        } catch (err: FfiUiException) {
             _keadaan.value = _keadaan.value.copy(
                 pesanErrorModalAwal = TeksPesanAwam.untukError(err),
             )
@@ -177,12 +177,12 @@ class PengelolaSesiKasir(private val appContext: Context) {
                 pesanErrorLayar = null,
                 kodeErrorFatal = null,
             )
-        } catch (err: FfiUiError) {
+        } catch (err: FfiUiException) {
             val stateSegar = runCatching { aktif.stateSaatIni() }.getOrNull()
             _keadaan.value = _keadaan.value.copy(
                 viewState = stateSegar ?: _keadaan.value.viewState,
                 pesanErrorModalAwal = TeksPesanAwam.untukError(err),
-                kodeErrorFatal = if (err.code() == FfiUiErrorCode.DEVICE_NOT_READY) err.code() else null,
+                kodeErrorFatal = if (TeksPesanAwam.kodeDari(err) == FfiUiErrorCode.DEVICE_NOT_READY) TeksPesanAwam.kodeDari(err) else null,
             )
         }
     }
@@ -201,7 +201,7 @@ class PengelolaSesiKasir(private val appContext: Context) {
                 pesanErrorModalAwal = null,
                 pesanErrorLayar = null,
             )
-        } catch (err: FfiUiError) {
+        } catch (err: FfiUiException) {
             _keadaan.value = _keadaan.value.copy(
                 pesanErrorLayar = TeksPesanAwam.untukError(err),
             )
@@ -217,7 +217,7 @@ class PengelolaSesiKasir(private val appContext: Context) {
         return try {
             val nilai = parseRupiahNonNegatifFfi(teksDigit, "modal awal")
             formatRupiahRibuanFfi(nilai)
-        } catch (_: FfiUiError) {
+        } catch (_: FfiUiException) {
             teksDigit
         }
     }
