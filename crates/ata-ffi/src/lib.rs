@@ -684,8 +684,9 @@ impl FfiMesinKasir {
         email: String,
         pin: String,
     ) -> Result<FfiViewState, FfiUiError> {
+        let tiket = ata_core::otorisasi::terbitkan_tiket_daftar_lokal();
         self.mesin
-            .daftar_akun_lokal(&nama_toko, &nama_lengkap, &email, &pin)
+            .daftar_akun_lokal(tiket, &nama_toko, &nama_lengkap, &email, &pin)
             .map(peta_view_state)
             .map_err(peta_error)
     }

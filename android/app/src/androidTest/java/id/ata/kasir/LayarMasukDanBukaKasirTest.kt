@@ -90,6 +90,7 @@ class LayarMasukDanBukaKasirTest {
 
     private fun simpanScreenshot(namaBerkas: String) {
         composeRule.waitForIdle()
+        Thread.sleep(250L)
         val instr = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
         val argDir = androidx.test.platform.app.InstrumentationRegistry.getArguments()
             .getString("additionalTestOutputDir")

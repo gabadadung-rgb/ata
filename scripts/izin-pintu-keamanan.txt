@@ -198,6 +198,7 @@ BACA:crates/ata-core/src/url_uuid_hex.rs:validasi_base_url_https
 BACA:crates/ata-core/src/validasi_form_barang.rs:validasi_form_barang
 BACA:crates/ata-core/src/otorisasi.rs:ErrorOtorisasi::Display::fmt
 BACA:crates/ata-core/src/ui/mod.rs:MesinKasir::jam
+BACA:crates/ata-core/src/otorisasi.rs:terbitkan_tiket_daftar_lokal
 BACA:crates/ata-core/src/ui/mod.rs:MesinKasir::pengguna_login
 BACA:crates/ata-core/src/validasi_form_barang.rs:validasi_satuan_tambahan
 PENERBIT-TIKET:crates/ata-core/src/otorisasi.rs:terbitkan_tiket_tambah_barang
@@ -250,6 +251,7 @@ TULIS:crates/ata-core/src/sinkron_turun.rs:terapkan_paket_unduh
 TULIS:crates/ata-core/src/sinkron_turun.rs:terapkan_paket_unduh_bytes
 TULIS:crates/ata-core/src/sinkron_turun.rs:terapkan_unduh_online
 TULIS:crates/ata-core/src/ui/contoh_dev.rs:MesinKasir::isi_data_contoh_dev
+TULIS:crates/ata-core/src/ui/daftar_lokal.rs:MesinKasir::daftar_akun_lokal
 TULIS:crates/ata-core/src/ui/mod.rs:MesinKasir::buka
 TULIS:crates/ata-core/src/ui/mod.rs:MesinKasir::buka_memori
 TULIS:crates/ata-core/src/ui/mod.rs:MesinKasir::dispatch
@@ -344,6 +346,7 @@ PINTU-FFI:fn:validasi_input_pin_ffi
 PINTU-FFI:fn:validasi_satuan_tambahan_ffi
 PINTU-FFI:fn:versi_core
 PINTU-FFI:method:FfiMesinKasir::buat_keranjang_satuan
+PINTU-FFI:method:FfiMesinKasir::daftar_akun_lokal
 PINTU-FFI:method:FfiMesinKasir::daftar_barang_dengan_satuan
 PINTU-FFI:method:FfiMesinKasir::dispatch
 PINTU-FFI:method:FfiMesinKasir::isi_data_contoh_dev

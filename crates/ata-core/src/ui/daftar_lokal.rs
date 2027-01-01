@@ -121,6 +121,7 @@ impl MesinKasir {
     #[cfg(feature = "daftar-lokal")]
     pub fn daftar_akun_lokal(
         &self,
+        _tiket: crate::otorisasi::TiketAksi<crate::otorisasi::DaftarLokal>,
         nama_toko: &str,
         nama_lengkap: &str,
         email: &str,
@@ -289,7 +290,13 @@ mod tests {
     fn daftar_akun_lokal_menyimpan_profil_dan_langsung_masuk_buka_kasir() {
         let mesin = buka_mesin_uji();
         let st = mesin
-            .daftar_akun_lokal("Warung Maju Jaya", "Rina Wijaya", "rina@toko.id", "482913")
+            .daftar_akun_lokal(
+                crate::otorisasi::terbitkan_tiket_daftar_lokal(),
+                "Warung Maju Jaya",
+                "Rina Wijaya",
+                "rina@toko.id",
+                "482913",
+            )
             .expect("daftar akun lokal");
 
         assert_eq!(st.screen, Screen::BukaKasir);
@@ -323,7 +330,13 @@ mod tests {
     fn daftar_akun_lokal_terkunci_melaporkan_sisa_menit_dari_rust() {
         let mesin = buka_mesin_uji();
         let st = mesin
-            .daftar_akun_lokal("Warung Uji", "Budi Uji", "", "482913")
+            .daftar_akun_lokal(
+                crate::otorisasi::terbitkan_tiket_daftar_lokal(),
+                "Warung Uji",
+                "Budi Uji",
+                "",
+                "482913",
+            )
             .expect("daftar akun lokal");
         let uid = st.cashier.expect("kasir aktif").user_id;
         mesin.dispatch(Action::Logout).expect("logout");
@@ -347,21 +360,59 @@ mod tests {
     #[test]
     fn daftar_akun_lokal_menolak_input_tidak_valid() {
         let mesin = buka_mesin_uji();
-        assert!(mesin.daftar_akun_lokal("", "Rina", "", "482913").is_err());
-        assert!(mesin.daftar_akun_lokal("Toko", "", "", "482913").is_err());
         assert!(
             mesin
-                .daftar_akun_lokal("Toko", "Rina", "bukan-email", "482913")
+                .daftar_akun_lokal(
+                    crate::otorisasi::terbitkan_tiket_daftar_lokal(),
+                    "",
+                    "Rina",
+                    "",
+                    "482913",
+                )
                 .is_err()
         );
         assert!(
             mesin
-                .daftar_akun_lokal("Toko", "Rina", "", "12345")
+                .daftar_akun_lokal(
+                    crate::otorisasi::terbitkan_tiket_daftar_lokal(),
+                    "Toko",
+                    "",
+                    "",
+                    "482913",
+                )
                 .is_err()
         );
         assert!(
             mesin
-                .daftar_akun_lokal("Toko", "Rina", "", "abcdef")
+                .daftar_akun_lokal(
+                    crate::otorisasi::terbitkan_tiket_daftar_lokal(),
+                    "Toko",
+                    "Rina",
+                    "bukan-email",
+                    "482913",
+                )
+                .is_err()
+        );
+        assert!(
+            mesin
+                .daftar_akun_lokal(
+                    crate::otorisasi::terbitkan_tiket_daftar_lokal(),
+                    "Toko",
+                    "Rina",
+                    "",
+                    "12345",
+                )
+                .is_err()
+        );
+        assert!(
+            mesin
+                .daftar_akun_lokal(
+                    crate::otorisasi::terbitkan_tiket_daftar_lokal(),
+                    "Toko",
+                    "Rina",
+                    "",
+                    "abcdef",
+                )
                 .is_err()
         );
     }
