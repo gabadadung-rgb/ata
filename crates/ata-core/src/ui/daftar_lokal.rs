@@ -81,7 +81,8 @@ fn validasi_input_daftar(
 }
 
 fn validasi_email_sederhana(email: &str) -> bool {
-    if email.len() > PANJANG_MAKS_EMAIL || email.chars().any(|c| c.is_whitespace() || c.is_control())
+    if email.len() > PANJANG_MAKS_EMAIL
+        || email.chars().any(|c| c.is_whitespace() || c.is_control())
     {
         return false;
     }
@@ -151,28 +152,27 @@ impl MesinKasir {
             .optional()
             .map_err(peta_error_sqlite)?;
 
-        let device_baru = if sudah_ada_device.is_none() {
-            let tenant_id = self
-                .inti
-                .id_gen
-                .id_baru()
-                .map_err(|e| UiError::dengan_detail(UiErrorCode::DeviceNotReady, e.to_string()))?;
-            let store_id = self
-                .inti
-                .id_gen
-                .id_baru()
-                .map_err(|e| UiError::dengan_detail(UiErrorCode::DeviceNotReady, e.to_string()))?;
-            let device_id = self
-                .inti
-                .id_gen
-                .id_baru()
-                .map_err(|e| UiError::dengan_detail(UiErrorCode::DeviceNotReady, e.to_string()))?;
-            Some((tenant_id, store_id, device_id))
-        } else {
-            None
-        };
+        let device_baru =
+            if sudah_ada_device.is_none() {
+                let tenant_id = self.inti.id_gen.id_baru().map_err(|e| {
+                    UiError::dengan_detail(UiErrorCode::DeviceNotReady, e.to_string())
+                })?;
+                let store_id = self.inti.id_gen.id_baru().map_err(|e| {
+                    UiError::dengan_detail(UiErrorCode::DeviceNotReady, e.to_string())
+                })?;
+                let device_id = self.inti.id_gen.id_baru().map_err(|e| {
+                    UiError::dengan_detail(UiErrorCode::DeviceNotReady, e.to_string())
+                })?;
+                Some((tenant_id, store_id, device_id))
+            } else {
+                None
+            };
 
-        let tx = dalam.db.conn_mut().transaction().map_err(peta_error_sqlite)?;
+        let tx = dalam
+            .db
+            .conn_mut()
+            .transaction()
+            .map_err(peta_error_sqlite)?;
 
         if let Some((tenant_id, store_id, device_id)) = device_baru {
             let head_hash: [u8; 32] = crate::perintah::hash_awal(&tenant_id, &device_id);
@@ -354,7 +354,11 @@ mod tests {
                 .daftar_akun_lokal("Toko", "Rina", "bukan-email", "482913")
                 .is_err()
         );
-        assert!(mesin.daftar_akun_lokal("Toko", "Rina", "", "12345").is_err());
+        assert!(
+            mesin
+                .daftar_akun_lokal("Toko", "Rina", "", "12345")
+                .is_err()
+        );
         assert!(
             mesin
                 .daftar_akun_lokal("Toko", "Rina", "", "abcdef")

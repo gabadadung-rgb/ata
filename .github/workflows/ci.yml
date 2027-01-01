@@ -378,7 +378,7 @@ jobs:
           ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
         run: |
           set -euo pipefail
-          POLA_TERLARANG='isi_data_contoh_dev|isiDataContohDev|Siti \(Contoh\)|Budi \(Contoh\)|Sandbox aktif|Mode Latihan|daftar_akun_lokal|daftarAkunLokal|daftar_lokal_profil|DaftarLokalKonfig|Belum punya akun|Daftar & Masuk'
+          POLA_TERLARANG='isi_data_contoh_dev|isiDataContohDev|Siti \(Contoh\)|Budi \(Contoh\)|Sandbox aktif|Mode Latihan|daftar_akun_lokal|daftarAkunLokal|daftar_lokal_profil|ata_daftar_lokal|Belum punya akun|Daftar & Masuk'
 
           # Pemeriksaan bebas pipe/SIGPIPE: simpan keluaran strings ke berkas sementara,
           # gagal bila berkas tidak ada, strings error, atau grep menemukan pola / error.
