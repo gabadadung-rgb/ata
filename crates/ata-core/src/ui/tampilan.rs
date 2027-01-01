@@ -12,11 +12,18 @@ use crate::sinkron_naik::baca_status_sinkron_lokal;
 
 pub(super) fn susun_view_state(
     dalam: &KonteksDalam,
-    sekarang_ms: i64,
+    jam: &dyn super::SumberJam,
 ) -> Result<ViewState, UiError> {
+    let sekarang_ms = jam.sekarang_ms();
+    let boot_ms = jam.boot_ms().map_err(|_| {
+        UiError::dengan_detail(
+            super::error::UiErrorCode::DeviceNotReady,
+            "jam_monotonik_gagal".to_owned(),
+        )
+    })?;
     let conn = dalam.db.conn();
     let (store_code, device_code) = baca_identitas_perangkat(conn)?;
-    let users = baca_daftar_pengguna_aktif(conn, sekarang_ms)?;
+    let users = baca_daftar_pengguna_aktif(conn, sekarang_ms, boot_ms)?;
     let cashier = dalam.cashier.as_ref().map(|p| CashierView {
         user_id: p.user_id,
         name: p.name.clone(),

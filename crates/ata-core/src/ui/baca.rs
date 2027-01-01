@@ -151,11 +151,12 @@ pub(super) fn baca_identitas_perangkat(
 pub(super) fn baca_daftar_pengguna_aktif(
     conn: &rusqlite::Connection,
     sekarang_ms: i64,
+    boot_ms: i64,
 ) -> Result<Vec<UserSummary>, UiError> {
     // ADR-0036 syarat 1: sertakan pengguna active = 0 khusus bila ia pemilik shift terbuka.
     let mut stmt = conn
         .prepare(
-            "SELECT u.user_id, u.name, u.role, u.locked_until, u.active
+            "SELECT u.user_id, u.name, u.role, u.failed_tries, u.locked_until, u.locked_until_boot_ms, u.active
              FROM app_user u
              WHERE u.active = 1
                 OR EXISTS (
@@ -172,31 +173,118 @@ pub(super) fn baca_daftar_pengguna_aktif(
                 r.get::<_, Vec<u8>>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
-                r.get::<_, Option<i64>>(3)?,
-                r.get::<_, i64>(4)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, Option<i64>>(4)?,
+                r.get::<_, Option<i64>>(5)?,
+                r.get::<_, i64>(6)?,
             ))
         })
         .map_err(peta_error_sqlite)?;
 
     let mut hasil = Vec::new();
     for row in rows {
-        let (uid_vec, name, role_str, locked_until_ms, active) = row.map_err(peta_error_sqlite)?;
+        let (
+            uid_vec,
+            name,
+            role_str,
+            failed_tries,
+            locked_until_wall,
+            locked_until_boot_ms,
+            active,
+        ) = row.map_err(peta_error_sqlite)?;
         let user_id = vec_ke_16(&uid_vec)?;
         let role = if active == 0 {
             Peran::dari_str_baku(&role_str).unwrap_or(Peran::Cashier)
         } else {
             Peran::dari_str_baku(&role_str).ok_or_else(|| UiError::kode(UiErrorCode::DbError))?
         };
-        let is_locked = locked_until_ms.is_some_and(|batas| sekarang_ms < batas);
+        let status_kunci = crate::sesi::evaluasi_kunci_pengguna(
+            failed_tries,
+            locked_until_wall,
+            locked_until_boot_ms,
+            boot_ms,
+        );
+        let (is_locked, tampil_locked_until_ms) = match status_kunci {
+            crate::sesi::StatusKunciEvaluasi::Terbuka => (false, None),
+            crate::sesi::StatusKunciEvaluasi::Terkunci {
+                locked_until_boot_ms: target,
+                ..
+            } => {
+                let sisa_ms = target.saturating_sub(boot_ms);
+                (true, Some(sekarang_ms.saturating_add(sisa_ms)))
+            }
+        };
         hasil.push(UserSummary {
             user_id,
             name,
             role,
             is_locked,
-            locked_until_ms: if is_locked { locked_until_ms } else { None },
+            locked_until_ms: tampil_locked_until_ms,
         });
     }
     Ok(hasil)
+}
+
+/// Menyelaraskan jangkar `locked_until_boot_ms` untuk baris lama atau pasca-restart
+/// saat [`super::MesinKasir`] dibuka (jalur `TULIS`).
+///
+/// Hanya membaca `boot_ms` bila memang ada baris pengguna yang sedang memiliki kolom kunci.
+/// Gagal membaca `boot_ms` atau gagal menyimpan ke DB dikembalikan sebagai [`UiError`].
+pub(super) fn selaraskan_jangkar_kunci_awal(
+    conn: &rusqlite::Connection,
+    jam: &dyn super::SumberJam,
+) -> Result<(), UiError> {
+    let mut baris_kunci = Vec::new();
+    {
+        let mut stmt = conn
+            .prepare(
+                "SELECT user_id, failed_tries, locked_until, locked_until_boot_ms
+                 FROM app_user
+                 WHERE locked_until IS NOT NULL OR locked_until_boot_ms IS NOT NULL",
+            )
+            .map_err(peta_error_sqlite)?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, Vec<u8>>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, Option<i64>>(2)?,
+                    r.get::<_, Option<i64>>(3)?,
+                ))
+            })
+            .map_err(peta_error_sqlite)?;
+        for row in rows {
+            baris_kunci.push(row.map_err(peta_error_sqlite)?);
+        }
+    }
+
+    if baris_kunci.is_empty() {
+        return Ok(());
+    }
+
+    let boot_ms = jam.boot_ms().map_err(|_| {
+        UiError::dengan_detail(
+            UiErrorCode::DeviceNotReady,
+            "jam_monotonik_gagal".to_owned(),
+        )
+    })?;
+
+    for (uid_vec, failed_tries, locked_until_wall, locked_until_boot_ms) in baris_kunci {
+        let user_id = vec_ke_16(&uid_vec)?;
+        if let crate::sesi::StatusKunciEvaluasi::Terkunci {
+            locked_until_boot_ms: target,
+            perlu_simpan: true,
+        } = crate::sesi::evaluasi_kunci_pengguna(
+            failed_tries,
+            locked_until_wall,
+            locked_until_boot_ms,
+            boot_ms,
+        ) {
+            crate::sesi::simpan_jangkar_kunci_conn(conn, &user_id, target)
+                .map_err(peta_error_sqlite)?;
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn ada_sesi_terbuka_conn(conn: &rusqlite::Connection) -> Result<bool, UiError> {

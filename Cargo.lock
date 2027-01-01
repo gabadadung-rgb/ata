@@ -181,6 +181,7 @@ dependencies = [
  "prost",
  "prost-build",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

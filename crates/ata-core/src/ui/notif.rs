@@ -54,7 +54,7 @@ impl IntiMesin {
             .dalam
             .lock()
             .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
-        let state = susun_view_state(&dalam, self.jam.sekarang_ms())?;
+        let state = susun_view_state(&dalam, &*self.jam)?;
         Ok((dalam.state_seq, state))
     }
 
@@ -64,7 +64,7 @@ impl IntiMesin {
             .lock()
             .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
         dalam.state_seq = dalam.state_seq.saturating_add(1);
-        let state = susun_view_state(&dalam, self.jam.sekarang_ms())?;
+        let state = susun_view_state(&dalam, &*self.jam)?;
         Ok((dalam.state_seq, state))
     }
 

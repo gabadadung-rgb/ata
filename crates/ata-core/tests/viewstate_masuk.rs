@@ -7,6 +7,7 @@ use ata_core::ui::{Action, MesinKasir, PembuatId, Screen, SumberJam, UiErrorCode
 
 struct JamTes {
     ms: Mutex<i64>,
+    boot_ms: Mutex<i64>,
     tanggal: u32,
 }
 
@@ -17,6 +18,10 @@ impl SumberJam for JamTes {
 
     fn tanggal_bisnis(&self) -> u32 {
         self.tanggal
+    }
+
+    fn boot_ms(&self) -> Result<i64, ata_core::jam_sistem::ErrorJam> {
+        Ok(self.boot_ms.lock().map_or(0, |g| *g))
     }
 }
 
@@ -82,6 +87,7 @@ fn viewstate_memuat_toko_perangkat_dan_daftar_pengguna_aktif_termasuk_status_kun
 
     let jam = Arc::new(JamTes {
         ms: Mutex::new(1_700_000_000_000),
+        boot_ms: Mutex::new(50_000),
         tanggal: 20_261_225,
     });
     let id_gen = Arc::new(IdTes(Mutex::new(100)));
@@ -127,8 +133,21 @@ fn viewstate_memuat_toko_perangkat_dan_daftar_pengguna_aktif_termasuk_status_kun
     assert!(siti.is_locked);
     assert_eq!(siti.locked_until_ms, Some(1_700_000_000_000 + 5 * 60_000));
 
-    // Setelah masa kunci lewat, status terkunci di ViewState menjadi false.
-    *jam.ms.lock().unwrap() = 1_700_000_000_000 + 5 * 60_000;
+    // Memajukan jam dinding saja TIDAK membuka kunci, dan waktu buka kunci di layar
+    // selalu dihitung ulang dari sekarang_ms + sisa boot (bukan waktu masa lalu).
+    let wall_maju = 1_700_000_000_000 + 10 * 60_000;
+    *jam.ms.lock().unwrap() = wall_maju;
+    let setelah_wall_maju = mesin.state_saat_ini().unwrap();
+    let siti_wall_maju = setelah_wall_maju
+        .users
+        .iter()
+        .find(|u| u.user_id == id_siti)
+        .unwrap();
+    assert!(siti_wall_maju.is_locked);
+    assert_eq!(siti_wall_maju.locked_until_ms, Some(wall_maju + 5 * 60_000));
+
+    // Setelah masa kunci boot_ms lewat, status terkunci di ViewState menjadi false.
+    *jam.boot_ms.lock().unwrap() = 50_000 + 5 * 60_000;
     let setelah_lewat = mesin.state_saat_ini().unwrap();
     let siti_lewat = setelah_lewat
         .users

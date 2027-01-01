@@ -7,34 +7,10 @@
 //!   satuan `allow_fraction = false`, dan `unit_id` milik barang lain ditolak.
 //! - Masukan mengandung `harga_setor` ditolak rapi tanpa panic.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-
 use ata_ffi::barang_satuan::{
     FfiBarangBaruInput, FfiSatuanInput, FfiTambahBarisSatuanInput, hitung_beli_nominal_ffi,
 };
-use ata_ffi::{FfiAction, FfiMesinKasir, FfiPembuatId, FfiSumberJam};
-
-struct JamUji;
-impl FfiSumberJam for JamUji {
-    fn sekarang_ms(&self) -> i64 {
-        1_700_000_000_000
-    }
-    fn tanggal_bisnis(&self) -> u32 {
-        20261230
-    }
-}
-
-struct IdUji(AtomicU64);
-impl FfiPembuatId for IdUji {
-    fn id_baru(&self) -> Vec<u8> {
-        let n = self.0.fetch_add(1, Ordering::SeqCst);
-        let mut out = [0u8; 16];
-        out[8..16].copy_from_slice(&n.to_be_bytes());
-        out.to_vec()
-    }
-}
-
+use ata_ffi::{FfiAction, FfiMesinKasir};
 fn id(n: u8) -> Vec<u8> {
     vec![n; 16]
 }
@@ -55,14 +31,7 @@ fn ffi_simpan_barang_tutup_buka_dan_jual_nominal_5000() {
 
     // 2) Buka FfiMesinKasir, inisialisasi dev seed, simpan barang baru, lalu tutup.
     {
-        let mesin = FfiMesinKasir::buka(
-            db_str.clone(),
-            kunci.clone(),
-            Arc::new(JamUji),
-            Arc::new(IdUji(AtomicU64::new(100))),
-            1,
-        )
-        .expect("buka mesin");
+        let mesin = FfiMesinKasir::buka(db_str.clone(), kunci.clone(), 1).expect("buka mesin");
         mesin.isi_data_contoh_dev().expect("isi dev");
         {
             let kunci_db = ata_core::db::KunciDb::dari_bytes([0x33u8; 32]);
@@ -195,14 +164,7 @@ fn ffi_simpan_barang_tutup_buka_dan_jual_nominal_5000() {
     }
 
     // 3) Buka ulang FfiMesinKasir -> barang & 2 satuannya tetap ada.
-    let mesin = FfiMesinKasir::buka(
-        db_str,
-        kunci,
-        Arc::new(JamUji),
-        Arc::new(IdUji(AtomicU64::new(200))),
-        1,
-    )
-    .expect("buka ulang mesin");
+    let mesin = FfiMesinKasir::buka(db_str, kunci, 1).expect("buka ulang mesin");
     // Tanpa login ulang sesudah buka ulang, daftar_barang_dengan_satuan wajib ditolak.
     assert!(mesin.daftar_barang_dengan_satuan().is_err());
 

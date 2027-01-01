@@ -123,7 +123,7 @@ impl IntiMesin {
                 HasilTerapkanStatus::Lanjut { kemajuan, batch } => (kemajuan, batch),
                 HasilTerapkanStatus::Berhenti(ringkasan) => {
                     let seq = dalam.state_seq;
-                    let state = susun_view_state(&dalam, self.jam.sekarang_ms());
+                    let state = susun_view_state(&dalam, &*self.jam);
                     drop(dalam);
                     if let Ok(s) = state {
                         self.kirim_ke_pengamat(seq, &s);
@@ -184,7 +184,7 @@ impl IntiMesin {
                     }
                     HasilTerapkanPerintah::Berhenti(ringkasan) => {
                         let seq = dalam.state_seq;
-                        let state = susun_view_state(&dalam, self.jam.sekarang_ms());
+                        let state = susun_view_state(&dalam, &*self.jam);
                         Some((ringkasan, seq, state))
                     }
                 }
@@ -243,7 +243,7 @@ impl IntiMesin {
             );
             dalam.state_seq = dalam.state_seq.saturating_add(1);
             let seq = dalam.state_seq;
-            susun_view_state(&dalam, self.jam.sekarang_ms()).map(|s| (seq, s))
+            susun_view_state(&dalam, &*self.jam).map(|s| (seq, s))
         };
         if let Ok((seq, state)) = snap {
             self.kirim_ke_pengamat(seq, &state);

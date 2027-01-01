@@ -49,6 +49,10 @@ impl SumberJam for JamAtur {
     fn tanggal_bisnis(&self) -> u32 {
         self.tanggal.load(Ordering::SeqCst) as u32
     }
+
+    fn boot_ms(&self) -> Result<i64, ata_core::jam_sistem::ErrorJam> {
+        Ok(self.sekarang_ms())
+    }
 }
 
 struct IdBerurutan {

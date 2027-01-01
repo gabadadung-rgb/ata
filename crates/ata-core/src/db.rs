@@ -19,7 +19,7 @@ use rusqlite::Connection;
 static SQLCIPHER_SUDAH_SIAP: Mutex<bool> = Mutex::new(false);
 
 /// Versi skema terbaru yang didukung oleh versi `ata-core` ini.
-pub const VERSI_SKEMA_TERBARU: u32 = 12;
+pub const VERSI_SKEMA_TERBARU: u32 = 13;
 
 /// Daftar migrasi berversi yang wajib berurutan mulai dari versi 1.
 const DAFTAR_MIGRASI: &[(u32, &str)] = &[
@@ -58,6 +58,10 @@ const DAFTAR_MIGRASI: &[(u32, &str)] = &[
     (
         12,
         include_str!("../migrations/0012_sale_line_satuan_snapshot.sql"),
+    ),
+    (
+        13,
+        include_str!("../migrations/0013_jangkar_jam_keamanan.sql"),
     ),
 ];
 

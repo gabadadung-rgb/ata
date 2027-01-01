@@ -51,6 +51,13 @@ BACA:crates/ata-core/src/id_uuid.rs:PembuatUuidV7::baru
 BACA:crates/ata-core/src/id_uuid.rs:PembuatUuidV7::buat_bytes
 BACA:crates/ata-core/src/id_uuid.rs:buat_uuid_v7_baru
 BACA:crates/ata-core/src/id_uuid.rs:format_uuid_v7_bytes
+BACA:crates/ata-core/src/jam_sistem.rs:ErrorJam::Display::fmt
+BACA:crates/ata-core/src/jam_sistem.rs:JamSistem::SumberJam::boot_ms
+BACA:crates/ata-core/src/jam_sistem.rs:JamSistem::SumberJam::sekarang_ms
+BACA:crates/ata-core/src/jam_sistem.rs:JamSistem::SumberJam::tanggal_bisnis
+BACA:crates/ata-core/src/jam_sistem.rs:PembuatIdSistem::PembuatId::id_baru
+BACA:crates/ata-core/src/jam_sistem.rs:sekarang_boot_ms
+BACA:crates/ata-core/src/jam_sistem.rs:sekarang_wall_ms
 BACA:crates/ata-core/src/json_protokol.rs:susun_json_daftar_perangkat
 BACA:crates/ata-core/src/json_protokol.rs:susun_json_kirim_perintah
 BACA:crates/ata-core/src/json_protokol.rs:urai_balasan_daftar_ok
@@ -168,6 +175,7 @@ BACA:crates/ata-core/src/ui/mod.rs:MesinKasir::tunggu_unduh_selesai
 BACA:crates/ata-core/src/ui/mod.rs:MesinKasir::unsubscribe
 BACA:crates/ata-core/src/ui/mod.rs:PembuatId::id_baru
 BACA:crates/ata-core/src/ui/mod.rs:PengamatState::saat_berubah
+BACA:crates/ata-core/src/ui/mod.rs:SumberJam::boot_ms
 BACA:crates/ata-core/src/ui/mod.rs:SumberJam::sekarang_ms
 BACA:crates/ata-core/src/ui/mod.rs:SumberJam::tanggal_bisnis
 BACA:crates/ata-core/src/ui/navigasi.rs:apakah_barang_titipan
@@ -321,7 +329,6 @@ PINTU-FFI:fn:satuan_bawaan_ffi
 PINTU-FFI:fn:status_daftar_dari_teks_ffi
 PINTU-FFI:fn:susun_json_daftar_perangkat_ffi
 PINTU-FFI:fn:susun_json_kirim_perintah_ffi
-PINTU-FFI:fn:tanggal_bisnis_wib_ffi
 PINTU-FFI:fn:urai_balasan_daftar_ok_ffi
 PINTU-FFI:fn:urai_balasan_downlink_409_ffi
 PINTU-FFI:fn:urai_balasan_kirim_perintah_ffi
@@ -360,14 +367,11 @@ PINTU-FFI:method:FfiMesinKasir::terapkan_paket_unduh
 PINTU-FFI:method:FfiMesinKasir::tunggu_sinkron_selesai
 PINTU-FFI:method:FfiMesinKasir::tunggu_unduh_selesai
 PINTU-FFI:method:FfiMesinKasir::unsubscribe
-PINTU-FFI:method:FfiPembuatId::id_baru
 PINTU-FFI:method:FfiPengamatState::saat_berubah
 PINTU-FFI:method:FfiPengirimSinkron::kirim_perintah
 PINTU-FFI:method:FfiPengirimSinkron::tanya_status
 PINTU-FFI:method:FfiPengunduhSinkron::ambil_trust_anchor
 PINTU-FFI:method:FfiPengunduhSinkron::unduh_halaman
-PINTU-FFI:method:FfiSumberJam::sekarang_ms
-PINTU-FFI:method:FfiSumberJam::tanggal_bisnis
 
 # --- Seluruh alamat/route HTTP ata-server (AST syn) ---
 PINTU-SERVER:crates/ata-server/src/handler.rs:route:/healthz

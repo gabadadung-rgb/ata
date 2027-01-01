@@ -14,14 +14,15 @@ pub mod tampilan_thin_ui;
 pub mod url_uuid_hex;
 
 use ata_core::db::KunciDb;
+use ata_core::jam_sistem::{JamSistem, PembuatIdSistem};
 use ata_core::pendaftaran::{hash_kode_daftar, pesan_bukti_kunci};
 use ata_core::penjualan::StatusKeranjang;
 use ata_core::sesi::Peran;
 use ata_core::ui::{
     Action, AlertCode, AlertItem, AlertLevel, CartLineView, CartView, CashierView, HeldCartSummary,
-    LastCloseView, MesinKasir, PaymentView, PembuatId, PrintJobView, ReceiptLineView, Screen,
-    SearchItemView, SearchView, SessionView, StatusCetak, StatusSelisihKas, SumberJam, SyncView,
-    UiError, UiErrorCode, UserSummary, ViewState,
+    LastCloseView, MesinKasir, PaymentView, PrintJobView, ReceiptLineView, Screen, SearchItemView,
+    SearchView, SessionView, StatusCetak, StatusSelisihKas, SyncView, UiError, UiErrorCode,
+    UserSummary, ViewState,
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -35,47 +36,6 @@ mod uji_runtime;
 #[must_use]
 pub fn versi_core() -> String {
     ata_core::versi_core().to_owned()
-}
-
-/// Sumber waktu yang disediakan platform (misalnya Android) untuk `ata-core`.
-#[uniffi::export(with_foreign)]
-pub trait FfiSumberJam: Send + Sync {
-    /// Waktu saat ini dalam milidetik sejak epoch UTC.
-    fn sekarang_ms(&self) -> i64;
-    /// Tanggal bisnis lokal dalam format `YYYYMMDD`.
-    fn tanggal_bisnis(&self) -> u32;
-}
-
-/// Pembuat ID unik 16 byte (UUIDv7) yang disediakan platform.
-#[uniffi::export(with_foreign)]
-pub trait FfiPembuatId: Send + Sync {
-    /// Menghasilkan ID unik sepanjang 16 byte.
-    fn id_baru(&self) -> Vec<u8>;
-}
-
-struct AdaptorJam(Arc<dyn FfiSumberJam>);
-
-impl SumberJam for AdaptorJam {
-    fn sekarang_ms(&self) -> i64 {
-        self.0.sekarang_ms()
-    }
-
-    fn tanggal_bisnis(&self) -> u32 {
-        self.0.tanggal_bisnis()
-    }
-}
-
-struct AdaptorId(Arc<dyn FfiPembuatId>);
-
-impl PembuatId for AdaptorId {
-    fn id_baru(&self) -> [u8; 16] {
-        let bytes = self.0.id_baru();
-        let mut hasil = [0u8; 16];
-        if let Ok(arr) = <[u8; 16]>::try_from(bytes.as_slice()) {
-            hasil = arr;
-        }
-        hasil
-    }
 }
 
 /// Layar aplikasi kasir MVP yang diekspor ke platform.
@@ -533,8 +493,6 @@ impl FfiMesinKasir {
     pub fn buka(
         jalur_db: String,
         mut kunci_db: Vec<u8>,
-        jam: Arc<dyn FfiSumberJam>,
-        id_gen: Arc<dyn FfiPembuatId>,
         catalog_version: u64,
     ) -> Result<Arc<Self>, FfiUiError> {
         let mut kunci_array = match <[u8; 32]>::try_from(kunci_db.as_slice()) {
@@ -555,8 +513,8 @@ impl FfiMesinKasir {
         let mesin = MesinKasir::buka(
             Path::new(&jalur_db),
             &kunci,
-            Arc::new(AdaptorJam(jam)),
-            Arc::new(AdaptorId(id_gen)),
+            Arc::new(JamSistem),
+            Arc::new(PembuatIdSistem),
             catalog_version,
         )
         .map_err(peta_error)?;
@@ -1769,26 +1727,6 @@ mod tests {
         assert!(ed25519_sign(vec![1_u8; 31], b"x".to_vec()).is_err());
     }
 
-    struct JamFfi;
-    impl FfiSumberJam for JamFfi {
-        fn sekarang_ms(&self) -> i64 {
-            1_760_000_000_000
-        }
-        fn tanggal_bisnis(&self) -> u32 {
-            20_261_227
-        }
-    }
-
-    struct IdFfi(std::sync::atomic::AtomicU64);
-    impl FfiPembuatId for IdFfi {
-        fn id_baru(&self) -> Vec<u8> {
-            let n = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            let mut out = vec![0u8; 16];
-            out[8..].copy_from_slice(&n.to_be_bytes());
-            out
-        }
-    }
-
     struct PengamatFfiHitung(std::sync::atomic::AtomicUsize);
     impl FfiPengamatState for PengamatFfiHitung {
         fn saat_berubah(&self, _state: FfiViewState) {
@@ -1846,8 +1784,6 @@ mod tests {
         let mesin = match FfiMesinKasir::buka(
             db_path.to_string_lossy().into_owned(),
             vec![0x33u8; 32],
-            Arc::new(JamFfi),
-            Arc::new(IdFfi(std::sync::atomic::AtomicU64::new(1))),
             1,
         ) {
             Ok(m) => m,

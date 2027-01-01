@@ -1,47 +1,10 @@
 #![cfg(feature = "dev-seed")]
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use ata_ffi::{
-    FfiAction, FfiMesinKasir, FfiPembuatId, FfiScreen, FfiStatusKeranjang, FfiSumberJam,
-    FfiUiErrorCode,
-};
-
-struct JamTes {
-    ms: i64,
-    tanggal: u32,
-}
-
-impl FfiSumberJam for JamTes {
-    fn sekarang_ms(&self) -> i64 {
-        self.ms
-    }
-
-    fn tanggal_bisnis(&self) -> u32 {
-        self.tanggal
-    }
-}
-
-struct IdTes(Mutex<u128>);
-
-impl FfiPembuatId for IdTes {
-    fn id_baru(&self) -> Vec<u8> {
-        let Ok(mut g) = self.0.lock() else {
-            return vec![0u8; 16];
-        };
-        let val = *g;
-        *g = g.saturating_add(1);
-        val.to_be_bytes().to_vec()
-    }
-}
-
+use ata_ffi::{FfiAction, FfiMesinKasir, FfiScreen, FfiStatusKeranjang, FfiUiErrorCode};
 fn buka_dan_masuk(path: &std::path::Path, kunci: Vec<u8>) -> Result<Arc<FfiMesinKasir>, String> {
-    let jam = Arc::new(JamTes {
-        ms: 1_700_000_000_000,
-        tanggal: 20_261_225,
-    });
-    let id_gen = Arc::new(IdTes(Mutex::new(2_000)));
-    let mesin = FfiMesinKasir::buka(path.to_string_lossy().into_owned(), kunci, jam, id_gen, 1)
+    let mesin = FfiMesinKasir::buka(path.to_string_lossy().into_owned(), kunci, 1)
         .map_err(|e| e.to_string())?;
     mesin.isi_data_contoh_dev().map_err(|e| e.to_string())?;
     mesin.isi_data_contoh_dev().map_err(|e| e.to_string())?;

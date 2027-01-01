@@ -72,6 +72,10 @@ impl SumberJam for JamTerkontrol {
     fn tanggal_bisnis(&self) -> u32 {
         self.tanggal_bisnis
     }
+
+    fn boot_ms(&self) -> Result<i64, ata_core::jam_sistem::ErrorJam> {
+        Ok(self.sekarang_ms())
+    }
 }
 
 struct IdUuidV7;

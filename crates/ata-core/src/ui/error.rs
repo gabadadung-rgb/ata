@@ -165,6 +165,10 @@ pub(super) fn peta_error_sesi(err: ErrorSesi) -> UiError {
             UiError::dengan_detail(UiErrorCode::InvalidInput, d)
         }
         ErrorSesi::AlasanWajib => UiError::kode(UiErrorCode::InvalidInput),
+        ErrorSesi::JamMonotonikGagal => UiError::dengan_detail(
+            UiErrorCode::DeviceNotReady,
+            "jam_monotonik_gagal".to_owned(),
+        ),
         ErrorSesi::HashPinRusak(d)
         | ErrorSesi::PeranTidakDikenal(d)
         | ErrorSesi::DataPerangkatRusak(d) => UiError::dengan_detail(UiErrorCode::DbError, d),

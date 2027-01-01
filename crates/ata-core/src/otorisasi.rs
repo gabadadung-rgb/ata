@@ -194,6 +194,9 @@ pub fn terbitkan_tiket_tambah_barang(
     };
 
     let sekarang_ms = jam.sekarang_ms();
+    let boot_ms = jam
+        .boot_ms()
+        .map_err(|e| ErrorOtorisasi::Sesi(e.to_string()))?;
     let tx = db
         .conn_mut()
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -202,7 +205,7 @@ pub fn terbitkan_tiket_tambah_barang(
     // Periksa akun aktif dan peran Pemilik sebelum verifikasi PIN.
     let role = periksa_pemilik_aktif_tx(&tx, &pengguna.user_id)?;
 
-    let hasil_pin = verifikasi_login_tx(&tx, &pengguna.user_id, pin, sekarang_ms, false);
+    let hasil_pin = verifikasi_login_tx(&tx, &pengguna.user_id, pin, sekarang_ms, boot_ms, false);
     match hasil_pin {
         Ok(terverifikasi) => {
             if terverifikasi.role != Peran::Owner {
@@ -220,8 +223,8 @@ pub fn terbitkan_tiket_tambah_barang(
                 role,
                 state.tenant_id,
                 state.device_id,
-                sekarang_ms,
-                sekarang_ms.saturating_add(UMUR_TIKET_TAMBAH_BARANG_MS),
+                boot_ms,
+                boot_ms.saturating_add(UMUR_TIKET_TAMBAH_BARANG_MS),
             ))
         }
         Err(err) => {
@@ -241,19 +244,19 @@ pub fn terbitkan_tiket_tambah_barang(
 }
 
 /// Memeriksa ulang keabsahan `TiketAksi<TambahBarang>` di dalam transaksi tulis database:
-/// - Belum kedaluwarsa (dan jam perangkat tidak mundur sebelum waktu penerbitan).
+/// - Belum kedaluwarsa berbasis `CLOCK_BOOTTIME` (dan jam boot tidak mundur sebelum waktu terbit).
 /// - Tenant dan perangkat masih cocok dengan `device_state`.
 /// - Akun masih ada, aktif (`active != 0`), dan masih berperan `Peran::Owner`.
 pub(crate) fn verifikasi_tiket_tambah_barang_tx(
     tx: &Transaction<'_>,
     tiket: &TiketAksi<TambahBarang>,
     state: &StatePerangkat,
-    sekarang_ms: i64,
+    boot_ms: i64,
 ) -> Result<(), ErrorOtorisasi> {
-    if sekarang_ms < tiket.diterbitkan_pada_ms || sekarang_ms > tiket.berlaku_sampai_ms {
+    if boot_ms < tiket.diterbitkan_pada_ms || boot_ms > tiket.berlaku_sampai_ms {
         return Err(ErrorOtorisasi::TiketKedaluwarsa {
             berlaku_sampai_ms: tiket.berlaku_sampai_ms,
-            sekarang_ms,
+            sekarang_ms: boot_ms,
         });
     }
     if state.tenant_id != tiket.tenant_id || state.device_id != tiket.device_id {
@@ -301,6 +304,10 @@ mod tests {
 
         fn tanggal_bisnis(&self) -> u32 {
             tanggal_bisnis_wib_dari_ms(self.sekarang_ms())
+        }
+
+        fn boot_ms(&self) -> Result<i64, crate::jam_sistem::ErrorJam> {
+            Ok(self.sekarang_ms())
         }
     }
 
