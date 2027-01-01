@@ -5,6 +5,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertTrue
@@ -42,7 +43,7 @@ class LayarMasukDanBukaKasirTest {
         composeRule.onNodeWithTag("input_reg_name").performTextInput("Rina Uji")
         composeRule.onNodeWithTag("input_reg_email").performTextInput("rina@uji.test")
         composeRule.onNodeWithTag("input_reg_pin").performTextInput("482913")
-        composeRule.onNodeWithTag("btn_daftar_dan_masuk").performClick()
+        composeRule.onNodeWithTag("btn_daftar_dan_masuk").performScrollTo().performClick()
 
         // 3) Langsung masuk ke layar Buka Kasir dengan sapaan nama lengkap.
         composeRule.onNodeWithTag("teks_sapaan_kasir").assertIsDisplayed()

@@ -3,6 +3,7 @@ package id.ata.kasir.ui.masuk
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,14 +12,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -34,8 +38,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -45,6 +51,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import id.ata.kasir.ModeLatihanKonfig
+import id.ata.kasir.R
 import id.ata.kasir.TeksPesanAwam
 import id.ata.kasir.ui.komponen.FooterTerenkripsi
 import id.ata.kasir.ui.komponen.LatarIlustrasiUmkm
@@ -128,7 +135,8 @@ fun LayarMasuk(
             verticalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 24.dp, vertical = 24.dp),
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = 24.dp, vertical = 16.dp),
         ) {
             // Header: Mode Latihan (hanya DEBUG) + titik status koneksi nyata dari Rust
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -240,10 +248,12 @@ fun LayarMasuk(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                     }
-                                    Text(
-                                        text = if (dropdownTerbuka) "▲" else "▼",
-                                        fontSize = 11.sp,
-                                        color = AtaSlateHint,
+                                    Image(
+                                        painter = painterResource(id = R.drawable.ic_ata_chevron_down),
+                                        contentDescription = null,
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .rotate(if (dropdownTerbuka) 180f else 0f),
                                     )
                                 }
                             }
@@ -415,7 +425,6 @@ private fun AvatarAkun(
     nama: String?,
     terpilih: Boolean,
 ) {
-    val inisial = nama?.firstOrNull()?.uppercase() ?: "○"
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
@@ -423,13 +432,22 @@ private fun AvatarAkun(
             .clip(CircleShape)
             .background(if (terpilih) AtaSlateDark else AtaSurfaceSoft),
     ) {
-        Text(
-            text = inisial,
-            fontFamily = PlusJakartaSans,
-            fontWeight = FontWeight.Bold,
-            fontSize = 13.sp,
-            color = if (terpilih) Color.White else AtaSlateMuted,
-        )
+        if (nama == null) {
+            Image(
+                painter = painterResource(id = R.drawable.ic_ata_user),
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+        } else {
+            val inisial = nama.firstOrNull()?.uppercase() ?: "?"
+            Text(
+                text = inisial,
+                fontFamily = PlusJakartaSans,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                color = if (terpilih) Color.White else AtaSlateMuted,
+            )
+        }
     }
 }
 
@@ -538,16 +556,23 @@ private fun KeypadPin(
                     .weight(1f)
                     .testTag("pin_key_0"),
             )
-            TombolKeypad(
-                teks = "⌫",
-                aktif = aktif,
-                warnaTeks = AtaSlateDark,
-                onClick = onHapus,
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .weight(1f)
+                    .height(56.dp)
+                    .clip(CircleShape)
+                    .clickable(enabled = aktif, onClick = onHapus)
                     .semantics { contentDescription = "Hapus digit" }
                     .testTag("pin_key_hapus"),
-            )
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.ic_ata_backspace),
+                    contentDescription = null,
+                    alpha = if (aktif) 1f else 0.4f,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
         }
     }
 }

@@ -134,12 +134,19 @@ fun FooterTerenkripsi(
     modifier: Modifier = Modifier,
 ) {
     if (!dataTerenkripsi) return
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
         modifier = modifier
             .fillMaxWidth()
             .padding(top = 8.dp),
     ) {
+        Image(
+            painter = painterResource(id = R.drawable.ic_ata_lock),
+            contentDescription = null,
+            modifier = Modifier.size(14.dp),
+        )
+        Spacer(modifier = Modifier.width(6.dp))
         Text(
             text = "Data Terenkripsi",
             fontFamily = PlusJakartaSans,
