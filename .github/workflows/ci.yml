@@ -378,6 +378,73 @@ jobs:
           ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
         run: |
           set -euo pipefail
+          POLA_TERLARANG='isi_data_contoh_dev|isiDataContohDev|Siti \(Contoh\)|Budi \(Contoh\)|Sandbox aktif|Mode Latihan'
+
+          # Pemeriksaan bebas pipe/SIGPIPE: simpan keluaran strings ke berkas sementara,
+          # gagal bila berkas tidak ada, strings error, atau grep menemukan pola / error.
+          periksa_bebas_pola() {
+            local pola="$1"
+            shift
+            local jumlah=0
+            local tmp_str
+            tmp_str="$(mktemp)"
+            local tmp_hit="${tmp_str}.hit"
+            for f in "$@"; do
+              if [[ ! -f "$f" ]]; then
+                echo "GAGAL: berkas tidak ditemukan: $f" >&2
+                rm -f "$tmp_str" "$tmp_hit"
+                return 2
+              fi
+              if ! strings -a "$f" > "$tmp_str"; then
+                echo "GAGAL: perintah strings gagal pada: $f" >&2
+                rm -f "$tmp_str" "$tmp_hit"
+                return 2
+              fi
+              local rc=0
+              grep -E -n "$pola" "$tmp_str" > "$tmp_hit" || rc=$?
+              if [[ "$rc" -eq 0 ]]; then
+                echo "GAGAL: pola terlarang ditemukan di $f:" >&2
+                head -n 5 "$tmp_hit" >&2
+                rm -f "$tmp_str" "$tmp_hit"
+                return 1
+              elif [[ "$rc" -ne 1 ]]; then
+                echo "GAGAL: grep error (${rc}) pada $f" >&2
+                rm -f "$tmp_str" "$tmp_hit"
+                return 2
+              fi
+              jumlah=$((jumlah + 1))
+            done
+            rm -f "$tmp_str" "$tmp_hit"
+            if [[ "$jumlah" -eq 0 ]]; then
+              echo "GAGAL: tidak ada berkas yang diperiksa" >&2
+              return 2
+            fi
+            return 0
+          }
+
+          # Self-test anti-SIGPIPE: berkas besar (>10 MB) berisi "Mode Latihan" WAJIB GAGAL (rc=1).
+          TMP_UJI="$(mktemp -d)"
+          trap 'rm -rf "$TMP_UJI"' EXIT
+          python3 - "${TMP_UJI}/big.bin" <<'PY'
+          import sys
+          with open(sys.argv[1], "wb") as f:
+              f.write(b"Mode Latihan\n")
+              f.write(b"benign filler line for sigpipe proof 1234567890\n" * 220000)
+          PY
+          rc_big=0
+          periksa_bebas_pola "$POLA_TERLARANG" "${TMP_UJI}/big.bin" || rc_big=$?
+          if [[ "$rc_big" -ne 1 ]]; then
+            echo "GAGAL SELF-TEST: berkas besar berisi Mode Latihan seharusnya ditolak (rc=1, dapat ${rc_big})." >&2
+            exit 1
+          fi
+          rc_hilang=0
+          periksa_bebas_pola "$POLA_TERLARANG" "${TMP_UJI}/tidak_ada.bin" || rc_hilang=$?
+          if [[ "$rc_hilang" -ne 2 ]]; then
+            echo "GAGAL SELF-TEST: berkas tidak ada seharusnya ditolak (rc=2, dapat ${rc_hilang})." >&2
+            exit 1
+          fi
+          echo "OK: self-test anti-SIGPIPE dan berkas hilang lulus."
+
           if [[ -z "${ANDROID_NDK_HOME}" || ! -d "${ANDROID_NDK_HOME}" ]]; then
             ANDROID_NDK_HOME="$(find "${ANDROID_HOME}/ndk" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)"
             export ANDROID_NDK_HOME
@@ -385,10 +452,8 @@ jobs:
           rm -rf android/app/src/main/jniLibs android/app/build/generated/source/uniffi
           cargo ndk -t x86_64 -o android/app/src/main/jniLibs build --release -p ata-ffi
           SO_RILIS="android/app/src/main/jniLibs/x86_64/libata_ffi.so"
-          if strings "$SO_RILIS" | grep -E -q "isi_data_contoh_dev|Siti \(Contoh\)|Budi \(Contoh\)"; then
-            echo "GAGAL: libata_ffi.so rilis masih memuat fungsi/data contoh dev-seed!" >&2
-            exit 1
-          fi
+          periksa_bebas_pola "$POLA_TERLARANG" "$SO_RILIS"
+
           mkdir -p android/app/build/generated/source/uniffi/main/kotlin
           cargo run -p ata-ffi --features "cli" --bin uniffi-bindgen -- \
             generate \
@@ -401,13 +466,10 @@ jobs:
             echo "GAGAL: APK rilis tidak ditemukan: ${APK_RILIS}" >&2
             exit 1
           fi
-          TMP_RILIS="$(mktemp -d)"
-          trap 'rm -rf "$TMP_RILIS"' EXIT
-          unzip -q "$APK_RILIS" -d "$TMP_RILIS"
-          if strings "$TMP_RILIS"/classes*.dex "$TMP_RILIS"/lib/x86_64/libata_ffi.so | grep -E -q "isi_data_contoh_dev|isiDataContohDev|Siti \(Contoh\)|Budi \(Contoh\)|Sandbox aktif|Mode Latihan"; then
-            echo "GAGAL: APK rilis masih memuat jejak Mode Latihan atau data contoh!" >&2
-            exit 1
-          fi
+          unzip -q "$APK_RILIS" -d "${TMP_UJI}/apk"
+          periksa_bebas_pola "$POLA_TERLARANG" \
+            "${TMP_UJI}/apk"/classes*.dex \
+            "${TMP_UJI}/apk/lib/x86_64/libata_ffi.so"
           echo "OK: varian rilis bersih dari dev-seed, Mode Latihan, dan data contoh."
 
       - name: Bangun libata_ffi.so DEBUG (x86_64, dev-seed) dan binding UniFFI Kotlin
@@ -421,6 +483,19 @@ jobs:
           fi
           rm -rf android/app/src/main/jniLibs android/app/build/generated/source/uniffi
           cargo ndk -t x86_64 -o android/app/src/main/jniLibs build -p ata-ffi --features dev-seed
+
+          # Uji negatif tambahan: pemeriksa tanpa pipe WAJIB MERAH pada libata_ffi.so DEBUG.
+          TMP_DBG="$(mktemp)"
+          trap 'rm -f "$TMP_DBG" "${TMP_DBG}.hit"' EXIT
+          strings -a "android/app/src/main/jniLibs/x86_64/libata_ffi.so" > "$TMP_DBG"
+          rc_dbg=0
+          grep -E -n 'isi_data_contoh_dev|Siti \(Contoh\)|Budi \(Contoh\)' "$TMP_DBG" > "${TMP_DBG}.hit" || rc_dbg=$?
+          if [[ "$rc_dbg" -ne 0 ]]; then
+            echo "GAGAL SELF-TEST: pemeriksa tidak menangkap dev-seed pada build debug (rc=${rc_dbg})." >&2
+            exit 1
+          fi
+          echo "OK: self-test terhadap libata_ffi.so debug berhasil menangkap dev-seed."
+
           mkdir -p android/app/build/generated/source/uniffi/main/kotlin
           cargo run -p ata-ffi --features "cli dev-seed" --bin uniffi-bindgen -- \
             generate \
@@ -437,7 +512,24 @@ jobs:
           profile: pixel_6
           disable-animations: true
           working-directory: android
-          script: ./gradlew --no-daemon :app:connectedDebugAndroidTest
+          script: |
+            set -euo pipefail
+            mkdir -p build/screenshots
+            ./gradlew --no-daemon :app:connectedDebugAndroidTest
+            adb pull /sdcard/Android/data/id.ata.kasir/files/screenshots/. build/screenshots/
+            ls -la build/screenshots/
+            for nama in \
+              01_masuk_awal.png \
+              02_daftar_akun_terbuka.png \
+              03_keypad_pin.png \
+              04_pin_salah.png \
+              05_terkunci.png \
+              06_buka_kasir.png; do
+              if [[ ! -s "build/screenshots/${nama}" ]]; then
+                echo "GAGAL: screenshot tidak ditemukan atau kosong: ${nama}" >&2
+                exit 1
+              fi
+            done
 
       - name: Pastikan tes emulator benar-benar berjalan (gagal bila 0 tes)
         run: |
@@ -476,4 +568,12 @@ jobs:
               print("GAGAL: semua tes emulator dilewati!", file=sys.stderr)
               sys.exit(1)
           PY
+
+      - name: Unggah screenshot emulator (data contoh saja)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e9086f43607fa02 # v4
+        if: always()
+        with:
+          name: screenshot-emulator-masuk-buka-kasir
+          path: android/build/screenshots/*.png
+          if-no-files-found: error
 

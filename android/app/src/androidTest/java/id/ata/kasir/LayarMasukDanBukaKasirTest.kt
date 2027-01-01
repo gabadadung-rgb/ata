@@ -25,6 +25,7 @@ class LayarMasukDanBukaKasirTest {
         // Aktifkan Mode Latihan (khusus debug, DB terpisah).
         composeRule.onNodeWithTag("btn_mode_latihan").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("banner_mode_latihan").assertIsDisplayed()
+        simpanScreenshot("01_masuk_awal.png")
 
         // Pastikan tidak ada tautan/layar Daftar akun pada form Masuk.
         val adaBelumPunya = composeRule.onAllNodes(
@@ -49,16 +50,22 @@ class LayarMasukDanBukaKasirTest {
             androidx.compose.ui.test.hasText("cashier", substring = true, ignoreCase = true),
         ).fetchSemanticsNodes()
         assertTrue("Dropdown akun tidak boleh menampilkan label peran", adaRole.isEmpty())
+        simpanScreenshot("02_daftar_akun_terbuka.png")
 
-        // Pilih Budi untuk uji PIN salah (sisa percobaan dari Rust) dan kunci 5x.
+        // Pilih Budi untuk uji keypad, PIN salah (sisa percobaan dari Rust), dan kunci 5x.
         composeRule.onNodeWithText("Budi (Contoh)").performClick()
+        composeRule.waitForIdle()
+        simpanScreenshot("03_keypad_pin.png")
+
         ketikPin("000000")
         composeRule.onNodeWithText("Sisa percobaan", substring = true).assertIsDisplayed()
+        simpanScreenshot("04_pin_salah.png")
 
         repeat(4) {
             ketikPin("000000")
         }
         composeRule.onNodeWithText("terkunci", substring = true, ignoreCase = true).assertIsDisplayed()
+        simpanScreenshot("05_terkunci.png")
 
         // Ganti ke Siti dan masuk dengan PIN 6 digit benar (kirim otomatis).
         composeRule.onNodeWithTag("btn_ganti_akun").performClick()
@@ -70,11 +77,32 @@ class LayarMasukDanBukaKasirTest {
         composeRule.onNodeWithTag("teks_sapaan_kasir").assertIsDisplayed()
         composeRule.onNodeWithText("Rp 100.000").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("pratinjau_modal_rupiah").assertIsDisplayed()
+        simpanScreenshot("06_buka_kasir.png")
+
         composeRule.onNodeWithTag("btn_buka_shift").performClick()
 
         // Setelah Buka Shift berhasil, status shift terbuka tampil.
         composeRule.onNodeWithTag("layar_shift_terbuka").assertIsDisplayed()
         composeRule.onNodeWithTag("btn_keluar_shift_terbuka").performClick()
+    }
+
+    private fun simpanScreenshot(namaBerkas: String) {
+        composeRule.waitForIdle()
+        val instr = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+        val dir = java.io.File(instr.targetContext.getExternalFilesDir("screenshots"), "")
+        if (!dir.exists()) {
+            dir.mkdirs()
+        }
+        val bitmap = instr.uiAutomation.takeScreenshot()
+            ?: throw AssertionError("Gagal mengambil screenshot emulator: $namaBerkas")
+        val target = java.io.File(dir, namaBerkas)
+        java.io.FileOutputStream(target).use { out ->
+            val ok = bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+            if (!ok) {
+                throw AssertionError("Gagal menyimpan PNG screenshot: $namaBerkas")
+            }
+        }
+        bitmap.recycle()
     }
 
     private fun ketikPin(pin: String) {
