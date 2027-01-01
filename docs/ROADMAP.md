@@ -159,6 +159,10 @@ Seluruh `RFC-0019` s/d `RFC-0024` sudah **Disetujui**. Khusus `RFC-0019` s/d `RF
   - **Cek:** total nilai modal asal = total nilai modal hasil + nilai susut (tanpa selisih pembulatan); susut di atas batas ditolak tanpa persetujuan pemilik; mutasi *append-only* di server dan kartu stok.
   - **Ketergantungan:** `4C.1`, `4E.1`.
   - **Status RFC/ADR:** `RFC-0019`, `RFC-0020`, `RFC-0021` **Disetujui**.
+- [ ] **4C.4 Arsipkan / Aktifkan Lagi barang lokal offline dari HP.** Memungkinkan Owner menonaktifkan/mengaktifkan kembali barang dari katalog tanpa menghapus riwayat transaksi. Dikerjakan sesudah alur `Barang -> Jual -> Bayar Tunai -> Tutup Kasir` jalan.
+- [ ] **4C.5 Paket Sembako (impor cepat katalog bawaan).** Menambah paket barang sembako tanpa data contoh hardcoded di build rilis (mekanisme & ADR dirinci sebelum dikerjakan). Dikerjakan sesudah alur `Barang -> Jual -> Bayar Tunai -> Tutup Kasir` jalan.
+- [ ] **4C.6 Impor & Ekspor CSV lokal di HP.** Impor katalog dan ekspor Inventori/Log Audit/Riwayat Transaksi (wajib diproses di `ata-core`, **tanpa `harga_beli`/HPP**). Dikerjakan sesudah alur `Barang -> Jual -> Bayar Tunai -> Tutup Kasir` jalan.
+- [ ] **4C.7 Input Suara offline untuk tambah barang.** Wajib bekerja **offline**; **ajukan ADR library offline dulu dan tunggu persetujuan pemilik** sebelum menambah library. Dikerjakan sesudah alur `Barang -> Jual -> Bayar Tunai -> Tutup Kasir` jalan.
 
 ## Fase 4D: Transaksi Harian, Retur, dan Struk Kertas
 - [ ] **4D.1 Pelanggan, saldo awal piutang, dan kasbon (FIFO, jatuh tempo, tahanan menunggak).** Data pelanggan (minim data pribadi di perintah), `CUSTOMER_CREATE = 24` offline, `RECEIVABLE_OPENING = 18`, `RECEIVABLE_PAYMENT = 19` (FIFO), batas utang (ubah batas online saja), **jatuh tempo per pelanggan** (`tidak ada`, `rutin`, atau `diisi tiap ngutang`), dan **tahanan kasbon baru saat ada tunggakan sampai PIN pemilik** (**PIN supervisor tidak bisa membuka tahanan kasbon menunggak**). **Server jadi wasit saat online**; bila offline (tanpa jatah offline di MVP), kasbon **wajib PIN pemilik** *(atau PIN supervisor berbatas nominal untuk kasbon tidak menunggak yang diatur pemilik, bawaan `Rp 0`, lihat `RFC-0023` bagian 2.3 dan `ADR-0039`)* dengan peringatan data mungkin belum terbaru, dan bentrok ditandai di server.
@@ -181,6 +185,7 @@ Seluruh `RFC-0019` s/d `RFC-0024` sudah **Disetujui**. Khusus `RFC-0019` s/d `RF
   - **Cek:** perilaku cetak mengikuti pengaturan (`otomatis`/`tanya`/`bila diminta`); cetak struk penjualan, retur, dan cetak ulang berhasil di **minimal 1 printer termal 58 mm Bluetooth asli**; printer mati/kertas habis tidak menggagalkan transaksi bayar.
   - **Ketergantungan:** `4D.2` (diuji juga untuk struk retur `4D.4`).
   - **Status RFC/ADR:** Usulan baru arah pemilik (menggantikan batas luar lingkup di `ADR-0012`; library printer wajib disetujui lewat ADR sebelum ditambahkan).
+- [ ] **4D.6 Barang Cepat (non-katalog) & Catat Permintaan Barang dari Kasir ke Pemilik.** Penjualan cepat non-katalog di keranjang dan pencatatan permintaan barang yang belum terdaftar agar muncul di layar Pemilik. Dikerjakan sesudah alur `Barang -> Jual -> Bayar Tunai -> Tutup Kasir` jalan.
 
 ## Fase 4E: Stok dan Pembelian
 - [ ] **4E.1 Terima barang (`STOCK_RECEIVE = 12`), tempo (`SUPPLIER_SETTLE = 13`), bonus `Rp 0`, kedaluwarsa, dan `harga_beli` terenkripsi.** Status `lunas_laci`, `lunas_kas_toko`, dan `tempo` (`Tandai Lunas` satu kali); input harga per satuan atau total baris; peringatan bila harga beli naik mendekati harga jual; catat **tanggal kedaluwarsa** saat barang masuk untuk barang tertentu + pengingat (**bawaan 30 hari, bisa diubah per barang**); boleh offline terenkripsi.
@@ -198,6 +203,7 @@ Seluruh `RFC-0019` s/d `RFC-0024` sudah **Disetujui**. Khusus `RFC-0019` s/d `RF
   - **Cek:** penjualan saat stok 0/minus tetap jalan dengan peringatan visual; hitungan opname karyawan tidak menampilkan angka sistem dan belum mengubah stok sampai pemilik menyetujui; tanggal buku mengikuti tanggal hitung (`ADR-0038` jika periode tertutup); kartu stok mencatat pelaku, waktu, dan alasan; daftar belanja menampilkan barang di bawah stok minimum.
   - **Ketergantungan:** `4E.1`.
   - **Status RFC/ADR:** `RFC-0019`, `RFC-0021`, `RFC-0023` **Disetujui**.
+- [ ] **4E.4 Scan Nota Distributor offline.** Foto nota kulakan untuk mencocokkan stok dan memperbarui harga beli *write-only* (tanpa menampilkan ulang HPP lama). Wajib bekerja **offline**; **ajukan ADR library OCR offline dulu dan tunggu persetujuan pemilik** sebelum menambah library. Dikerjakan sesudah alur `Barang -> Jual -> Bayar Tunai -> Tutup Kasir` jalan.
 
 ## Fase 4F: Kas dan Karyawan
 - [ ] **4F.1 Arus kas laci lengkap, karyawan, dan kasbon karyawan.** Perluasan `CashMoveCategory` (`8–13` sesuai `RFC-0021`): modal awal laci, beban operasional, gaji harian/uang makan, kasbon karyawan, pengembalian kasbon karyawan, non-operasional/sosial, *prive* uang, pindah kas laci, dan suntik modal. Dukung juga pembayaran dari `Kas Toko / Bank`.
@@ -301,3 +307,4 @@ Seluruh `RFC-0019` s/d `RFC-0024` sudah **Disetujui**. Khusus `RFC-0019` s/d `RF
 6. **Platform lain:** Windows/Linux, lalu iOS/macOS (butuh Mac).
 7. **Perluasan:** banyak sel, arsip Parquet, pemantauan, uji beban skala penuh.
 8. **Analitik dan AI:** setelah ada minimal 3 bulan data.
+

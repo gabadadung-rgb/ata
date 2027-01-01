@@ -18,8 +18,8 @@ use crate::penjualan::{
 };
 use crate::perintah::PANJANG_ID;
 use crate::sesi::{
-    InputBukaKasir, InputKasGerak, InputTutupKasir, buka_kasir, catat_kas, login_pin_dengan_boot,
-    tutup_kasir,
+    InputBukaKasir, InputKasGerak, InputTutupKasir, Peran, buka_kasir, catat_kas,
+    login_pin_dengan_boot, tutup_kasir,
 };
 use crate::uang::SKALA_MILLI;
 
@@ -494,6 +494,16 @@ pub(super) fn validasi_navigasi(dalam: &KonteksDalam, tujuan: Screen) -> Result<
     let _ = wajib_login(dalam)?;
     match tujuan {
         Screen::Masuk | Screen::StatusSinkron | Screen::BukaKasir => Ok(()),
+        Screen::Barang => {
+            let kasir = dalam
+                .cashier
+                .as_ref()
+                .ok_or_else(|| UiError::kode(UiErrorCode::Unauthorized))?;
+            if kasir.role != Peran::Owner || kasir.hanya_tutup_shift {
+                return Err(UiError::kode(UiErrorCode::Unauthorized));
+            }
+            Ok(())
+        }
         Screen::Jual | Screen::TutupKasir => {
             if !ada_sesi_terbuka_conn(dalam.db.conn())? {
                 return Err(UiError::kode(UiErrorCode::NoOpenSession));

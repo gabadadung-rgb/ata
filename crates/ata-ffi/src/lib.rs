@@ -47,6 +47,7 @@ pub enum FfiScreen {
     Bayar,
     TutupKasir,
     StatusSinkron,
+    Barang,
 }
 
 /// Peran baku pengguna.
@@ -341,6 +342,7 @@ pub struct FfiCashierView {
     pub role: FfiPeran,
     pub hanya_tutup_shift: bool,
     pub boleh_kembali_ke_jual: bool,
+    pub boleh_kelola_barang: bool,
 }
 
 /// Informasi sesi kasir yang sedang terbuka.
@@ -690,6 +692,14 @@ impl FfiMesinKasir {
             .map(peta_view_state)
             .map_err(peta_error)
     }
+
+    /// Memasang pasangan kunci uji sementara khusus DB `daftar-lokal`.
+    /// Tidak ada pada build rilis dan tidak pernah menimpa trust-anchor yang sudah ada.
+    pub fn pasang_kunci_uji_daftar_lokal(&self) -> Result<(), FfiUiError> {
+        self.mesin
+            .pasang_kunci_uji_daftar_lokal()
+            .map_err(peta_error)
+    }
 }
 
 /// Menimpa buffer sementara dengan nol memakai `zeroize` (`BUG-0045`).
@@ -855,6 +865,7 @@ const fn peta_screen(s: Screen) -> FfiScreen {
         Screen::Bayar => FfiScreen::Bayar,
         Screen::TutupKasir => FfiScreen::TutupKasir,
         Screen::StatusSinkron => FfiScreen::StatusSinkron,
+        Screen::Barang => FfiScreen::Barang,
     }
 }
 
@@ -866,6 +877,7 @@ const fn peta_screen_ke_core(s: FfiScreen) -> Screen {
         FfiScreen::Bayar => Screen::Bayar,
         FfiScreen::TutupKasir => Screen::TutupKasir,
         FfiScreen::StatusSinkron => Screen::StatusSinkron,
+        FfiScreen::Barang => Screen::Barang,
     }
 }
 
@@ -896,6 +908,7 @@ fn peta_cashier(c: CashierView) -> FfiCashierView {
         role: peta_peran(c.role),
         hanya_tutup_shift: c.hanya_tutup_shift,
         boleh_kembali_ke_jual: c.boleh_kembali_ke_jual,
+        boleh_kelola_barang: c.boleh_kelola_barang,
     }
 }
 

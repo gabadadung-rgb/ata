@@ -63,6 +63,10 @@ const DAFTAR_MIGRASI: &[(u32, &str)] = &[
         13,
         include_str!("../migrations/0013_jangkar_jam_keamanan.sql"),
     ),
+    (
+        14,
+        include_str!("../migrations/0014_harga_beli_amplop_write_only.sql"),
+    ),
 ];
 
 /// Kunci enkripsi mentah 32 byte (256-bit) untuk SQLCipher.

@@ -106,6 +106,7 @@ mod tests {
             (Screen::Bayar, false),
             (Screen::TutupKasir, false),
             (Screen::StatusSinkron, false),
+            (Screen::Barang, false),
         ];
         for (layar, boleh_saat_flag_true) in semua_layar {
             assert_eq!(

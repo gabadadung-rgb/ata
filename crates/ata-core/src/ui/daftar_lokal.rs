@@ -110,6 +110,96 @@ fn pastikan_tabel_profil(conn: &rusqlite::Connection) -> Result<(), UiError> {
     .map_err(peta_error_sqlite)
 }
 
+/// Membuat pasangan kunci publik uji sementara saat jalan khusus DB `daftar-lokal`.
+///
+/// - Jika `server_enc_verify_key` sudah ada, fungsi langsung kembali `Ok(())` dan
+///   **tidak pernah menimpa trust-anchor yang sudah ada**.
+/// - Kunci privat Ed25519 dan kunci privat enkripsi tidak pernah ditulis ke repo,
+///   database, log, maupun APK; keduanya langsung dibuang saat fungsi selesai.
+#[cfg(feature = "daftar-lokal")]
+fn pasang_kunci_uji_daftar_lokal_internal(
+    db: &mut crate::db::Database,
+    id_gen: &dyn super::PembuatId,
+    sekarang_ms: i64,
+) -> Result<(), UiError> {
+    use aws_lc_rs::rand::{SecureRandom, SystemRandom};
+    use ed25519_dalek::{Signer, SigningKey};
+
+    use crate::enkripsi_offline::{ALG_SUITE_X25519_MLKEM768_AES256GCM, KunciPrivatServer};
+    use crate::enkripsi_sesi_dan_rotasi::KunciPublikServerBertanda;
+    use crate::kunci_server_lokal::{
+        TabelKunciPublik, muat_trust_anchor, simpan_trust_anchor, terapkan_server_enc_key_tx,
+    };
+    use crate::sinkron_turun::proto::{ChangeOperation, ServerEncKeyChange};
+
+    // Jangan pernah menimpa trust-anchor yang sudah terpasang.
+    if muat_trust_anchor(db.conn())
+        .map_err(|e| UiError::dengan_detail(UiErrorCode::DeviceNotReady, e.to_string()))?
+        .is_some()
+    {
+        return Ok(());
+    }
+
+    let tenant_vec: Vec<u8> = db
+        .conn()
+        .query_row(
+            "SELECT tenant_id FROM device_state WHERE one = 1",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(peta_error_sqlite)?;
+    let tenant_id: [u8; super::PANJANG_ID] = tenant_vec
+        .try_into()
+        .map_err(|_| UiError::kode(UiErrorCode::DeviceNotReady))?;
+
+    let enc_key_id = id_gen
+        .id_baru()
+        .map_err(|e| UiError::dengan_detail(UiErrorCode::DeviceNotReady, e.to_string()))?;
+
+    let rng = SystemRandom::new();
+    let mut seed_ed = [0u8; 32];
+    rng.fill(&mut seed_ed)
+        .map_err(|_| UiError::kode(UiErrorCode::DeviceNotReady))?;
+    let signing_key = SigningKey::from_bytes(&seed_ed);
+    let verify_key_bytes = signing_key.verifying_key().to_bytes();
+
+    let (kunci_pub, kunci_priv) = KunciPrivatServer::buat_pasangan(enc_key_id)
+        .map_err(|e| UiError::dengan_detail(UiErrorCode::DeviceNotReady, e.to_string()))?;
+    drop(kunci_priv);
+
+    let alg_suite = ALG_SUITE_X25519_MLKEM768_AES256GCM;
+    let payload_sig =
+        KunciPublikServerBertanda::payload_tanda_tangan(&tenant_id, alg_suite, &kunci_pub);
+    let sig_bytes = signing_key.sign(&payload_sig).to_bytes();
+    drop(signing_key);
+
+    let perubahan = ServerEncKeyChange {
+        enc_key_id: enc_key_id.to_vec(),
+        alg_suite,
+        x25519_pub: kunci_pub.x25519_pub.to_vec(),
+        mlkem768_pub: kunci_pub.mlkem768_pub,
+        signature_ed25519: sig_bytes.to_vec(),
+    };
+
+    let tx = db
+        .conn_mut()
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(peta_error_sqlite)?;
+    simpan_trust_anchor(&tx, &tenant_id, &verify_key_bytes, sekarang_ms.max(0))
+        .map_err(|e| UiError::dengan_detail(UiErrorCode::DeviceNotReady, e.to_string()))?;
+    terapkan_server_enc_key_tx(
+        &tx,
+        ChangeOperation::ChangeOpUpsert,
+        &perubahan,
+        &tenant_id,
+        TabelKunciPublik::Aktif,
+    )
+    .map_err(|e| UiError::dengan_detail(UiErrorCode::DeviceNotReady, e.to_string()))?;
+    tx.commit().map_err(peta_error_sqlite)?;
+
+    Ok(())
+}
+
 impl MesinKasir {
     /// Mendaftarkan akun pemilik toko baru secara lokal (sementara tanpa server),
     /// menyimpan nama toko dan email pada tabel khusus `daftar_lokal_profil`,
@@ -202,6 +292,15 @@ impl MesinKasir {
 
         tx.commit().map_err(peta_error_sqlite)?;
 
+        // Pasang pasangan kunci uji sementara di memori untuk DB daftar-lokal saja.
+        // Tidak pernah menimpa trust-anchor yang sudah ada; kunci privat langsung dibuang.
+        let sekarang_ms = super::baca_wall_ms(self.inti.jam.as_ref())?;
+        pasang_kunci_uji_daftar_lokal_internal(
+            &mut dalam.db,
+            self.inti.id_gen.as_ref(),
+            sekarang_ms,
+        )?;
+
         dalam.cashier = Some(PenggunaAktif {
             user_id,
             name: nama,
@@ -214,6 +313,23 @@ impl MesinKasir {
         dalam.screen = Screen::BukaKasir;
 
         susun_view_state(&dalam, self.inti.jam.as_ref())
+    }
+
+    /// Memasang kunci publik + trust-anchor uji yang dibuat saat jalan khusus DB `daftar-lokal`.
+    /// Tidak pernah menimpa trust-anchor yang sudah ada; kunci privat langsung dibuang dari memori.
+    #[cfg(feature = "daftar-lokal")]
+    pub fn pasang_kunci_uji_daftar_lokal(&self) -> Result<(), UiError> {
+        let sekarang_ms = super::baca_wall_ms(self.inti.jam.as_ref())?;
+        let mut dalam = self
+            .inti
+            .dalam
+            .lock()
+            .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
+        pasang_kunci_uji_daftar_lokal_internal(
+            &mut dalam.db,
+            self.inti.id_gen.as_ref(),
+            sekarang_ms,
+        )
     }
 
     /// Membaca profil toko dan email dari tabel khusus `daftar_lokal_profil`.

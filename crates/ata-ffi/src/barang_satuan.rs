@@ -228,6 +228,102 @@ impl FfiMesinKasir {
         Ok(hasil.product_id.to_vec())
     }
 
+    /// Menyimpan barang baru beserta amplop `harga_beli` *write-only* (tanpa fungsi baca balik).
+    ///
+    /// Bila `harga_beli_rp` diisi (`Some`), kunci publik enkripsi server terverifikasi wajib
+    /// sudah tersedia; jika tidak ada, seluruh transaksi ditolak.
+    pub fn simpan_barang_baru_dengan_harga_beli_wo(
+        &self,
+        input: FfiBarangBaruInput,
+        harga_beli_rp: Option<i64>,
+        pin: String,
+    ) -> Result<Vec<u8>, FfiUiError> {
+        let command_id = ke_id_16(&input.command_id, "command_id")?;
+        let _ = ke_id_16(&input.product_id, "product_id")?;
+
+        let req = InputSimpanBarangBaru {
+            command_id,
+            catalog_version: input.catalog_version,
+            body: ProductCreateBody {
+                product_id: input.product_id,
+                sku: input.sku,
+                name: input.name,
+                active: true,
+                barcodes: input.barcodes,
+                ownership_kind: input.ownership_kind,
+                primary_location: input.primary_location,
+                backup_location: input.backup_location,
+                track_expiry: input.track_expiry,
+                expiry_alert_days: input.expiry_alert_days,
+                max_shrink_bps: input.max_shrink_bps,
+                min_stock_milli: input.min_stock_milli,
+                units: input
+                    .units
+                    .into_iter()
+                    .map(|u| ProductUnitDraft {
+                        unit_id: u.unit_id,
+                        unit_name: u.unit_name,
+                        conversion_milli: u.conversion_milli,
+                        barcode: u.barcode,
+                        sell_price_rp: u.sell_price_rp,
+                        is_base: u.is_base,
+                        active: u.active,
+                        allow_fraction: u.allow_fraction,
+                    })
+                    .collect(),
+            },
+        };
+
+        let pengguna = self.mesin.pengguna_login().map_err(peta_error)?;
+        let jam = self.mesin.jam();
+        let hasil = self
+            .mesin
+            .dengan_db(|db| {
+                let tiket = match ata_core::otorisasi::terbitkan_tiket_tambah_barang(
+                    db,
+                    pengguna.as_ref(),
+                    &pin,
+                    jam.as_ref(),
+                ) {
+                    Ok(t) => t,
+                    Err(e) => {
+                        return Ok(Err(peta_error(peta_error_buat_barang(
+                            ata_core::buat_barang::ErrorBuatBarang::Otorisasi(e),
+                        ))));
+                    }
+                };
+                Ok(ata_core::harga_beli_wo::simpan_barang_dengan_harga_beli_wo(
+                    db,
+                    tiket,
+                    jam.as_ref(),
+                    &req,
+                    harga_beli_rp,
+                )
+                .map_err(|e| match e {
+                    ata_core::harga_beli_wo::ErrorHargaBeliWo::BuatBarang(b) => {
+                        peta_error(peta_error_buat_barang(b))
+                    }
+                    ata_core::harga_beli_wo::ErrorHargaBeliWo::Otorisasi(o) => {
+                        peta_error(peta_error_buat_barang(
+                            ata_core::buat_barang::ErrorBuatBarang::Otorisasi(o),
+                        ))
+                    }
+                    ata_core::harga_beli_wo::ErrorHargaBeliWo::NominalTidakValid => {
+                        FfiUiError::dari(FfiUiErrorCode::InvalidInput, Some(e.to_string()))
+                    }
+                    ata_core::harga_beli_wo::ErrorHargaBeliWo::KunciServerBelumAda => {
+                        FfiUiError::dari(FfiUiErrorCode::DeviceNotReady, Some(e.to_string()))
+                    }
+                    ata_core::harga_beli_wo::ErrorHargaBeliWo::EnkripsiGagal(_)
+                    | ata_core::harga_beli_wo::ErrorHargaBeliWo::Database(_) => {
+                        FfiUiError::dari(FfiUiErrorCode::DbError, Some(e.to_string()))
+                    }
+                }))
+            })
+            .map_err(peta_error)??;
+        Ok(hasil.product_id.to_vec())
+    }
+
     /// Membaca daftar seluruh barang beserta satuannya dari database lokal.
     pub fn daftar_barang_dengan_satuan(
         &self,
