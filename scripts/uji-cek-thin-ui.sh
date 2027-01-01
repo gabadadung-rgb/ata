@@ -217,6 +217,64 @@ for jalur_luar in "server/A.kt" "crates/ata-core/src/B.kts" "docs/C.KT"; do
   echo "  [OK] jebakan kt_luar_android (DAFTAR-IZIN-LOKASI-KT) tertangkap di ${jalur_luar}"
 done
 
+# 7b) Uji source set test palsu (src/test atau src/androidTest di dalam src/main) wajib tetap dipindai.
+wajib_gagal_akar "src_test_palsu_1" "THIN-UI-01" \
+  "android/app/src/main/java/id/ata/kasir/src/test/Buruk.kt" \
+  'val x = a * b'
+wajib_gagal_akar "src_test_palsu_2" "THIN-UI-01" \
+  "android/app/src/main/java/src/androidTest/Buruk2.kt" \
+  'val x = a * b'
+
+# 7c) Uji lexer Kotlin: */ kode, * hargaSatuan, /* dan */ di dalam string, ${}, komentar bersarang, tak tertutup.
+wajib_gagal_akar "tutup_komentar_dan_kode" "THIN-UI-01" \
+  "android/app/src/main/java/id/ata/kasir/TutupKode.kt" \
+  '*/ val x = a * b'
+wajib_gagal_akar "lanjutan_kali_harga" "THIN-UI-01" \
+  "android/app/src/main/java/id/ata/kasir/KaliHarga.kt" \
+  $'val total = subtotal\n* hargaSatuan'
+wajib_gagal_akar "komentar_dalam_string" "THIN-UI-01" \
+  "android/app/src/main/java/id/ata/kasir/StringKomentar.kt" \
+  $'val buka = "/*"\nval x = a * b\nval tutup = "*/"'
+wajib_gagal_akar "template_string_kode" "THIN-UI-01" \
+  "android/app/src/main/java/id/ata/kasir/Template.kt" \
+  'val s = "${a * b}"'
+wajib_gagal_akar "raw_string_template_kode" "THIN-UI-01" \
+  "android/app/src/main/java/id/ata/kasir/RawTemplate.kt" \
+  'val r = """${/* ok */ harga + 1}"""'
+wajib_gagal_akar "komentar_bersarang" "THIN-UI-01" \
+  "android/app/src/main/java/id/ata/kasir/Bersarang.kt" \
+  '/* luar /* dalam */ tetap */ val x = a * b'
+wajib_gagal_akar "komentar_tak_tertutup" "THIN-UI-PARSE" \
+  "android/app/src/main/java/id/ata/kasir/TakTutupKomentar.kt" \
+  '/* komentar tidak ditutup'
+wajib_gagal_akar "string_tak_tertutup" "THIN-UI-PARSE" \
+  "android/app/src/main/java/id/ata/kasir/TakTutupString.kt" \
+  'val s = "tidak ditutup'
+wajib_gagal_akar "raw_string_tak_tertutup" "THIN-UI-PARSE" \
+  "android/app/src/main/java/id/ata/kasir/TakTutupRaw.kt" \
+  'val s = """tidak ditutup'
+
+# 7d) Uji positif: KDoc berisi contoh hitungan wajib tetap lolos.
+AKAR_KDOC="${TMP_DIR}/akar_kdoc_ok"
+mkdir -p "${AKAR_KDOC}/scripts" "${AKAR_KDOC}/android/app/src/main/java/id/ata/kasir"
+: > "${AKAR_KDOC}/scripts/thin-ui-utang.txt"
+cat > "${AKAR_KDOC}/android/app/src/main/java/id/ata/kasir/KdocBersih.kt" << 'EOF'
+/**
+ * Contoh dokumentasi:
+ * val total = harga * jumlah
+ * * hargaSatuan
+ * val tgl = LocalDate.now()
+ * /* komentar bersarang aman */
+ */
+fun tampilAman(namaBarang: String, tanda: Char = '/') {
+    val info = "Gula pasir ${namaBarang} /* bukan komentar */"
+    println(info)
+    println(tanda)
+}
+EOF
+"$PENJAGA" "$AKAR_KDOC" "${AKAR_KDOC}/scripts/thin-ui-utang.txt" > /dev/null
+echo "  [OK] uji positif KDoc berisi contoh hitungan lolos"
+
 # 8) Uji terhadap kode Kotlin repo asli bila direktori android/ sudah ada.
 if [[ -d "${ROOT}/android" ]]; then
   "$PENJAGA" > /dev/null

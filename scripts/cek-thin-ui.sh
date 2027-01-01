@@ -2,9 +2,13 @@
 # Penjaga ketat arsitektur "Rust Core, Thin UI" untuk kode Kotlin Android.
 # Prinsip tolak secara bawaan (fail-closed):
 # - Memindai SELURUH berkas *.kt (tanpa peduli huruf besar/kecil) di bawah android/.
-# - Kecualikan HANYA: */src/test/, */src/androidTest/, dan folder hasil build yang TIDAK dilacak git.
-#   Berkas yang dilacak git tetap dipindai walau berada di folder bernama build.
+# - Pengecualian test HANYA untuk source set asli: segmen "src" PERTAMA pada jalur
+#   harus diikuti tepat oleh "test" atau "androidTest". Folder src/test di dalam
+#   src/main tetap dipindai.
+# - Folder hasil build hanya dikecualikan bila berkas TIDAK dilacak git.
 # - Symlink di bawah direktori pindai (android/) = GAGAL.
+# - Penghapusan komentar memakai lexer Kotlin (string "...", """...""", ${}, literal char,
+#   komentar // dan /* ... */ bersarang). Komentar/string tak tertutup = GAGAL.
 # - Pengecualian KlienSinkronHttps.kt dan pencocokan thin-ui-utang.txt memakai jalur relatif lengkap.
 # - Tidak ada variabel lingkungan yang dapat mengalihkan direktori pindai saat dipanggil tanpa argumen.
 #
@@ -63,12 +67,30 @@ if git -C "$TARGET_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   done < <(git -C "$TARGET_ROOT" ls-files -z)
 fi
 
+# Cek source set test asli: segmen "src" PERTAMA wajib diikuti "test" atau "androidTest".
+adalah_source_set_test() {
+  local rel="$1"
+  local bagian=()
+  IFS='/' read -r -a bagian <<< "$rel"
+  local i
+  for ((i = 0; i < ${#bagian[@]}; i++)); do
+    if [[ "${bagian[$i]}" == "src" ]]; then
+      local next="${bagian[$((i + 1))]:-}"
+      if [[ "$next" == "test" || "$next" == "androidTest" ]]; then
+        return 0
+      fi
+      return 1
+    fi
+  done
+  return 1
+}
+
 # 3) Kumpulkan seluruh *.kt (case-insensitive) dengan pengecualian eksplisit saja.
 berkas_list=()
 while IFS= read -r -d '' f; do
   rel="${f#"${TARGET_ROOT}/"}"
   if [[ "$MODE_ANDROID" -eq 1 ]]; then
-    if [[ "/$rel" == */src/test/* || "/$rel" == */src/androidTest/* ]]; then
+    if adalah_source_set_test "$rel"; then
       continue
     fi
     if [[ "/$rel" == */build/* && -z "${DILACAK_GIT[$rel]:-}" ]]; then
@@ -77,6 +99,185 @@ while IFS= read -r -d '' f; do
   fi
   berkas_list+=("$f")
 done < <(find "$SCAN_DIR" -type f -iname "*.kt" -print0 | sort -z)
+
+# 4) Pra-proses setiap berkas dengan lexer Kotlin untuk menghapus komentar secara akurat
+# sambil mempertahankan nomor baris. Komentar atau string tidak tertutup = GAGAL.
+CACHE_BERSIH="$(mktemp -d)"
+trap 'rm -rf "$CACHE_BERSIH"' EXIT
+
+declare -A BERKAS_BERSIH=()
+hapus_komentar_kotlin() {
+  local src="$1"
+  local dst="$2"
+  python3 - "$src" "$dst" << 'PY'
+import sys
+
+class ParseError(Exception):
+    pass
+
+src_path, dst_path = sys.argv[1], sys.argv[2]
+with open(src_path, "r", encoding="utf-8") as fh:
+    text = fh.read()
+
+n = len(text)
+i = 0
+out = []
+
+def emit_space_keep_nl(ch):
+    out.append("\n" if ch == "\n" else " ")
+
+def scan_block_comment():
+    global i
+    # posisi awal berada di '/*'
+    out.append("  ")
+    i += 2
+    depth = 1
+    while i < n and depth > 0:
+        if text[i] == "/" and i + 1 < n and text[i + 1] == "*":
+            out.append("  ")
+            i += 2
+            depth += 1
+        elif text[i] == "*" and i + 1 < n and text[i + 1] == "/":
+            out.append("  ")
+            i += 2
+            depth -= 1
+        else:
+            emit_space_keep_nl(text[i])
+            i += 1
+    if depth != 0:
+        raise ParseError("komentar blok /* tidak tertutup")
+
+def scan_raw_string():
+    global i
+    out.append('"""')
+    i += 3
+    while i < n:
+        if text[i] == "$" and i + 1 < n and text[i + 1] == "{":
+            out.append("${")
+            i += 2
+            scan_code(end_on_brace=True)
+        elif text[i:i + 3] == '"""':
+            # Konsumsi seluruh tanda kutip beruntun penutup raw string sesuai aturan Kotlin.
+            j = i + 3
+            while j < n and text[j] == '"':
+                j += 1
+            out.append(text[i:j])
+            i = j
+            return
+        else:
+            out.append(text[i])
+            i += 1
+    raise ParseError('string raw """ tidak tertutup')
+
+def scan_normal_string():
+    global i
+    out.append('"')
+    i += 1
+    while i < n:
+        ch = text[i]
+        if ch == "\\":
+            if i + 1 >= n:
+                raise ParseError('escape di akhir string " tidak tertutup')
+            out.append(text[i:i + 2])
+            i += 2
+        elif ch == "$" and i + 1 < n and text[i + 1] == "{":
+            out.append("${")
+            i += 2
+            scan_code(end_on_brace=True)
+        elif ch == '"':
+            out.append('"')
+            i += 1
+            return
+        elif ch == "\n":
+            raise ParseError('string " tidak tertutup sebelum akhir baris')
+        else:
+            out.append(ch)
+            i += 1
+    raise ParseError('string " tidak tertutup')
+
+def scan_char_literal():
+    global i
+    out.append("'")
+    i += 1
+    if i >= n:
+        raise ParseError("literal char ' tidak tertutup")
+    if text[i] == "\\":
+        if i + 1 >= n:
+            raise ParseError("escape pada literal char ' tidak tertutup")
+        if text[i + 1] == "u" and i + 5 < n:
+            out.append(text[i:i + 6])
+            i += 6
+        else:
+            out.append(text[i:i + 2])
+            i += 2
+    else:
+        if text[i] == "\n":
+            raise ParseError("literal char ' tidak tertutup sebelum akhir baris")
+        out.append(text[i])
+        i += 1
+    if i >= n or text[i] != "'":
+        raise ParseError("literal char ' tidak tertutup")
+    out.append("'")
+    i += 1
+
+def scan_code(end_on_brace=False):
+    global i
+    brace_depth = 0
+    while i < n:
+        ch = text[i]
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            while i < n and text[i] != "\n":
+                out.append(" ")
+                i += 1
+        elif ch == "/" and i + 1 < n and text[i + 1] == "*":
+            scan_block_comment()
+        elif text[i:i + 3] == '"""':
+            scan_raw_string()
+        elif ch == '"':
+            scan_normal_string()
+        elif ch == "'":
+            scan_char_literal()
+        elif end_on_brace and ch == "{":
+            brace_depth += 1
+            out.append("{")
+            i += 1
+        elif end_on_brace and ch == "}":
+            if brace_depth == 0:
+                out.append("}")
+                i += 1
+                return
+            brace_depth -= 1
+            out.append("}")
+            i += 1
+        else:
+            out.append(ch)
+            i += 1
+    if end_on_brace:
+        raise ParseError("ekspresi template ${ tidak tertutup")
+
+try:
+    scan_code(end_on_brace=False)
+except ParseError as exc:
+    sys.stderr.write(f"{exc}\n")
+    sys.exit(2)
+
+with open(dst_path, "w", encoding="utf-8") as fh:
+    fh.write("".join(out))
+PY
+}
+
+idx=0
+for f in "${berkas_list[@]}"; do
+  rel_file="${f#"${TARGET_ROOT}/"}"
+  dst="${CACHE_BERSIH}/${idx}.kt"
+  idx=$((idx + 1))
+  if err_msg="$(hapus_komentar_kotlin "$f" "$dst" 2>&1)"; then
+    BERKAS_BERSIH["$f"]="$dst"
+  else
+    echo "PELANGGARAN [THIN-UI-PARSE] ${rel_file}: ${err_msg}" >&2
+    pelanggaran=$((pelanggaran + 1))
+  fi
+done
 
 # Cek apakah baris pelanggaran tercatat di daftar utang sementara (jalur relatif lengkap).
 ada_di_utang() {
@@ -109,23 +310,23 @@ periksa_pola() {
 
   local f
   for f in "${berkas_list[@]}"; do
-    local rel_file
+    local rel_file bersih
     rel_file="${f#"${TARGET_ROOT}/"}"
     if [[ -n "$jalur_izin" && "$rel_file" == "$jalur_izin" ]]; then
       continue
     fi
+    bersih="${BERKAS_BERSIH[$f]:-}"
+    [[ -z "$bersih" ]] && continue
 
-    # Hapus komentar blok satu baris /* ... */ tanpa membuang kode sesudahnya pada baris yang sama.
     local hasil_grep
-    hasil_grep="$(sed -E 's:/\*([^*]|\*+[^*/])*\*+/::g' "$f" | grep -En "$pola" || true)"
+    hasil_grep="$(grep -En "$pola" "$bersih" || true)"
     [[ -z "$hasil_grep" ]] && continue
 
     while IFS= read -r cocok; do
       local no_baris="${cocok%%:*}"
       local baris="${cocok#*:}"
-      # Lewati hanya komentar satu baris // atau lanjutan komentar blok multiline (*).
       local trim="${baris#"${baris%%[![:space:]]*}"}"
-      [[ -z "$trim" || "$trim" == //* || "$trim" == \** ]] && continue
+      [[ -z "$trim" ]] && continue
 
       if ! ada_di_utang "$kode" "$rel_file" "$baris"; then
         echo "PELANGGARAN [${kode}] ${rel_file}:${no_baris} — ${penjelasan}" >&2
@@ -140,7 +341,7 @@ periksa_pola() {
 # float, skala milli, maupun perkalian/pembagian dengan nama variabel tersamar.
 periksa_pola "THIN-UI-01" \
   "hitungan/pembulatan/float/skala milli/sum wajib di ata-core" \
-  'BigDecimal|\.toDouble\(|\.toFloat\(|\bFloat\b|\bDouble\b|bagiBulat|[*/%][[:space:]]*1_?000L|\b1_?000L\b|\.sum\(\)|\.sumOf[[:space:]]*\{|\+=[[:space:]]*[A-Za-z0-9_]*(harga|price|jumlah|qty|stok|stock|total|subtotal|diskon|discount|bayar|paid|kembalian|change|satuan|unit|nominal|rp|milli|isi|conversion)|\b(harga|price|jumlah|qty|stok|stock|total|subtotal|diskon|discount|bayar|paid|kembalian|change|satuan|unit|nominal|rp|milli|isi|conversion)[A-Za-z0-9_]*[[:space:]]*([+*/]|\+=|-=|-[^>])|=[[:space:]]*[A-Za-z_][A-Za-z0-9_]*[[:space:]]*[*/][[:space:]]*[A-Za-z0-9_]+'
+  'BigDecimal|\.toDouble\(|\.toFloat\(|\bFloat\b|\bDouble\b|bagiBulat|[*/%][[:space:]]*1_?000L|\b1_?000L\b|\.sum\(\)|\.sumOf[[:space:]]*\{|\+=[[:space:]]*[A-Za-z0-9_]*(harga|price|jumlah|qty|stok|stock|total|subtotal|diskon|discount|bayar|paid|kembalian|change|satuan|unit|nominal|rp|milli|isi|conversion)|\b(harga|price|jumlah|qty|stok|stock|total|subtotal|diskon|discount|bayar|paid|kembalian|change|satuan|unit|nominal|rp|milli|isi|conversion)[A-Za-z0-9_]*[[:space:]]*([+*/]|\+=|-=|-[^>])|=[[:space:]]*[A-Za-z_][A-Za-z0-9_]*[[:space:]]*[*/][[:space:]]*[A-Za-z0-9_]+|^[[:space:]]*[*/][[:space:]]*[A-Za-z0-9_]*(harga|price|jumlah|qty|stok|stock|total|subtotal|diskon|discount|bayar|paid|kembalian|change|satuan|unit|nominal|rp|milli|isi|conversion)|\$\{[^}]*[A-Za-z0-9_][[:space:]]*[*/][[:space:]]*[A-Za-z0-9_]'
 
 # THIN-UI-02: Validasi nilai isian bisnis dan aturan modal/harga sensitif di Kotlin.
 periksa_pola "THIN-UI-02" \
