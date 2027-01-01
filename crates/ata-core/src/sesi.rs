@@ -487,11 +487,7 @@ pub(crate) fn verifikasi_login_tx(
             )?;
         }
         let sisa_ms = target_baru.saturating_sub(boot_ms);
-        let tampil_wall_ms = if perlu_simpan {
-            sekarang_ms.saturating_add(sisa_ms)
-        } else {
-            locked_until.unwrap_or_else(|| sekarang_ms.saturating_add(sisa_ms))
-        };
+        let tampil_wall_ms = sekarang_ms.saturating_add(sisa_ms);
         return Err(ErrorSesi::AkunTerkunci {
             terkunci_sampai_ms: tampil_wall_ms,
         });
@@ -1212,17 +1208,14 @@ mod tests {
         ));
 
         // Selama terkunci, bahkan PIN BENAR wajib ditolak.
-        let err_benar_saat_kunci = login_pin_dengan_boot(
-            &mut db,
-            &KASIR,
-            "246810",
-            kunci1 + 86_400_000,
-            boot_kunci1 - 1,
-        )
-        .unwrap_err();
+        // Waktu buka kunci yang dilaporkan selalu sekarang_ms + sisa boot (1 ms), bukan jam lama.
+        let wall_maju = kunci1 + 86_400_000;
+        let err_benar_saat_kunci =
+            login_pin_dengan_boot(&mut db, &KASIR, "246810", wall_maju, boot_kunci1 - 1)
+                .unwrap_err();
         assert!(matches!(
             err_benar_saat_kunci,
-            ErrorSesi::AkunTerkunci { terkunci_sampai_ms } if terkunci_sampai_ms == kunci1
+            ErrorSesi::AkunTerkunci { terkunci_sampai_ms } if terkunci_sampai_ms == wall_maju + 1
         ));
 
         // Setelah masa kunci boot lewat, salah lagi mengunci 15 menit.

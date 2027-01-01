@@ -28,6 +28,10 @@ impl SumberJam for JamTetap {
     fn tanggal_bisnis(&self) -> u32 {
         20_261_230
     }
+
+    fn boot_ms(&self) -> Result<i64, ata_core::jam_sistem::ErrorJam> {
+        Ok(self.sekarang_ms())
+    }
 }
 
 struct IdUji(AtomicUsize);

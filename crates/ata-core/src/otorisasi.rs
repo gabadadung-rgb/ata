@@ -305,6 +305,10 @@ mod tests {
         fn tanggal_bisnis(&self) -> u32 {
             tanggal_bisnis_wib_dari_ms(self.sekarang_ms())
         }
+
+        fn boot_ms(&self) -> Result<i64, crate::jam_sistem::ErrorJam> {
+            Ok(self.sekarang_ms())
+        }
     }
 
     fn id(b: u8) -> [u8; PANJANG_ID] {

@@ -74,9 +74,7 @@ pub trait SumberJam: Send + Sync {
     ///
     /// # Errors
     /// Mengembalikan [`crate::jam_sistem::ErrorJam`] bila jam monotonik gagal dibaca.
-    fn boot_ms(&self) -> Result<i64, crate::jam_sistem::ErrorJam> {
-        crate::jam_sistem::sekarang_boot_ms()
-    }
+    fn boot_ms(&self) -> Result<i64, crate::jam_sistem::ErrorJam>;
 }
 
 /// Pembuat ID unik 16 byte (misalnya UUIDv7 dari platform atau generator tes).

@@ -33,6 +33,10 @@ impl SumberJam for JamUji {
     fn tanggal_bisnis(&self) -> u32 {
         tanggal_bisnis_wib_dari_ms(self.0)
     }
+
+    fn boot_ms(&self) -> Result<i64, ata_core::jam_sistem::ErrorJam> {
+        Ok(self.sekarang_ms())
+    }
 }
 
 fn id(n: u8) -> [u8; 16] {

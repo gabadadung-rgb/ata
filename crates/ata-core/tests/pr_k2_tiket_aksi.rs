@@ -22,16 +22,24 @@ use prost::Message;
 
 struct JamUji {
     ms: AtomicI64,
+    boot_ms: AtomicI64,
 }
 
 impl JamUji {
     fn baru(ms: i64) -> Self {
         Self {
             ms: AtomicI64::new(ms),
+            boot_ms: AtomicI64::new(100_000),
         }
     }
 
     fn atur(&self, ms: i64) {
+        let lama = self.ms.swap(ms, Ordering::SeqCst);
+        let delta = ms.saturating_sub(lama);
+        self.boot_ms.fetch_add(delta, Ordering::SeqCst);
+    }
+
+    fn atur_wall_saja(&self, ms: i64) {
         self.ms.store(ms, Ordering::SeqCst);
     }
 }
@@ -43,6 +51,10 @@ impl SumberJam for JamUji {
 
     fn tanggal_bisnis(&self) -> u32 {
         tanggal_bisnis_wib_dari_ms(self.sekarang_ms())
+    }
+
+    fn boot_ms(&self) -> Result<i64, ata_core::jam_sistem::ErrorJam> {
+        Ok(self.boot_ms.load(Ordering::SeqCst))
     }
 }
 
@@ -207,6 +219,17 @@ fn simpan_barang_baru_menolak_tiket_kedaluwarsa_dan_jam_mundur() {
         ErrorBuatBarang::Otorisasi(ErrorOtorisasi::TiketKedaluwarsa { .. })
     ));
     assert_eq!(hitung_baris(&db, "product"), Ok(0));
+
+    // Memajukan jam dinding saja (boot_ms tetap) TIDAK boleh memengaruhi TTL tiket.
+    jam.atur(awal);
+    let tiket_wall =
+        terbitkan_tiket_tambah_barang(&mut db, Some(&owner), "123456", &jam).expect("tiket");
+    jam.atur_wall_saja(awal + UMUR_TIKET_TAMBAH_BARANG_MS + 10_000);
+    assert!(
+        simpan_barang_baru(&mut db, tiket_wall, &jam, &barang(39, 48, "SKU-WALL")).is_ok(),
+        "jam dinding maju saja tidak boleh menggugurkan tiket yang masih sah menurut CLOCK_BOOTTIME"
+    );
+    assert_eq!(hitung_baris(&db, "product"), Ok(1));
 }
 
 #[test]

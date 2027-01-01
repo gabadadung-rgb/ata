@@ -30,6 +30,15 @@ UI Android dan seluruh pemanggil FFI dianggap lingkungan tidak aman (*zero trust
    - Tidak memakai `boot_id`, tidak memakai `last_lock_set_boot_ms`, dan tidak memakai logika clamp jam dinding.
 6. **`TiketAksi<TambahBarang>`** memakai `CLOCK_BOOTTIME` untuk pemeriksaan TTL 60 detik (tetap *fail-closed* bila jam boot mundur atau gagal dibaca).
 7. **`last_seen_wall_ms`** hanya dipakai untuk peringatan jam mundur (bukan pemblokir penjualan dan bukan pembuka kunci PIN). Reset ke waktu resmi server dilakukan saat sinkronisasi online berhasil; dampak ke UUIDv7 hanya pada urutan *timestamp* lintas loncatan jam, sementara keunikan tetap dijamin 74 bit acak/urut dan urutan perintah di server tetap memakai `device_seq` + `head_hash`.
+8. **Waktu buka kunci di UI (`ViewState.users` dan error `AkunTerkunci`)** selalu dihitung sebagai `sekarang_ms + (locked_until_boot_ms - boot_now)`, bukan kolom jam dinding lama `locked_until` yang bisa sudah lewat padahal akun masih terkunci.
+
+## Aturan Tetap (Tidak Boleh Ditawar): Offline-First
+
+- Kasir **tidak boleh lumpuh** saat offline.
+- Tidak ada pemeriksaan keamanan yang membuat **login, buka kasir, jual, bayar, atau tutup kasir** menunggu jaringan atau jawaban server.
+- Sinkronisasi selalu berjalan di latar belakang dan **tidak memegang kunci yang memblokir layar**.
+- Server mati, menggantung, atau menolak: transaksi **tetap tersimpan di HP** (antrean keluar / `command`) dan dikirim ulang nanti.
+- Jam HP salah (maju atau mundur) **tidak menghentikan penjualan**.
 
 ## Akibat
 

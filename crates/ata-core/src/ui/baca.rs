@@ -208,15 +208,10 @@ pub(super) fn baca_daftar_pengguna_aktif(
             crate::sesi::StatusKunciEvaluasi::Terbuka => (false, None),
             crate::sesi::StatusKunciEvaluasi::Terkunci {
                 locked_until_boot_ms: target,
-                perlu_simpan,
+                ..
             } => {
                 let sisa_ms = target.saturating_sub(boot_ms);
-                let wall_est = if perlu_simpan {
-                    sekarang_ms.saturating_add(sisa_ms)
-                } else {
-                    locked_until_wall.unwrap_or_else(|| sekarang_ms.saturating_add(sisa_ms))
-                };
-                (true, Some(wall_est))
+                (true, Some(sekarang_ms.saturating_add(sisa_ms)))
             }
         };
         hasil.push(UserSummary {
