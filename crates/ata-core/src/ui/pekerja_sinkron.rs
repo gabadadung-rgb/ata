@@ -59,7 +59,7 @@ impl IntiMesin {
         pengirim: &dyn PengirimSinkron,
         pemicu: PemicuSinkron,
     ) -> Result<RingkasanSinkron, UiError> {
-        let sekarang_ms = self.jam.sekarang_ms();
+        let sekarang_ms = super::baca_wall_ms(&*self.jam)?;
         let jitter_seed = u64::from_ne_bytes(sekarang_ms.to_ne_bytes());
 
         // Langkah 1: kunci DB singkat untuk baca status & jadwal.
@@ -229,7 +229,9 @@ impl IntiMesin {
     }
 
     pub(super) fn catat_panic_pengirim(&self) {
-        let sekarang_ms = self.jam.sekarang_ms();
+        let Ok(sekarang_ms) = self.jam.sekarang_ms() else {
+            return;
+        };
         let jitter_seed = u64::from_ne_bytes(sekarang_ms.to_ne_bytes());
         let snap = {
             let Ok(mut dalam) = self.dalam.lock() else {

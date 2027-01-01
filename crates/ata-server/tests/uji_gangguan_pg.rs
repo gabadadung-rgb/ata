@@ -65,24 +65,24 @@ impl JamTerkontrol {
 }
 
 impl SumberJam for JamTerkontrol {
-    fn sekarang_ms(&self) -> i64 {
-        self.sekarang_ms.load(Ordering::SeqCst) as i64
+    fn sekarang_ms(&self) -> Result<i64, ata_core::jam_sistem::ErrorJam> {
+        Ok(self.sekarang_ms.load(Ordering::SeqCst) as i64)
     }
 
-    fn tanggal_bisnis(&self) -> u32 {
-        self.tanggal_bisnis
+    fn tanggal_bisnis(&self) -> Result<u32, ata_core::jam_sistem::ErrorJam> {
+        Ok(self.tanggal_bisnis)
     }
 
     fn boot_ms(&self) -> Result<i64, ata_core::jam_sistem::ErrorJam> {
-        Ok(self.sekarang_ms())
+        self.sekarang_ms()
     }
 }
 
 struct IdUuidV7;
 
 impl PembuatId for IdUuidV7 {
-    fn id_baru(&self) -> [u8; 16] {
-        *Uuid::now_v7().as_bytes()
+    fn id_baru(&self) -> Result<[u8; 16], ata_core::id_uuid::ErrorUuid> {
+        Ok({ *Uuid::now_v7().as_bytes() })
     }
 }
 

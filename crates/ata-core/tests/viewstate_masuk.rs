@@ -12,12 +12,12 @@ struct JamTes {
 }
 
 impl SumberJam for JamTes {
-    fn sekarang_ms(&self) -> i64 {
-        self.ms.lock().map_or(0, |g| *g)
+    fn sekarang_ms(&self) -> Result<i64, ata_core::jam_sistem::ErrorJam> {
+        Ok(self.ms.lock().map_or(0, |g| *g))
     }
 
-    fn tanggal_bisnis(&self) -> u32 {
-        self.tanggal
+    fn tanggal_bisnis(&self) -> Result<u32, ata_core::jam_sistem::ErrorJam> {
+        Ok(self.tanggal)
     }
 
     fn boot_ms(&self) -> Result<i64, ata_core::jam_sistem::ErrorJam> {
@@ -28,13 +28,14 @@ impl SumberJam for JamTes {
 struct IdTes(Mutex<u128>);
 
 impl PembuatId for IdTes {
-    fn id_baru(&self) -> [u8; 16] {
-        let Ok(mut g) = self.0.lock() else {
-            return [0u8; 16];
-        };
+    fn id_baru(&self) -> Result<[u8; 16], ata_core::id_uuid::ErrorUuid> {
+        let mut g = self
+            .0
+            .lock()
+            .map_err(|_| ata_core::id_uuid::ErrorUuid::KunciRusak)?;
         let val = *g;
         *g = g.saturating_add(1);
-        val.to_be_bytes()
+        Ok(val.to_be_bytes())
     }
 }
 

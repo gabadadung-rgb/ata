@@ -79,14 +79,10 @@ pub(super) fn jalankan_aksi(
             Err(UiError::kode(UiErrorCode::FeatureNotAvailable))
         }
         Action::Login { user_id, pin } => {
-            let boot_ms = jam.boot_ms().map_err(|_| {
-                UiError::dengan_detail(
-                    UiErrorCode::DeviceNotReady,
-                    "jam_monotonik_gagal".to_owned(),
-                )
-            })?;
+            let sekarang_ms = super::baca_wall_ms(jam)?;
+            let boot_ms = super::baca_boot_ms(jam)?;
             let pengguna =
-                login_pin_dengan_boot(&mut dalam.db, &user_id, &pin, jam.sekarang_ms(), boot_ms)
+                login_pin_dengan_boot(&mut dalam.db, &user_id, &pin, sekarang_ms, boot_ms)
                     .map_err(peta_error_sesi)?;
             let terbatas = pengguna.hanya_tutup_shift;
             dalam.cashier = Some(pengguna);
@@ -117,14 +113,18 @@ pub(super) fn jalankan_aksi(
         }
         Action::OpenSession { opening_cash } => {
             let actor_user_id = wajib_login(dalam)?;
+            let command_id = super::buat_id_baru(id_gen)?;
+            let session_id = super::buat_id_baru(id_gen)?;
+            let business_date = super::baca_tanggal_bisnis(jam)?;
+            let occurred_at_ms = super::baca_wall_ms(jam)?;
             let hasil = buka_kasir(
                 &mut dalam.db,
                 &InputBukaKasir {
-                    command_id: id_gen.id_baru(),
-                    session_id: id_gen.id_baru(),
+                    command_id,
+                    session_id,
                     actor_user_id,
-                    business_date: jam.tanggal_bisnis(),
-                    occurred_at_ms: jam.sekarang_ms(),
+                    business_date,
+                    occurred_at_ms,
                     catalog_version: dalam.catalog_version,
                     opening_cash,
                 },
@@ -144,7 +144,7 @@ pub(super) fn jalankan_aksi(
             if trimmed.is_empty() {
                 return Err(UiError::kode(UiErrorCode::InvalidInput));
             }
-            let sekarang = jam.sekarang_ms();
+            let sekarang = super::baca_wall_ms(jam)?;
             let Some(produk) = cari_barcode_conn(dalam.db.conn(), trimmed, sekarang)? else {
                 return Err(UiError::kode(UiErrorCode::ProductNotFound));
             };
@@ -160,7 +160,8 @@ pub(super) fn jalankan_aksi(
         }
         Action::Search { query, page } => {
             let _ = wajib_login(dalam)?;
-            let hasil = cari_produk_berhalaman(dalam.db.conn(), &query, page, jam.sekarang_ms())?;
+            let sekarang = super::baca_wall_ms(jam)?;
+            let hasil = cari_produk_berhalaman(dalam.db.conn(), &query, page, sekarang)?;
             dalam.last_search = hasil;
             Ok(true)
         }
@@ -258,13 +259,14 @@ pub(super) fn jalankan_aksi(
         }
         Action::ResumeCart { cart_id, revision } => {
             let _ = wajib_login(dalam)?;
+            let sekarang_ms = super::baca_wall_ms(jam)?;
             let hasil = lanjutkan_keranjang_segar(
                 &mut dalam.db,
                 &InputUbahStatusKeranjang {
                     cart_id,
                     expected_revision: revision,
                 },
-                jam.sekarang_ms(),
+                sekarang_ms,
             )
             .map_err(peta_error_penjualan)?;
             dalam.active_cart_id = Some(cart_id);
@@ -305,16 +307,20 @@ pub(super) fn jalankan_aksi(
             paid,
         } => {
             let actor_user_id = wajib_login(dalam)?;
+            let command_id = super::buat_id_baru(id_gen)?;
+            let payment_id = super::buat_id_baru(id_gen)?;
+            let print_job_id = super::buat_id_baru(id_gen)?;
+            let occurred_at_ms = super::baca_wall_ms(jam)?;
             let hasil = bayar_tunai(
                 &mut dalam.db,
                 &InputBayarTunai {
-                    command_id: id_gen.id_baru(),
-                    payment_id: id_gen.id_baru(),
-                    print_job_id: id_gen.id_baru(),
+                    command_id,
+                    payment_id,
+                    print_job_id,
                     cart_id,
                     expected_revision: revision,
                     actor_user_id,
-                    occurred_at_ms: jam.sekarang_ms(),
+                    occurred_at_ms,
                     catalog_version: dalam.catalog_version,
                     paid,
                 },
@@ -344,13 +350,16 @@ pub(super) fn jalankan_aksi(
             reason,
         } => {
             let actor_user_id = wajib_login(dalam)?;
+            let command_id = super::buat_id_baru(id_gen)?;
+            let movement_id = super::buat_id_baru(id_gen)?;
+            let occurred_at_ms = super::baca_wall_ms(jam)?;
             let _ = catat_kas(
                 &mut dalam.db,
                 &InputKasGerak {
-                    command_id: id_gen.id_baru(),
-                    movement_id: id_gen.id_baru(),
+                    command_id,
+                    movement_id,
                     actor_user_id,
-                    occurred_at_ms: jam.sekarang_ms(),
+                    occurred_at_ms,
                     catalog_version: dalam.catalog_version,
                     amount,
                     category,
@@ -366,30 +375,22 @@ pub(super) fn jalankan_aksi(
             pin,
         } => {
             let actor_user_id = wajib_login(dalam)?;
-            let boot_ms = jam.boot_ms().map_err(|_| {
-                UiError::dengan_detail(
-                    UiErrorCode::DeviceNotReady,
-                    "jam_monotonik_gagal".to_owned(),
-                )
-            })?;
+            let sekarang_ms = super::baca_wall_ms(jam)?;
+            let boot_ms = super::baca_boot_ms(jam)?;
+            let command_id = super::buat_id_baru(id_gen)?;
             // Q2: tutup kasir wajib PIN orang yang menutup. login_pin memverifikasi Argon2id,
             // menghormati batas salah/kunci akun berbasis CLOCK_BOOTTIME, serta mengizinkan
             // pemilik shift nonaktif (ADR-0036).
-            let _ = login_pin_dengan_boot(
-                &mut dalam.db,
-                &actor_user_id,
-                &pin,
-                jam.sekarang_ms(),
-                boot_ms,
-            )
-            .map_err(peta_error_sesi)?;
+            let _ =
+                login_pin_dengan_boot(&mut dalam.db, &actor_user_id, &pin, sekarang_ms, boot_ms)
+                    .map_err(peta_error_sesi)?;
             let terbatas = dalam.cashier.as_ref().is_some_and(|c| c.hanya_tutup_shift);
             let hasil = tutup_kasir(
                 &mut dalam.db,
                 &InputTutupKasir {
-                    command_id: id_gen.id_baru(),
+                    command_id,
                     actor_user_id,
-                    occurred_at_ms: jam.sekarang_ms(),
+                    occurred_at_ms: sekarang_ms,
                     catalog_version: dalam.catalog_version,
                     counted_cash,
                     deposited_cash,
@@ -441,7 +442,7 @@ pub(super) fn jalankan_aksi(
             if ada_sale.is_none() {
                 return Err(UiError::kode(UiErrorCode::SaleNotFound));
             }
-            let job_id = id_gen.id_baru();
+            let job_id = super::buat_id_baru(id_gen)?;
             dalam
                 .db
                 .conn()
@@ -522,31 +523,24 @@ pub(super) fn tambah_ke_keranjang_aktif(
     jam: &dyn SumberJam,
     id_gen: &dyn PembuatId,
 ) -> Result<(), UiError> {
+    let sekarang_ms = super::baca_wall_ms(jam)?;
     let (cart_id, revision) = if let Some(id) = dalam.active_cart_id {
         let info = baca_keranjang(&dalam.db, &id).map_err(peta_error_penjualan)?;
         if info.state == StatusKeranjang::Open {
             (id, info.revision)
         } else {
-            let baru = buat_keranjang(
-                &mut dalam.db,
-                &InputBuatKeranjang {
-                    cart_id: id_gen.id_baru(),
-                    sale_id: id_gen.id_baru(),
-                },
-            )
-            .map_err(peta_error_penjualan)?;
+            let cart_id = super::buat_id_baru(id_gen)?;
+            let sale_id = super::buat_id_baru(id_gen)?;
+            let baru = buat_keranjang(&mut dalam.db, &InputBuatKeranjang { cart_id, sale_id })
+                .map_err(peta_error_penjualan)?;
             dalam.active_cart_id = Some(baru.cart_id);
             (baru.cart_id, baru.revision)
         }
     } else {
-        let baru = buat_keranjang(
-            &mut dalam.db,
-            &InputBuatKeranjang {
-                cart_id: id_gen.id_baru(),
-                sale_id: id_gen.id_baru(),
-            },
-        )
-        .map_err(peta_error_penjualan)?;
+        let cart_id = super::buat_id_baru(id_gen)?;
+        let sale_id = super::buat_id_baru(id_gen)?;
+        let baru = buat_keranjang(&mut dalam.db, &InputBuatKeranjang { cart_id, sale_id })
+            .map_err(peta_error_penjualan)?;
         dalam.active_cart_id = Some(baru.cart_id);
         (baru.cart_id, baru.revision)
     };
@@ -558,7 +552,7 @@ pub(super) fn tambah_ke_keranjang_aktif(
             expected_revision: revision,
             product_id,
             qty_milli,
-            sekarang_ms: jam.sekarang_ms(),
+            sekarang_ms,
         },
     )
     .map_err(peta_error_penjualan)?;

@@ -52,11 +52,11 @@ impl JamUji {
 }
 
 impl SumberJam for JamUji {
-    fn sekarang_ms(&self) -> i64 {
-        self.wall_ms.load(Ordering::SeqCst)
+    fn sekarang_ms(&self) -> Result<i64, ata_core::jam_sistem::ErrorJam> {
+        Ok(self.wall_ms.load(Ordering::SeqCst))
     }
-    fn tanggal_bisnis(&self) -> u32 {
-        tanggal_bisnis_wib_dari_ms(self.sekarang_ms())
+    fn tanggal_bisnis(&self) -> Result<u32, ata_core::jam_sistem::ErrorJam> {
+        Ok(tanggal_bisnis_wib_dari_ms(self.sekarang_ms()?))
     }
     fn boot_ms(&self) -> Result<i64, ErrorJam> {
         if self.gagal_boot.load(Ordering::SeqCst) {
@@ -68,8 +68,8 @@ impl SumberJam for JamUji {
 
 struct IdUji(AtomicU8);
 impl PembuatId for IdUji {
-    fn id_baru(&self) -> [u8; 16] {
-        [self.0.fetch_add(1, Ordering::SeqCst); 16]
+    fn id_baru(&self) -> Result<[u8; 16], ata_core::id_uuid::ErrorUuid> {
+        Ok({ [self.0.fetch_add(1, Ordering::SeqCst); 16] })
     }
 }
 

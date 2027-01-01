@@ -7,11 +7,13 @@ use std::sync::{Mutex, OnceLock};
 
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 
-/// Kesalahan saat membangkitkan byte acak atau mengunci state UUIDv7.
+/// Kesalahan saat membangkitkan byte acak, membaca jam, atau mengunci state UUIDv7.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ErrorUuid {
     /// Sumber acak sistem gagal menghasilkan byte.
     AcakGagal,
+    /// Jam dinding perangkat tidak valid untuk stempel waktu UUIDv7.
+    JamTidakValid,
     /// Mutex internal sedang rusak (*poisoned*).
     KunciRusak,
 }
@@ -20,6 +22,7 @@ impl std::fmt::Display for ErrorUuid {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::AcakGagal => f.write_str("gagal menghasilkan angka acak untuk UUIDv7"),
+            Self::JamTidakValid => f.write_str("jam dinding tidak valid untuk UUIDv7"),
             Self::KunciRusak => f.write_str("kunci pembuat UUIDv7 tidak dapat digunakan"),
         }
     }

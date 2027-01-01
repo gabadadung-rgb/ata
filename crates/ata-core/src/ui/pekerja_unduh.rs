@@ -59,7 +59,11 @@ pub(super) fn jalankan_pekerja_unduh(inti: Arc<IntiMesin>) {
                     continue;
                 }
                 if let Some(jadwal_ms) = k.jadwal_bangun_ms {
-                    let sekarang_ms = inti.jam.sekarang_ms();
+                    let Ok(sekarang_ms) = inti.jam.sekarang_ms() else {
+                        k.jadwal_bangun_ms = None;
+                        k.perlu_jalan = true;
+                        break;
+                    };
                     let sisa_ms = jadwal_ms.saturating_sub(sekarang_ms);
                     // Jam HP mundur jauh atau jadwal sudah tiba -> langsung coba ulang.
                     if sisa_ms <= 0 || sisa_ms > JEDA_MAKS_UNDUH_DENGAN_JITTER_MS {
@@ -162,7 +166,10 @@ impl IntiMesin {
             };
             dalam.downlink_in_progress = false;
             dalam.downlink_error_memori = Some(kode_error.to_owned());
-            let next = catat_error_unduh(dalam.db.conn(), kode_error, self.jam.sekarang_ms()).ok();
+            let next = match self.jam.sekarang_ms() {
+                Ok(ms) => catat_error_unduh(dalam.db.conn(), kode_error, ms).ok(),
+                Err(_) => None,
+            };
             dalam.state_seq = dalam.state_seq.saturating_add(1);
             let snap = susun_view_state(&dalam, &*self.jam)
                 .ok()
@@ -215,7 +222,10 @@ impl IntiMesin {
             let Some(req) = permintaan else {
                 return Ok(HasilSiklusUnduh::Selesai);
             };
-            let sekarang_ms = self.jam.sekarang_ms();
+            let sekarang_ms = self
+                .jam
+                .sekarang_ms()
+                .map_err(|_| "CLOCK_ERROR".to_owned())?;
             if !lewati_backoff && let Some(next_ms) = req.next_retry_at_ms {
                 let sisa_ms = next_ms.saturating_sub(sekarang_ms);
                 // Hanya hormati backoff bila sisa waktu wajar; bila jam mundur, langsung coba ulang.
@@ -236,12 +246,16 @@ impl IntiMesin {
             if !ada_trust_anchor {
                 match pengunduh.ambil_trust_anchor(req.tenant_id, req.device_id) {
                     Ok(Some(verify_key)) => {
+                        let ts_ms = self
+                            .jam
+                            .sekarang_ms()
+                            .map_err(|_| "CLOCK_ERROR".to_owned())?;
                         let dalam = self.dalam.lock().map_err(|_| "INTERNAL_LOCK".to_owned())?;
                         crate::kunci_server_lokal::simpan_trust_anchor(
                             dalam.db.conn(),
                             &req.tenant_id,
                             &verify_key,
-                            self.jam.sekarang_ms(),
+                            ts_ms,
                         )
                         .map_err(|_| "DB_ERROR".to_owned())?;
                     }
@@ -310,13 +324,17 @@ impl IntiMesin {
                 let verifier_opt = pemverifikasi
                     .as_deref()
                     .map(|v| v as &dyn PemverifikasiTandaTangan);
+                let ts_terap = self
+                    .jam
+                    .sekarang_ms()
+                    .map_err(|_| "CLOCK_ERROR".to_owned())?;
                 let langkah = if req.sedang_unduh_ulang {
                     match terapkan_paket_staging_bytes(
                         dalam.db.conn_mut(),
                         &bytes,
                         SumberPaket::Online,
                         verifier_opt,
-                        self.jam.sekarang_ms(),
+                        ts_terap,
                     ) {
                         Ok(HasilTerapStaging::HalamanDisimpan {
                             jumlah_perubahan,
@@ -374,12 +392,8 @@ impl IntiMesin {
                         Err(_) => HasilLangkah::Gagal("INVALID_PACKET"),
                     }
                 } else {
-                    match terapkan_unduh_online(
-                        dalam.db.conn_mut(),
-                        &bytes,
-                        self.jam.sekarang_ms(),
-                        verifier_opt,
-                    ) {
+                    match terapkan_unduh_online(dalam.db.conn_mut(), &bytes, ts_terap, verifier_opt)
+                    {
                         Ok(HasilTerapUnduh::Diterapkan {
                             jumlah_perubahan,
                             sync_cursor,

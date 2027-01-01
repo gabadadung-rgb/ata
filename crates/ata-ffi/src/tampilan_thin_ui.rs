@@ -325,7 +325,16 @@ impl FfiMesinKasir {
         let pid = ke_id_16(&product_id, "product_id")?;
         let uid = ke_id_16(&unit_id, "unit_id")?;
         let mode_core = dari_ffi_mode_jual(mode);
-        let sekarang_ms = self.mesin.jam().sekarang_ms();
+        let sekarang_ms = self
+            .mesin
+            .jam()
+            .sekarang_ms()
+            .map_err(|_| FfiUiError::Kode {
+                code: FfiUiErrorCode::DeviceNotReady,
+                detail: Some("jam_dinding_gagal".to_owned()),
+                sisa_percobaan: None,
+                locked_until_ms: None,
+            })?;
         let hasil = self
             .mesin
             .dengan_db(|db| {

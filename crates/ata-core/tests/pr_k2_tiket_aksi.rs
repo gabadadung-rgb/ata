@@ -45,12 +45,12 @@ impl JamUji {
 }
 
 impl SumberJam for JamUji {
-    fn sekarang_ms(&self) -> i64 {
-        self.ms.load(Ordering::SeqCst)
+    fn sekarang_ms(&self) -> Result<i64, ata_core::jam_sistem::ErrorJam> {
+        Ok(self.ms.load(Ordering::SeqCst))
     }
 
-    fn tanggal_bisnis(&self) -> u32 {
-        tanggal_bisnis_wib_dari_ms(self.sekarang_ms())
+    fn tanggal_bisnis(&self) -> Result<u32, ata_core::jam_sistem::ErrorJam> {
+        Ok(tanggal_bisnis_wib_dari_ms(self.sekarang_ms()?))
     }
 
     fn boot_ms(&self) -> Result<i64, ata_core::jam_sistem::ErrorJam> {

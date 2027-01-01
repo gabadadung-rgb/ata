@@ -304,7 +304,9 @@ pub fn simpan_barang_baru(
         .try_into()
         .map_err(|_| ErrorBuatBarang::PesanTidakValid("product_id wajib 16 byte".to_owned()))?;
 
-    let occurred_at_ms = jam.sekarang_ms();
+    let occurred_at_ms = jam.sekarang_ms().map_err(|e| {
+        ErrorBuatBarang::Otorisasi(crate::otorisasi::ErrorOtorisasi::Sesi(e.to_string()))
+    })?;
     let boot_ms = jam.boot_ms().map_err(|e| {
         ErrorBuatBarang::Otorisasi(crate::otorisasi::ErrorOtorisasi::Sesi(e.to_string()))
     })?;

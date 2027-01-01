@@ -36,16 +36,16 @@ const DEVICE_ID: [u8; 16] = [0x33; 16];
 struct JamUji;
 
 impl SumberJam for JamUji {
-    fn sekarang_ms(&self) -> i64 {
-        1_700_000_000_000
+    fn sekarang_ms(&self) -> Result<i64, ata_core::jam_sistem::ErrorJam> {
+        Ok(1_700_000_000_000)
     }
 
-    fn tanggal_bisnis(&self) -> u32 {
-        20_261_227
+    fn tanggal_bisnis(&self) -> Result<u32, ata_core::jam_sistem::ErrorJam> {
+        Ok(20_261_227)
     }
 
     fn boot_ms(&self) -> Result<i64, ata_core::jam_sistem::ErrorJam> {
-        Ok(self.sekarang_ms())
+        self.sekarang_ms()
     }
 }
 
@@ -62,11 +62,13 @@ impl IdUji {
 }
 
 impl PembuatId for IdUji {
-    fn id_baru(&self) -> [u8; 16] {
-        let v = self.n.fetch_add(1, Ordering::SeqCst) as u64;
-        let mut id = [0u8; 16];
-        id[8..].copy_from_slice(&v.to_be_bytes());
-        id
+    fn id_baru(&self) -> Result<[u8; 16], ata_core::id_uuid::ErrorUuid> {
+        Ok({
+            let v = self.n.fetch_add(1, Ordering::SeqCst) as u64;
+            let mut id = [0u8; 16];
+            id[8..].copy_from_slice(&v.to_be_bytes());
+            id
+        })
     }
 }
 

@@ -14,13 +14,8 @@ pub(super) fn susun_view_state(
     dalam: &KonteksDalam,
     jam: &dyn super::SumberJam,
 ) -> Result<ViewState, UiError> {
-    let sekarang_ms = jam.sekarang_ms();
-    let boot_ms = jam.boot_ms().map_err(|_| {
-        UiError::dengan_detail(
-            super::error::UiErrorCode::DeviceNotReady,
-            "jam_monotonik_gagal".to_owned(),
-        )
-    })?;
+    let sekarang_ms = super::baca_wall_ms(jam)?;
+    let boot_ms = super::baca_boot_ms(jam)?;
     let conn = dalam.db.conn();
     let (store_code, device_code) = baca_identitas_perangkat(conn)?;
     let users = baca_daftar_pengguna_aktif(conn, sekarang_ms, boot_ms)?;
