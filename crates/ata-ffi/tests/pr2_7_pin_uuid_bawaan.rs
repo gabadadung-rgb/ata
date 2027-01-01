@@ -20,7 +20,7 @@ fn validasi_input_pin_ffi_meneruskan_ke_ata_core() {
 fn buat_uuid_v7_baru_ffi_valid_dan_monotonik() {
     let mut hasil = Vec::new();
     for _ in 0..50 {
-        let bytes = buat_uuid_v7_baru_ffi(1_766_672_000_000).expect("buat uuidv7 berhasil");
+        let bytes = buat_uuid_v7_baru_ffi().expect("buat uuidv7 berhasil");
         assert_eq!(bytes.len(), 16);
         assert_eq!((bytes[6] & 0xF0) >> 4, 7);
         assert_eq!((bytes[8] & 0xC0) >> 6, 2);

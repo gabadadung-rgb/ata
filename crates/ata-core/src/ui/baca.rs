@@ -151,11 +151,12 @@ pub(super) fn baca_identitas_perangkat(
 pub(super) fn baca_daftar_pengguna_aktif(
     conn: &rusqlite::Connection,
     sekarang_ms: i64,
+    boot_ms: i64,
 ) -> Result<Vec<UserSummary>, UiError> {
     // ADR-0036 syarat 1: sertakan pengguna active = 0 khusus bila ia pemilik shift terbuka.
     let mut stmt = conn
         .prepare(
-            "SELECT u.user_id, u.name, u.role, u.locked_until, u.active
+            "SELECT u.user_id, u.name, u.role, u.failed_tries, u.locked_until, u.locked_until_boot_ms, u.active
              FROM app_user u
              WHERE u.active = 1
                 OR EXISTS (
@@ -172,28 +173,58 @@ pub(super) fn baca_daftar_pengguna_aktif(
                 r.get::<_, Vec<u8>>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
-                r.get::<_, Option<i64>>(3)?,
-                r.get::<_, i64>(4)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, Option<i64>>(4)?,
+                r.get::<_, Option<i64>>(5)?,
+                r.get::<_, i64>(6)?,
             ))
         })
         .map_err(peta_error_sqlite)?;
 
     let mut hasil = Vec::new();
     for row in rows {
-        let (uid_vec, name, role_str, locked_until_ms, active) = row.map_err(peta_error_sqlite)?;
+        let (
+            uid_vec,
+            name,
+            role_str,
+            failed_tries,
+            locked_until_wall,
+            locked_until_boot_ms,
+            active,
+        ) = row.map_err(peta_error_sqlite)?;
         let user_id = vec_ke_16(&uid_vec)?;
         let role = if active == 0 {
             Peran::dari_str_baku(&role_str).unwrap_or(Peran::Cashier)
         } else {
             Peran::dari_str_baku(&role_str).ok_or_else(|| UiError::kode(UiErrorCode::DbError))?
         };
-        let is_locked = locked_until_ms.is_some_and(|batas| sekarang_ms < batas);
+        let status_kunci = crate::sesi::evaluasi_kunci_pengguna(
+            failed_tries,
+            locked_until_wall,
+            locked_until_boot_ms,
+            boot_ms,
+        );
+        let (is_locked, tampil_locked_until_ms) = match status_kunci {
+            crate::sesi::StatusKunciEvaluasi::Terbuka => (false, None),
+            crate::sesi::StatusKunciEvaluasi::Terkunci {
+                locked_until_boot_ms: target,
+                perlu_simpan,
+            } => {
+                let sisa_ms = target.saturating_sub(boot_ms);
+                let wall_est = if perlu_simpan {
+                    sekarang_ms.saturating_add(sisa_ms)
+                } else {
+                    locked_until_wall.unwrap_or_else(|| sekarang_ms.saturating_add(sisa_ms))
+                };
+                (true, Some(wall_est))
+            }
+        };
         hasil.push(UserSummary {
             user_id,
             name,
             role,
             is_locked,
-            locked_until_ms: if is_locked { locked_until_ms } else { None },
+            locked_until_ms: tampil_locked_until_ms,
         });
     }
     Ok(hasil)

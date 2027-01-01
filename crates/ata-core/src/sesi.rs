@@ -194,6 +194,8 @@ pub enum ErrorSesi {
     AlasanWajib,
     /// Perhitungan uang mengalami overflow `i64`.
     LuapanAritmetika,
+    /// Gagal membaca jam monotonik (`CLOCK_BOOTTIME`) sehingga operasi ditolak (*fail-closed*).
+    JamMonotonikGagal,
     /// Gagal membuat atau memverifikasi perintah Protobuf/BLAKE3.
     Perintah(ErrorPerintah),
     /// Kesalahan SQLite/SQLCipher.
@@ -228,6 +230,9 @@ impl fmt::Display for ErrorSesi {
             Self::NominalTidakValid(p) => write!(f, "nominal tidak valid: {p}"),
             Self::AlasanWajib => write!(f, "alasan wajib diisi untuk kategori Lainnya"),
             Self::LuapanAritmetika => write!(f, "perhitungan uang melebihi batas i64"),
+            Self::JamMonotonikGagal => {
+                write!(f, "jam keamanan perangkat gagal dibaca")
+            }
             Self::Perintah(e) => write!(f, "kesalahan perintah: {e}"),
             Self::Sqlite(e) => write!(f, "kesalahan database: {e}"),
         }
@@ -296,17 +301,109 @@ pub fn verifikasi_pin(pin: &str, pin_hash: &str) -> Result<bool, ErrorSesi> {
 /// # Errors
 /// Mengembalikan [`ErrorSesi`] jika akun tidak ditemukan, nonaktif, terkunci,
 /// peran tidak baku, atau PIN salah.
+/// Hasil evaluasi status kunci PIN berbasis `CLOCK_BOOTTIME` (ADR-0049).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StatusKunciEvaluasi {
+    /// Akun tidak sedang terkunci atau masa kunci sudah berakhir.
+    Terbuka,
+    /// Akun masih terkunci hingga `locked_until_boot_ms`.
+    Terkunci {
+        locked_until_boot_ms: i64,
+        /// Bernilai `true` bila `locked_until_boot_ms` baru dipasang/direset (baris lama atau restart)
+        /// sehingga wajib disimpan ke database.
+        perlu_simpan: bool,
+    },
+}
+
+/// Mengevaluasi status kunci PIN hanya menggunakan `CLOCK_BOOTTIME` (`boot_now`).
+///
+/// Aturan ADR-0049:
+/// - Jam dinding (`locked_until_wall`) **tidak pernah** membuka kunci.
+/// - `D = durasi_kunci_ms(failed_tries)` (bila korup `< 5`, konservatif 60 menit).
+/// - Baris lama yang punya `locked_until_wall` tanpa `locked_until_boot_ms`:
+///   set `boot_now + D`, simpan, terkunci.
+/// - `boot_now >= locked_until_boot_ms`: terbuka.
+/// - `boot_now < locked_until_boot_ms - D`: set `boot_now + D`, simpan, terkunci.
+/// - Selain itu: terkunci.
+#[must_use]
+pub(crate) fn evaluasi_kunci_pengguna(
+    failed_tries: i64,
+    locked_until_wall: Option<i64>,
+    locked_until_boot_ms: Option<i64>,
+    boot_now: i64,
+) -> StatusKunciEvaluasi {
+    if locked_until_wall.is_none() && locked_until_boot_ms.is_none() {
+        return StatusKunciEvaluasi::Terbuka;
+    }
+    let durasi = durasi_kunci_ms(failed_tries).unwrap_or(60 * 60_000);
+    let Some(target) = locked_until_boot_ms else {
+        return StatusKunciEvaluasi::Terkunci {
+            locked_until_boot_ms: boot_now.saturating_add(durasi),
+            perlu_simpan: true,
+        };
+    };
+    if boot_now >= target {
+        return StatusKunciEvaluasi::Terbuka;
+    }
+    if boot_now < target.saturating_sub(durasi) {
+        return StatusKunciEvaluasi::Terkunci {
+            locked_until_boot_ms: boot_now.saturating_add(durasi),
+            perlu_simpan: true,
+        };
+    }
+    StatusKunciEvaluasi::Terkunci {
+        locked_until_boot_ms: target,
+        perlu_simpan: false,
+    }
+}
+
+/// Memperbarui `device_state.last_seen_wall_ms` secara monotonik hanya untuk peringatan jam mundur.
+/// Tidak pernah memblokir transaksi maupun membuka kunci PIN.
+pub(crate) fn perbarui_last_seen_wall_ms_peringatan_tx(
+    tx: &Transaction<'_>,
+    sekarang_ms: i64,
+) -> Result<(), rusqlite::Error> {
+    tx.execute(
+        "UPDATE device_state SET last_seen_wall_ms = MAX(last_seen_wall_ms, ?1) WHERE one = 1",
+        [sekarang_ms],
+    )?;
+    Ok(())
+}
+
+/// Memverifikasi login PIN dengan membaca `CLOCK_BOOTTIME` produksi di dalam Rust (ADR-0049).
+///
+/// # Errors
+/// Mengembalikan [`ErrorSesi`] jika `CLOCK_BOOTTIME` gagal dibaca, akun tidak ditemukan,
+/// nonaktif, terkunci, peran tidak baku, atau PIN salah.
 pub fn login_pin(
     db: &mut Database,
     user_id: &[u8; PANJANG_ID],
     pin: &str,
     sekarang_ms: i64,
 ) -> Result<PenggunaAktif, ErrorSesi> {
+    let boot_ms =
+        crate::jam_sistem::sekarang_boot_ms().map_err(|_| ErrorSesi::JamMonotonikGagal)?;
+    login_pin_dengan_boot(db, user_id, pin, sekarang_ms, boot_ms)
+}
+
+/// Memverifikasi login PIN dengan nilai `CLOCK_BOOTTIME` (`boot_ms`) eksplisit.
+///
+/// # Errors
+/// Mengembalikan [`ErrorSesi`] jika akun tidak ditemukan, nonaktif, terkunci,
+/// peran tidak baku, atau PIN salah.
+pub(crate) fn login_pin_dengan_boot(
+    db: &mut Database,
+    user_id: &[u8; PANJANG_ID],
+    pin: &str,
+    sekarang_ms: i64,
+    boot_ms: i64,
+) -> Result<PenggunaAktif, ErrorSesi> {
     let tx = db
         .conn_mut()
         .transaction_with_behavior(TransactionBehavior::Immediate)?;
 
-    let pengguna = verifikasi_login_tx(&tx, user_id, pin, sekarang_ms, true);
+    let pengguna = verifikasi_login_tx(&tx, user_id, pin, sekarang_ms, boot_ms, true);
+    let _ = perbarui_last_seen_wall_ms_peringatan_tx(&tx, sekarang_ms);
     tx.commit()?;
     pengguna
 }
@@ -316,27 +413,48 @@ pub(crate) fn verifikasi_login_tx(
     user_id: &[u8; PANJANG_ID],
     pin: &str,
     sekarang_ms: i64,
+    boot_ms: i64,
     izinkan_nonaktif_pemilik_shift: bool,
 ) -> Result<PenggunaAktif, ErrorSesi> {
-    let baris: Option<(String, String, String, i64, Option<i64>, i64)> = tx
+    struct BarisLoginPengguna {
+        name: String,
+        role_str: String,
+        pin_hash: String,
+        failed_tries: i64,
+        locked_until: Option<i64>,
+        locked_until_boot_ms: Option<i64>,
+        active: i64,
+    }
+
+    let baris: Option<BarisLoginPengguna> = tx
         .query_row(
-            "SELECT name, role, pin_hash, failed_tries, locked_until, active
+            "SELECT name, role, pin_hash, failed_tries, locked_until, locked_until_boot_ms, active
              FROM app_user WHERE user_id = ?1",
             [&user_id[..]],
             |r| {
-                Ok((
-                    r.get(0)?,
-                    r.get(1)?,
-                    r.get(2)?,
-                    r.get(3)?,
-                    r.get(4)?,
-                    r.get(5)?,
-                ))
+                Ok(BarisLoginPengguna {
+                    name: r.get(0)?,
+                    role_str: r.get(1)?,
+                    pin_hash: r.get(2)?,
+                    failed_tries: r.get(3)?,
+                    locked_until: r.get(4)?,
+                    locked_until_boot_ms: r.get(5)?,
+                    active: r.get(6)?,
+                })
             },
         )
         .optional()?;
 
-    let Some((name, role_str, pin_hash, failed_tries, locked_until, active)) = baris else {
+    let Some(BarisLoginPengguna {
+        name,
+        role_str,
+        pin_hash,
+        failed_tries,
+        locked_until,
+        locked_until_boot_ms,
+        active,
+    }) = baris
+    else {
         return Err(ErrorSesi::PenggunaTidakDitemukan);
     };
 
@@ -357,18 +475,34 @@ pub(crate) fn verifikasi_login_tx(
         Peran::dari_str_baku(&role_str).ok_or(ErrorSesi::PeranTidakDikenal(role_str))?
     };
 
-    if let Some(batas) = locked_until
-        && sekarang_ms < batas
+    if let StatusKunciEvaluasi::Terkunci {
+        locked_until_boot_ms: target_baru,
+        perlu_simpan,
+    } = evaluasi_kunci_pengguna(failed_tries, locked_until, locked_until_boot_ms, boot_ms)
     {
+        if perlu_simpan {
+            tx.execute(
+                "UPDATE app_user SET locked_until_boot_ms = ?1 WHERE user_id = ?2",
+                (target_baru, &user_id[..]),
+            )?;
+        }
+        let sisa_ms = target_baru.saturating_sub(boot_ms);
+        let tampil_wall_ms = if perlu_simpan {
+            sekarang_ms.saturating_add(sisa_ms)
+        } else {
+            locked_until.unwrap_or_else(|| sekarang_ms.saturating_add(sisa_ms))
+        };
         return Err(ErrorSesi::AkunTerkunci {
-            terkunci_sampai_ms: batas,
+            terkunci_sampai_ms: tampil_wall_ms,
         });
     }
 
     let cocok = verifikasi_pin(pin, &pin_hash)?;
     if cocok {
         tx.execute(
-            "UPDATE app_user SET failed_tries = 0, locked_until = NULL WHERE user_id = ?1",
+            "UPDATE app_user
+             SET failed_tries = 0, locked_until = NULL, locked_until_boot_ms = NULL
+             WHERE user_id = ?1",
             [&user_id[..]],
         )?;
         return Ok(PenggunaAktif {
@@ -381,17 +515,22 @@ pub(crate) fn verifikasi_login_tx(
 
     let gagal_baru = failed_tries.saturating_add(1);
     if let Some(durasi) = durasi_kunci_ms(gagal_baru) {
-        let sampai = sekarang_ms.saturating_add(durasi);
+        let sampai_wall = sekarang_ms.saturating_add(durasi);
+        let sampai_boot = boot_ms.saturating_add(durasi);
         tx.execute(
-            "UPDATE app_user SET failed_tries = ?1, locked_until = ?2 WHERE user_id = ?3",
-            (gagal_baru, sampai, &user_id[..]),
+            "UPDATE app_user
+             SET failed_tries = ?1, locked_until = ?2, locked_until_boot_ms = ?3
+             WHERE user_id = ?4",
+            (gagal_baru, sampai_wall, sampai_boot, &user_id[..]),
         )?;
         Err(ErrorSesi::AkunTerkunci {
-            terkunci_sampai_ms: sampai,
+            terkunci_sampai_ms: sampai_wall,
         })
     } else {
         tx.execute(
-            "UPDATE app_user SET failed_tries = ?1, locked_until = NULL WHERE user_id = ?2",
+            "UPDATE app_user
+             SET failed_tries = ?1, locked_until = NULL, locked_until_boot_ms = NULL
+             WHERE user_id = ?2",
             (gagal_baru, &user_id[..]),
         )?;
         Err(ErrorSesi::PinSalah {
@@ -417,14 +556,38 @@ fn adalah_pemilik_shift_terbuka_tx(
 /// Membuka kunci akun pengguna lain secara offline oleh supervisor/manajer/pemilik (aturan B1).
 ///
 /// # Errors
-/// Mengembalikan [`ErrorSesi`] jika membuka kunci diri sendiri, PIN atasan salah,
-/// peran atasan tidak berwenang, atau akun target tidak ditemukan.
+/// Mengembalikan [`ErrorSesi`] jika `CLOCK_BOOTTIME` gagal dibaca, membuka kunci diri sendiri,
+/// PIN atasan salah, peran atasan tidak berwenang, atau akun target tidak ditemukan.
 pub fn buka_kunci_pengguna(
     db: &mut Database,
     actor_user_id: &[u8; PANJANG_ID],
     actor_pin: &str,
     target_user_id: &[u8; PANJANG_ID],
     sekarang_ms: i64,
+) -> Result<(), ErrorSesi> {
+    let boot_ms =
+        crate::jam_sistem::sekarang_boot_ms().map_err(|_| ErrorSesi::JamMonotonikGagal)?;
+    buka_kunci_pengguna_dengan_boot(
+        db,
+        actor_user_id,
+        actor_pin,
+        target_user_id,
+        sekarang_ms,
+        boot_ms,
+    )
+}
+
+/// Versi [`buka_kunci_pengguna`] dengan `boot_ms` eksplisit (untuk tes deterministik di `ata-core`).
+///
+/// # Errors
+/// Sama seperti [`buka_kunci_pengguna`].
+pub(crate) fn buka_kunci_pengguna_dengan_boot(
+    db: &mut Database,
+    actor_user_id: &[u8; PANJANG_ID],
+    actor_pin: &str,
+    target_user_id: &[u8; PANJANG_ID],
+    sekarang_ms: i64,
+    boot_ms: i64,
 ) -> Result<(), ErrorSesi> {
     if actor_user_id == target_user_id {
         return Err(ErrorSesi::TidakBolehBukaKunciSendiri);
@@ -435,7 +598,8 @@ pub fn buka_kunci_pengguna(
         .transaction_with_behavior(TransactionBehavior::Immediate)?;
 
     // ADR-0036 syarat a: buka_kunci_pengguna wajib tetap menolak semua pengguna active == 0.
-    let hasil_actor = verifikasi_login_tx(&tx, actor_user_id, actor_pin, sekarang_ms, false);
+    let hasil_actor =
+        verifikasi_login_tx(&tx, actor_user_id, actor_pin, sekarang_ms, boot_ms, false);
     let actor = match hasil_actor {
         Ok(pengguna) => pengguna,
         Err(err) => {
@@ -449,7 +613,9 @@ pub fn buka_kunci_pengguna(
     }
 
     let berubah = tx.execute(
-        "UPDATE app_user SET failed_tries = 0, locked_until = NULL WHERE user_id = ?1",
+        "UPDATE app_user
+         SET failed_tries = 0, locked_until = NULL, locked_until_boot_ms = NULL
+         WHERE user_id = ?1",
         [&target_user_id[..]],
     )?;
     if berubah == 0 {
@@ -1022,10 +1188,13 @@ mod tests {
         tambah_pengguna(&db, &KASIR, "Budi", Peran::Cashier, "246810", 1);
 
         let t0: i64 = 1_766_650_000_000;
+        let b0: i64 = 10_000;
 
         // 4 kali salah pertama belum mengunci.
         for i in 1..=4 {
-            let err = login_pin(&mut db, &KASIR, "000000", t0 + i * 1000).unwrap_err();
+            let err =
+                login_pin_dengan_boot(&mut db, &KASIR, "000000", t0 + i * 1000, b0 + i * 1000)
+                    .unwrap_err();
             assert!(matches!(
                 err,
                 ErrorSesi::PinSalah { sisa_percobaan } if sisa_percobaan == 5 - i
@@ -1033,43 +1202,55 @@ mod tests {
         }
 
         // Kesalahan ke-5 mengunci 5 menit.
-        let err5 = login_pin(&mut db, &KASIR, "000000", t0 + 5_000).unwrap_err();
+        let err5 =
+            login_pin_dengan_boot(&mut db, &KASIR, "000000", t0 + 5_000, b0 + 5_000).unwrap_err();
         let kunci1 = t0 + 5_000 + 5 * 60_000;
+        let boot_kunci1 = b0 + 5_000 + 5 * 60_000;
         assert!(matches!(
             err5,
             ErrorSesi::AkunTerkunci { terkunci_sampai_ms } if terkunci_sampai_ms == kunci1
         ));
 
         // Selama terkunci, bahkan PIN BENAR wajib ditolak.
-        let err_benar_saat_kunci = login_pin(&mut db, &KASIR, "246810", kunci1 - 1).unwrap_err();
+        let err_benar_saat_kunci = login_pin_dengan_boot(
+            &mut db,
+            &KASIR,
+            "246810",
+            kunci1 + 86_400_000,
+            boot_kunci1 - 1,
+        )
+        .unwrap_err();
         assert!(matches!(
             err_benar_saat_kunci,
             ErrorSesi::AkunTerkunci { terkunci_sampai_ms } if terkunci_sampai_ms == kunci1
         ));
 
-        // Setelah masa kunci lewat, salah lagi mengunci 15 menit.
-        let err6 = login_pin(&mut db, &KASIR, "999999", kunci1).unwrap_err();
+        // Setelah masa kunci boot lewat, salah lagi mengunci 15 menit.
+        let err6 =
+            login_pin_dengan_boot(&mut db, &KASIR, "999999", kunci1, boot_kunci1).unwrap_err();
         let kunci2 = kunci1 + 15 * 60_000;
+        let boot_kunci2 = boot_kunci1 + 15 * 60_000;
         assert!(matches!(
             err6,
             ErrorSesi::AkunTerkunci { terkunci_sampai_ms } if terkunci_sampai_ms == kunci2
         ));
 
-        // Setelah kunci2 lewat, PIN benar membuka dan mereset failed_tries.
-        let ok = login_pin(&mut db, &KASIR, "246810", kunci2).unwrap();
+        // Setelah boot_kunci2 lewat, PIN benar membuka dan mereset failed_tries + locked_until_boot_ms.
+        let ok = login_pin_dengan_boot(&mut db, &KASIR, "246810", kunci2, boot_kunci2).unwrap();
         assert_eq!(ok.user_id, KASIR);
         assert_eq!(ok.role, Peran::Cashier);
 
-        let (tries, locked): (i64, Option<i64>) = db
+        let (tries, locked, locked_boot): (i64, Option<i64>, Option<i64>) = db
             .conn()
             .query_row(
-                "SELECT failed_tries, locked_until FROM app_user WHERE user_id = ?1",
+                "SELECT failed_tries, locked_until, locked_until_boot_ms FROM app_user WHERE user_id = ?1",
                 [&KASIR[..]],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .unwrap();
         assert_eq!(tries, 0);
         assert_eq!(locked, None);
+        assert_eq!(locked_boot, None);
     }
 
     #[test]

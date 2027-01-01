@@ -10,35 +10,13 @@ use ata_core::sinkron_turun::proto::{
     ChangeOperation, DownlinkChange, DownlinkPacket, ProductChange,
 };
 use ata_ffi::{
-    FfiErrorUnduhJaringan, FfiIdentitasPerangkatBaru, FfiMesinKasir, FfiPembuatId,
-    FfiPengunduhSinkron, FfiSumberJam,
+    FfiErrorUnduhJaringan, FfiIdentitasPerangkatBaru, FfiMesinKasir, FfiPengunduhSinkron,
 };
 use tempfile::tempdir;
 
 const TENANT_ID: [u8; 16] = [0x11; 16];
 const STORE_ID: [u8; 16] = [0x22; 16];
 const DEVICE_ID: [u8; 16] = [0x33; 16];
-
-struct JamFfi;
-
-impl FfiSumberJam for JamFfi {
-    fn sekarang_ms(&self) -> i64 {
-        1_700_000_000_000
-    }
-
-    fn tanggal_bisnis(&self) -> u32 {
-        20_261_227
-    }
-}
-
-struct IdFfi;
-
-impl FfiPembuatId for IdFfi {
-    fn id_baru(&self) -> Vec<u8> {
-        vec![0x01; 16]
-    }
-}
-
 struct PengunduhFfiAntrean {
     halaman: Mutex<Vec<Vec<u8>>>,
     idx: AtomicUsize,
@@ -118,14 +96,8 @@ fn buat_amplop(
 fn ffi_meneruskan_progres_unduhan_lebih_dari_nol() {
     let dir = tempdir().expect("tempdir berhasil");
     let db_path = dir.path().join("ata_toko.db");
-    let mesin = FfiMesinKasir::buka(
-        db_path.to_string_lossy().into_owned(),
-        vec![0x55_u8; 32],
-        Arc::new(JamFfi),
-        Arc::new(IdFfi),
-        1,
-    )
-    .expect("buka FfiMesinKasir berhasil");
+    let mesin = FfiMesinKasir::buka(db_path.to_string_lossy().into_owned(), vec![0x55_u8; 32], 1)
+        .expect("buka FfiMesinKasir berhasil");
 
     let identitas = FfiIdentitasPerangkatBaru {
         tenant_id: TENANT_ID.to_vec(),

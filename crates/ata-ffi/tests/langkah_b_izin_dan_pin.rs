@@ -5,41 +5,12 @@
 //! - `validasi_input_pin_ffi` membatasi panjang ketikan PIN ke 6 digit (`ADR-0046`).
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, AtomicU8, Ordering};
 
 use ata_core::db::{KunciDb, buka_db};
 use ata_core::sesi::buat_hash_pin;
-use ata_core::tanggal::tanggal_bisnis_wib_dari_ms;
 use ata_ffi::barang_satuan::FfiTambahBarisSatuanInput;
 use ata_ffi::tampilan_thin_ui::{FfiModeJualSatuan, validasi_input_pin_ffi};
-use ata_ffi::{
-    FfiAction, FfiMesinKasir, FfiPembuatId, FfiScreen, FfiSumberJam, FfiUiError, FfiUiErrorCode,
-};
-
-struct JamUji(AtomicI64);
-impl JamUji {
-    fn baru(ms: i64) -> Self {
-        Self(AtomicI64::new(ms))
-    }
-    fn atur(&self, ms: i64) {
-        self.0.store(ms, Ordering::SeqCst);
-    }
-}
-impl FfiSumberJam for JamUji {
-    fn sekarang_ms(&self) -> i64 {
-        self.0.load(Ordering::SeqCst)
-    }
-    fn tanggal_bisnis(&self) -> u32 {
-        tanggal_bisnis_wib_dari_ms(self.sekarang_ms())
-    }
-}
-
-struct IdUji(AtomicU8);
-impl FfiPembuatId for IdUji {
-    fn id_baru(&self) -> Vec<u8> {
-        vec![self.0.fetch_add(1, Ordering::SeqCst); 16]
-    }
-}
+use ata_ffi::{FfiAction, FfiMesinKasir, FfiScreen, FfiUiError, FfiUiErrorCode};
 
 fn id(b: u8) -> Vec<u8> {
     vec![b; 16]
@@ -51,10 +22,7 @@ fn kode_err(err: FfiUiError) -> FfiUiErrorCode {
     }
 }
 
-fn siapkan_mesin_dan_db(
-    jalur: &std::path::Path,
-    jam: Arc<JamUji>,
-) -> Result<Arc<FfiMesinKasir>, String> {
+fn siapkan_mesin_dan_db(jalur: &std::path::Path) -> Result<Arc<FfiMesinKasir>, String> {
     let kunci = [0x61u8; 32];
     {
         let db =
@@ -88,14 +56,8 @@ fn siapkan_mesin_dan_db(
         .map_err(|e| format!("product_unit: {e}"))?;
     }
 
-    FfiMesinKasir::buka(
-        jalur.to_string_lossy().into_owned(),
-        kunci.to_vec(),
-        jam,
-        Arc::new(IdUji(AtomicU8::new(100))),
-        1,
-    )
-    .map_err(|e| format!("buka mesin: {e:?}"))
+    FfiMesinKasir::buka(jalur.to_string_lossy().into_owned(), kunci.to_vec(), 1)
+        .map_err(|e| format!("buka mesin: {e:?}"))
 }
 
 fn pastikan_ditolak_unauthorized<T>(
@@ -155,8 +117,7 @@ fn pastikan_lima_metode_ditolak(mesin: &FfiMesinKasir, label: &str) -> Result<()
 fn lima_celah_ffi_ditolak_tanpa_login_dan_saat_hanya_tutup_shift() {
     let dir = tempfile::tempdir().expect("tempdir");
     let jalur = dir.path().join("izin_b.db");
-    let jam = Arc::new(JamUji::baru(1_700_000_000_000));
-    let mesin = siapkan_mesin_dan_db(&jalur, Arc::clone(&jam)).expect("siapkan mesin");
+    let mesin = siapkan_mesin_dan_db(&jalur).expect("siapkan mesin");
 
     // 1. Belum login: semua 5 metode wajib ditolak.
     pastikan_lima_metode_ditolak(&mesin, "tanpa_login").expect("tanpa_login wajib ditolak");
@@ -230,9 +191,7 @@ fn tutup_kasir_wajib_pin_dan_kunci_lima_kali_salah_serta_pin_6_digit() {
 
     let dir = tempfile::tempdir().expect("tempdir");
     let jalur = dir.path().join("q2_b.db");
-    let awal = 1_700_000_000_000;
-    let jam = Arc::new(JamUji::baru(awal));
-    let mesin = siapkan_mesin_dan_db(&jalur, Arc::clone(&jam)).expect("siapkan mesin");
+    let mesin = siapkan_mesin_dan_db(&jalur).expect("siapkan mesin");
 
     mesin
         .dispatch(FfiAction::Login {
@@ -283,6 +242,7 @@ fn tutup_kasir_wajib_pin_dan_kunci_lima_kali_salah_serta_pin_6_digit() {
     assert_eq!(kode_err(err_kunci), FfiUiErrorCode::UserLocked);
 
     // Bahkan PIN benar ditolak selama masa kunci aktif.
+    // Pengecekan lompatan waktu 5 menit + 1 ms dipindah ke `crates/ata-core/tests/adr_0049_jam_dan_id.rs`.
     let err_benar_saat_kunci = mesin
         .dispatch(FfiAction::CloseSession {
             counted_cash: 100_000,
@@ -291,16 +251,4 @@ fn tutup_kasir_wajib_pin_dan_kunci_lima_kali_salah_serta_pin_6_digit() {
         })
         .expect_err("PIN benar tetap ditolak saat terkunci");
     assert_eq!(kode_err(err_benar_saat_kunci), FfiUiErrorCode::UserLocked);
-
-    // Setelah masa kunci lewat (5 menit + 1 ms), PIN benar berhasil menutup shift.
-    jam.atur(awal + 5 * 60_000 + 1);
-    let st_akhir = mesin
-        .dispatch(FfiAction::CloseSession {
-            counted_cash: 100_000,
-            deposited_cash: 0,
-            pin: "123456".to_owned(),
-        })
-        .expect("tutup shift setelah masa kunci berakhir");
-    assert_eq!(st_akhir.screen, FfiScreen::BukaKasir);
-    assert!(st_akhir.session.is_none());
 }

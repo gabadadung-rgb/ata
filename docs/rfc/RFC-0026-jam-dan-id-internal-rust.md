@@ -1,10 +1,9 @@
 # RFC-0026: Jam dan Pembuat ID di Dalam `ata-core` (Zero Trust)
 
 - **Tanggal:** 2027-01-01
-- **Status:** Usulan — menunggu persetujuan pemilik (Tahap A)
+- **Status:** Disetujui dengan penyesuaian pemilik — dicatat di `docs/adr/ADR-0049-jam-dan-id-internal-rust.md` (PR #138).
 - **Basis kode:** `main` (`ed1d727`, setelah PR #137)
-- **Terkait:** Temuan audit (a) pasca PR #135, `crates/ata-ffi/src/lib.rs`, `crates/ata-ffi/src/tampilan_thin_ui.rs`, `crates/ata-core/src/sesi.rs`, `crates/ata-core/src/otorisasi.rs`, `crates/ata-core/src/enkripsi_sesi_dan_rotasi.rs`, `crates/ata-core/src/id_uuid.rs`, `crates/ata-core/src/tanggal.rs`, `crates/ata-core/migrations/0001_skema_awal.sql`
-- **Tindak lanjut setelah disetujui (Tahap B):** `ADR-0049`, perubahan kode, dan tes negatif untuk tiap skenario.
+- **Terkait:** Temuan audit (a) pasca PR #135, `docs/adr/ADR-0049-jam-dan-id-internal-rust.md`, `crates/ata-ffi/src/lib.rs`, `crates/ata-ffi/src/tampilan_thin_ui.rs`, `crates/ata-core/src/sesi.rs`, `crates/ata-core/src/otorisasi.rs`, `crates/ata-core/src/enkripsi_sesi_dan_rotasi.rs`, `crates/ata-core/src/id_uuid.rs`, `crates/ata-core/src/tanggal.rs`, `crates/ata-core/migrations/0013_jangkar_jam_keamanan.sql`
 
 ---
 
@@ -153,33 +152,35 @@ Sesuai `kontrak-kerja.md`, keduanya **belum** ditambahkan ke `Cargo.toml` mana p
 
 ---
 
-## 7. Perubahan Skema Database dan Ketersediaan `boot_id` di Android
+## 7. Keputusan Akhir Migrasi `0013` dan `last_seen_wall_ms`
 
-### 7.1 Apakah `boot_id` bisa dibaca aplikasi Android?
-- Di **Linux desktop/server**, `/proc/sys/kernel/random/boot_id` umumnya dapat dibaca proses biasa.
-- Di **Android modern (SELinux `untrusted_app`, terutama API 29+)**, akses langsung ke `/proc/sys/kernel/random/boot_id` **diblokir/ditolak SELinux** pada banyak perangkat dan versi Android — tidak boleh dianggap selalu tersedia di produksi.
-- Android menyediakan `Settings.Global.BOOT_COUNT` (API 24+), tetapi membacanya membutuhkan panggilan framework Android lewat Kotlin/JNI (artinya bergantung pada lapisan UI yang tidak dipercaya / *zero trust*).
+### 7.1 Aturan kunci PIN berbasis `CLOCK_BOOTTIME` saja
+- **Jam dinding (`locked_until`) tidak pernah membuka kunci.**
+- Di `app_user` cukup menambah satu kolom: **`locked_until_boot_ms INTEGER`** (tanpa `boot_id`, tanpa `last_lock_set_boot_ms`, dan tanpa logika clamp jam dinding).
+- Misal `D = durasi_kunci_ms(failed_tries)` (5/15/30/60 menit; untuk baris korup yang terkunci tapi `failed_tries < 5`, pakai batas konservatif 60 menit):
+  - `boot_now >= locked_until_boot_ms` → **terbuka**.
+  - `boot_now < locked_until_boot_ms - D` → set `locked_until_boot_ms = boot_now + D`, **simpan ke DB**, **terkunci**.
+  - Selain itu → **terkunci**.
+- Baris lama yang punya `locked_until IS NOT NULL` tetapi `locked_until_boot_ms IS NULL` dianggap **terkunci selama `D` penuh** (disimpan `boot_now + D`).
+- Status terkunci yang dikirim ke layar (`ViewState.users`) memakai aturan yang **sama persis**.
+- Gagal membaca `CLOCK_BOOTTIME` = **tolak** (*fail-closed*).
 
-### 7.2 Apa yang terjadi jika `boot_id` tidak bisa dibaca? (Fallback *fail-closed*)
-Aplikasi **tidak boleh error/crash** dan **tidak boleh mematikan kunci PIN**:
-1. `locked_boot_id` disimpan sebagai `NULL` bila `boot_id` tidak terbaca.
-2. Saat aplikasi dibuka ulang dan `locked_boot_id` bernilai `NULL`:
-   - Jika `boot_now_ms < locked_until_boot_ms - durasi_kunci_ms(failed_tries)` atau `boot_now_ms < last_lock_set_boot_ms` (artinya `CLOCK_BOOTTIME` pasti sudah reset karena HP benar-benar restart): anggap sesi boot baru, lalu gunakan aturan **fallback dinding + jangkar boot baru anti-jalan-pintas** (Bagian 5.1 butir 1).
-   - Jika `boot_now_ms >= last_lock_set_boot_ms` dan `boot_now_ms < locked_until_boot_ms`: **tetap kunci** (*fail-closed*). Kasus tepi langka: bila HP di-restart lalu didiamkan cukup lama sehingga `CLOCK_BOOTTIME` baru kebetulan menyusul angka lama, pengguna hanya menunggu sedikit lebih lama (tetap dibatasi paling lama `durasi_kunci_ms(failed_tries)` = 5–60 menit), **tidak pernah** lebih cepat.
-3. Selama aplikasi tetap terbuka, setiap `SesiPemilik` dan `TiketAksi` memakai `CLOCK_BOOTTIME` langsung di memori sehingga tidak terpengaruh sama sekali oleh ketiadaan `boot_id`.
+### 7.2 `last_seen_wall_ms` (hanya untuk peringatan) dan cara resetnya
+- Kolom `device_state.last_seen_wall_ms INTEGER NOT NULL DEFAULT 0` **hanya dipakai untuk peringatan jam mundur** — tidak pernah memblokir penjualan dan tidak pernah membuka kunci PIN.
+- **Cara reset bila jam pernah loncat jauh ke depan:**
+  1. **Otomatis saat online:** ketika sinkronisasi berhasil menerima waktu resmi dari server (`server_time_ms`), `ata-core` dapat mereset `last_seen_wall_ms = server_time_ms` (dan mencatat peristiwa audit).
+  2. **Manual (bila belum ada jalur server):** hanya lewat prosedur admin/pemilik yang diaudit (belum dibuka sebagai ekspor FFI tanpa izin pada PR ini).
+- **Dampaknya ke UUIDv7:**
+  - `PembuatUuidV7` menjaga urutan monotonik di memori lewat `ms_terakhir`.
+  - Jika `last_seen_wall_ms` pernah loncat jauh ke depan lalu direset ke waktu sebenarnya, UUIDv7 baru yang dibuat pasca-restart dapat memiliki awalan *timestamp* 48-bit yang **lebih kecil** dari UUIDv7 yang dibuat saat jam loncat.
+  - UUIDv7 baru **tetap unik secara global** karena 74 bit sisanya (urutan + acak kriptografis dari `SystemRandom`).
+  - Urutan resmi perintah di server **tidak** bergantung pada UUIDv7, melainkan pada `device_seq` dan rantai hash `head_hash`.
 
 ### 7.3 Migrasi baru (tanpa mengubah migrasi lama)
 Migrasi lama (`0001_skema_awal.sql` s.d. `0012_sale_line_satuan_snapshot.sql`) **tidak diubah**.
-Jika disetujui, perubahan dilakukan lewat **migrasi baru** `crates/ata-core/migrations/0013_jangkar_jam_keamanan.sql`:
-
-1. Pada `app_user` (nullable agar data lama aman):
-   - `locked_until_boot_ms INTEGER` — target akhir kunci dalam `CLOCK_BOOTTIME` (ms).
-   - `last_lock_set_boot_ms INTEGER` — nilai `CLOCK_BOOTTIME` saat kunci dipasang/di-clamp (untuk deteksi reset boot konservatif saat `boot_id` tidak tersedia).
-   - `locked_boot_id TEXT` — identitas boot jika tersedia di OS (opsional, boleh `NULL` di Android).
-2. Pada `device_state`:
-   - `last_seen_wall_ms INTEGER NOT NULL DEFAULT 0` — waktu dinding UTC tertinggi yang pernah diamati `ata-core` (untuk mendeteksi jam mundur dan menjaga UUIDv7 tetap monotonik lintas restart).
-
-Catatan: tidak ada perubahan wajib pada skema PostgreSQL server pada Tahap B ini, karena server memang sudah/dapat mencatat `received_at` saat menerima perintah.
+Migrasi baru: `crates/ata-core/migrations/0013_jangkar_jam_keamanan.sql`:
+- `ALTER TABLE app_user ADD COLUMN locked_until_boot_ms INTEGER;`
+- `ALTER TABLE device_state ADD COLUMN last_seen_wall_ms INTEGER NOT NULL DEFAULT 0;`
 
 ---
 
@@ -189,17 +190,16 @@ Walau jam dan ID sudah sepenuhnya dipindahkan ke dalam Rust dan memakai `CLOCK_B
 
 1. **Perangkat di-root / proses aplikasi dimodifikasi (*binary patching*):** penyerang yang menguasai OS Android dapat memalsukan nilai kembalian syscall `clock_gettime(CLOCK_BOOTTIME)` atau `CLOCK_REALTIME`, atau mengedit berkas SQLCipher bila kunci diekstrak dari memori.
 2. **Offline penuh tanpa pernah menyentuh server:** perangkat yang sengaja tidak pernah online dapat mengganti jam dinding sebelum membuka shift baru sehingga `business_date` dan `occurred_at_ms` tidak cocok dengan waktu nyata dunia. Perangkat tidak punya bukti waktu eksternal (*trusted time source*) saat offline.
-3. **HP di-restart berulang untuk mengacaukan `CLOCK_BOOTTIME`:** `CLOCK_BOOTTIME` selalu mulai lagi dari `0` setelah restart. Itulah sebabnya kita tetap menyimpan `locked_until_wall_ms` sebagai lapisan cadangan dengan aturan anti-jalan-pintas, meskipun jam dinding saat HP mati tetap berada di luar kendali aplikasi offline.
+3. **HP di-restart berulang untuk mengacaukan `CLOCK_BOOTTIME`:** `CLOCK_BOOTTIME` selalu mulai lagi dari `0` setelah restart. Dengan aturan `boot_now < locked_until_boot_ms - D => boot_now + D`, restart berulang justru **mengulang masa tunggu penuh `D`** (tidak bisa membuka kunci lebih cepat).
 4. **Reset/tamper waktu di server-less mode:** audit definitif urutan waktu lintas perangkat dan deteksi manipulasi jam hanya bisa dibuktikan di **server** (berdasarkan `received_at`, `device_seq`, dan rantai hash `head_hash`).
-5. **Pengembalian salinan database lama (*DB rollback / snapshot restore*):** jika pihak yang punya akses penuh ke berkas perangkat menyimpan salinan lama `ata_toko.db` lalu menimpakannya kembali setelah 4–5 kali salah PIN, hitungan `failed_tries` dan `locked_until` akan **ikut kembali ke keadaan lama** sehingga batas percobaan PIN bisa diulang. Tanpa penghitung monotonic di perangkat keras aman (*tamper-resistant hardware*) atau konfirmasi online ke server, aplikasi lokal tidak dapat mencegah *rollback* berkas DB.
+5. **Pengembalian salinan database lama (*DB rollback / snapshot restore*):** jika pihak yang punya akses penuh ke berkas perangkat menyimpan salinan lama `ata_toko.db` lalu menimpakannya kembali setelah 4–5 kali salah PIN, hitungan `failed_tries` dan `locked_until_boot_ms` akan **ikut kembali ke keadaan lama** sehingga batas percobaan PIN bisa diulang. Tanpa penghitung monotonic di perangkat keras aman (*tamper-resistant hardware*) atau konfirmasi online ke server, aplikasi lokal tidak dapat mencegah *rollback* berkas DB.
 
 ---
 
-## 9. Ringkasan Pertanyaan untuk Keputusan Pemilik
+## 9. Keputusan Pemilik (Diterima untuk Tahap B)
 
-Sebelum masuk ke **Tahap B** (`ADR-0049`, kode, dan tes negatif), mohon keputusan pemilik atas 4 hal berikut:
-
-1. **Jalur tes jam di FFI (Bagian 2):** setuju **Opsi A** (hapus `FfiSumberJam` & `FfiPembuatId` dari produksi dan debug aplikasi tanpa feature baru di `ata-ffi`; pindahkan 2 tes lompatan waktu ke `ata-core` sesuai tabel 2.5)?
-2. **`tanggal_bisnis_wib_ffi(epoch_ms)` (Bagian 3):** apakah diubah menjadi `tanggal_bisnis_wib_sekarang_ffi()` tanpa parameter, atau dihapus sekalian bila semua `business_date` sudah dikirim dari `ViewState`?
-3. **Library untuk `CLOCK_BOOTTIME` (Bagian 6):** setuju **Opsi 1** (mempromosikan `rustix` `1.1.7` yang sudah ada di `Cargo.lock` menjadi dependensi langsung `ata-core`, tanpa `unsafe` buatan sendiri)?
-4. **Migrasi `0013_jangkar_jam_keamanan.sql` (Bagian 7):** setuju menambah kolom `locked_until_boot_ms`, `last_lock_set_boot_ms`, `locked_boot_id` di `app_user` dan `last_seen_wall_ms` di `device_state`?
+1. **Opsi A:** disetujui — hapus `FfiSumberJam` & `FfiPembuatId` tanpa feature baru di `ata-ffi`; pindahkan 2 tes lompatan waktu ke `ata-core` sesuai tabel 2.5.
+2. **`tanggal_bisnis_wib_ffi`:** dihapus.
+3. **Opsi 1 (`rustix 1.1.7`):** disetujui jadi dependensi langsung `ata-core`. Gagal membaca `CLOCK_BOOTTIME` = tolak (*fail-closed*).
+4. **Migrasi `0013`:** disetujui dengan `app_user.locked_until_boot_ms` saja (tanpa `boot_id`, `last_lock_set_boot_ms`, dan clamp jam dinding). Baris lama `locked_until` tanpa `locked_until_boot_ms` terkunci selama `D` penuh. `ViewState` memakai aturan sama.
+5. **`last_seen_wall_ms`:** hanya untuk peringatan jam mundur; reset & dampaknya ke UUIDv7 dijelaskan di Bagian 7.2.

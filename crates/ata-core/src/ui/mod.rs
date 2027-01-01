@@ -70,6 +70,13 @@ pub trait SumberJam: Send + Sync {
     fn sekarang_ms(&self) -> i64;
     /// Tanggal bisnis lokal dalam format `YYYYMMDD`.
     fn tanggal_bisnis(&self) -> u32;
+    /// Waktu monotonik `CLOCK_BOOTTIME` (ms) yang tetap berjalan saat HP tidur.
+    ///
+    /// # Errors
+    /// Mengembalikan [`crate::jam_sistem::ErrorJam`] bila jam monotonik gagal dibaca.
+    fn boot_ms(&self) -> Result<i64, crate::jam_sistem::ErrorJam> {
+        crate::jam_sistem::sekarang_boot_ms()
+    }
 }
 
 /// Pembuat ID unik 16 byte (misalnya UUIDv7 dari platform atau generator tes).
@@ -420,7 +427,7 @@ impl MesinKasir {
                 _ => UiError::kode(UiErrorCode::InvalidInput),
             })?;
             dalam.state_seq = dalam.state_seq.saturating_add(1);
-            let s = susun_view_state(&dalam, sekarang_ms)?;
+            let s = susun_view_state(&dalam, &*self.inti.jam)?;
             (dalam.state_seq, s)
         };
         self.inti.kirim_ke_pengamat(seq, &state);
@@ -455,7 +462,7 @@ impl MesinKasir {
             .map_err(|e| UiError::dengan_detail(UiErrorCode::DbError, e.to_string()))?;
             dalam.downlink_error_memori = None;
             dalam.state_seq = dalam.state_seq.saturating_add(1);
-            let s = susun_view_state(&dalam, self.inti.jam.sekarang_ms())?;
+            let s = susun_view_state(&dalam, &*self.inti.jam)?;
             (hasil, dalam.state_seq, s)
         };
         self.inti.kirim_ke_pengamat(seq, &state);
@@ -710,11 +717,7 @@ impl MesinKasir {
                 dalam.state_seq = dalam.state_seq.saturating_add(1);
             }
             let seq = dalam.state_seq;
-            (
-                susun_view_state(&dalam, self.inti.jam.sekarang_ms()),
-                perlu_notif,
-                seq,
-            )
+            (susun_view_state(&dalam, &*self.inti.jam), perlu_notif, seq)
         };
 
         let state = hasil?;

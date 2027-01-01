@@ -84,9 +84,15 @@ pub fn validasi_input_pin_ffi(input: String) -> bool {
     ata_core::pin_dan_bawaan::validasi_input_pin_sedang_diketik(&input)
 }
 
-/// Membentuk UUIDv7 16 byte monotonik (RFC 9562) di `ata-core`.
+/// Membentuk UUIDv7 16 byte monotonik (RFC 9562) di `ata-core` memakai jam internal Rust.
 #[uniffi::export]
-pub fn buat_uuid_v7_baru_ffi(sekarang_ms: i64) -> Result<Vec<u8>, FfiUiError> {
+pub fn buat_uuid_v7_baru_ffi() -> Result<Vec<u8>, FfiUiError> {
+    let sekarang_ms = ata_core::jam_sistem::sekarang_wall_ms().map_err(|e| FfiUiError::Kode {
+        code: FfiUiErrorCode::DeviceNotReady,
+        detail: Some(e.to_string()),
+        sisa_percobaan: None,
+        locked_until_ms: None,
+    })?;
     ata_core::id_uuid::buat_uuid_v7_baru(sekarang_ms)
         .map(|b| b.to_vec())
         .map_err(|e| FfiUiError::Kode {
@@ -144,12 +150,6 @@ fn ke_id_16(bytes: &[u8], nama: &str) -> Result<[u8; PANJANG_ID], FfiUiError> {
 #[uniffi::export]
 pub fn format_qty_milli_ffi(qty_milli: i64) -> String {
     format_qty_milli(qty_milli)
-}
-
-/// Menghitung tanggal bisnis `YYYYMMDD` zona waktu WIB (UTC+7) di `ata-core`.
-#[uniffi::export]
-pub fn tanggal_bisnis_wib_ffi(epoch_ms: i64) -> u32 {
-    ata_core::tanggal::tanggal_bisnis_wib_dari_ms(epoch_ms)
 }
 
 /// Memvalidasi teks nominal uang bulat rupiah non-negatif dari layar kasir di `ata-core`.

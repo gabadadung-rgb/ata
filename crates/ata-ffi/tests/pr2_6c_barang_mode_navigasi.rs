@@ -70,42 +70,12 @@ fn harus_keluar_menyiapkan_data_toko_ffi_dua_kombinasi() {
 #[cfg(feature = "dev-seed")]
 #[test]
 fn daftar_barang_dengan_satuan_urut_stabil_dan_flag_titipan() {
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicU64, Ordering};
-
+    use ata_ffi::FfiMesinKasir;
     use ata_ffi::barang_satuan::{FfiBarangBaruInput, FfiSatuanInput};
-    use ata_ffi::{FfiMesinKasir, FfiPembuatId, FfiSumberJam};
-
-    struct JamUji;
-    impl FfiSumberJam for JamUji {
-        fn sekarang_ms(&self) -> i64 {
-            1_700_000_000_000
-        }
-        fn tanggal_bisnis(&self) -> u32 {
-            20261231
-        }
-    }
-
-    struct IdUji(AtomicU64);
-    impl FfiPembuatId for IdUji {
-        fn id_baru(&self) -> Vec<u8> {
-            let n = self.0.fetch_add(1, Ordering::SeqCst);
-            let mut out = [0u8; 16];
-            out[8..16].copy_from_slice(&n.to_be_bytes());
-            out.to_vec()
-        }
-    }
-
     let dir = tempfile::tempdir().expect("tempdir");
     let db_path = dir.path().join("uji_pr26c.db");
-    let mesin = FfiMesinKasir::buka(
-        db_path.to_string_lossy().to_string(),
-        vec![0x44u8; 32],
-        Arc::new(JamUji),
-        Arc::new(IdUji(AtomicU64::new(1))),
-        1,
-    )
-    .expect("buka FfiMesinKasir");
+    let mesin = FfiMesinKasir::buka(db_path.to_string_lossy().to_string(), vec![0x44u8; 32], 1)
+        .expect("buka FfiMesinKasir");
     let _ = mesin.isi_data_contoh_dev().expect("seed dev");
     {
         let kunci_db = ata_core::db::KunciDb::dari_bytes([0x44u8; 32]);

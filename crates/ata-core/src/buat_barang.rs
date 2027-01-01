@@ -305,6 +305,9 @@ pub fn simpan_barang_baru(
         .map_err(|_| ErrorBuatBarang::PesanTidakValid("product_id wajib 16 byte".to_owned()))?;
 
     let occurred_at_ms = jam.sekarang_ms();
+    let boot_ms = jam.boot_ms().map_err(|e| {
+        ErrorBuatBarang::Otorisasi(crate::otorisasi::ErrorOtorisasi::Sesi(e.to_string()))
+    })?;
     let business_date = crate::tanggal::tanggal_bisnis_wib_dari_ms(occurred_at_ms);
     let actor_user_id = tiket.user_id();
 
@@ -316,7 +319,7 @@ pub fn simpan_barang_baru(
     let state = crate::sesi::baca_device_state(&tx)
         .map_err(|e| ErrorBuatBarang::Database(format!("gagal baca device_state: {e}")))?;
 
-    crate::otorisasi::verifikasi_tiket_tambah_barang_tx(&tx, &tiket, &state, occurred_at_ms)
+    crate::otorisasi::verifikasi_tiket_tambah_barang_tx(&tx, &tiket, &state, boot_ms)
         .map_err(ErrorBuatBarang::Otorisasi)?;
 
     let header = crate::perintah::CommandHeader {

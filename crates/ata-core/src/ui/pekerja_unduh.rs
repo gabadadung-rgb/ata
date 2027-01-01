@@ -144,7 +144,7 @@ impl IntiMesin {
             }
             dalam.downlink_in_progress = berjalan;
             dalam.state_seq = dalam.state_seq.saturating_add(1);
-            susun_view_state(&dalam, self.jam.sekarang_ms())
+            susun_view_state(&dalam, &*self.jam)
                 .ok()
                 .map(|s| (dalam.state_seq, s))
         };
@@ -164,7 +164,7 @@ impl IntiMesin {
             dalam.downlink_error_memori = Some(kode_error.to_owned());
             let next = catat_error_unduh(dalam.db.conn(), kode_error, self.jam.sekarang_ms()).ok();
             dalam.state_seq = dalam.state_seq.saturating_add(1);
-            let snap = susun_view_state(&dalam, self.jam.sekarang_ms())
+            let snap = susun_view_state(&dalam, &*self.jam)
                 .ok()
                 .map(|s| (dalam.state_seq, s));
             (next, snap)
@@ -271,7 +271,7 @@ impl IntiMesin {
                     let mut dalam = self.dalam.lock().map_err(|_| "INTERNAL_LOCK".to_owned())?;
                     let _ = mulai_atau_ulang_unduh_ulang(dalam.db.conn_mut(), server_epoch);
                     dalam.state_seq = dalam.state_seq.saturating_add(1);
-                    let snap = susun_view_state(&dalam, self.jam.sekarang_ms())
+                    let snap = susun_view_state(&dalam, &*self.jam)
                         .ok()
                         .map(|s| (dalam.state_seq, s));
                     drop(dalam);
@@ -436,7 +436,7 @@ impl IntiMesin {
                     }
                 };
                 dalam.state_seq = dalam.state_seq.saturating_add(1);
-                let snap = susun_view_state(&dalam, self.jam.sekarang_ms())
+                let snap = susun_view_state(&dalam, &*self.jam)
                     .ok()
                     .map(|s| (dalam.state_seq, s));
                 (langkah, snap)

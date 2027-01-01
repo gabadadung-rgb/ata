@@ -5,35 +5,11 @@
 //!   bukan `DbError`.
 //! - Memastikan error SQLite asli tetap `DbError` dengan `detail == None`.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-
 use ata_core::db::{KunciDb, buka_db};
 use ata_ffi::barang_satuan::{
     FfiBarangBaruInput, FfiSatuanInput, FfiTambahBarisSatuanInput, hitung_beli_nominal_ffi,
 };
-use ata_ffi::{FfiAction, FfiMesinKasir, FfiPembuatId, FfiSumberJam, FfiUiError, FfiUiErrorCode};
-
-struct JamUji;
-impl FfiSumberJam for JamUji {
-    fn sekarang_ms(&self) -> i64 {
-        1_700_000_000_000
-    }
-    fn tanggal_bisnis(&self) -> u32 {
-        20261230
-    }
-}
-
-struct IdUji(AtomicU64);
-impl FfiPembuatId for IdUji {
-    fn id_baru(&self) -> Vec<u8> {
-        let n = self.0.fetch_add(1, Ordering::SeqCst);
-        let mut out = [0u8; 16];
-        out[8..16].copy_from_slice(&n.to_be_bytes());
-        out.to_vec()
-    }
-}
-
+use ata_ffi::{FfiAction, FfiMesinKasir, FfiUiError, FfiUiErrorCode};
 fn id(n: u8) -> Vec<u8> {
     vec![n; 16]
 }
@@ -99,14 +75,7 @@ fn ffi_tujuh_kode_error_baru_dan_duplikat_sku_barcode() {
     let db_str = db_path.to_string_lossy().to_string();
     let kunci = vec![0x35u8; 32];
 
-    let mesin = FfiMesinKasir::buka(
-        db_str.clone(),
-        kunci.clone(),
-        Arc::new(JamUji),
-        Arc::new(IdUji(AtomicU64::new(1))),
-        1,
-    )
-    .expect("buka mesin");
+    let mesin = FfiMesinKasir::buka(db_str.clone(), kunci.clone(), 1).expect("buka mesin");
     mesin.isi_data_contoh_dev().expect("isi dev");
     {
         let kunci_db = ata_core::db::KunciDb::dari_bytes([0x35u8; 32]);
@@ -294,14 +263,7 @@ fn ffi_tujuh_kode_error_baru_dan_duplikat_sku_barcode() {
             .expect("nonaktifkan unit");
     }
 
-    let mesin = FfiMesinKasir::buka(
-        db_str,
-        kunci,
-        Arc::new(JamUji),
-        Arc::new(IdUji(AtomicU64::new(100))),
-        1,
-    )
-    .expect("buka ulang mesin");
+    let mesin = FfiMesinKasir::buka(db_str, kunci, 1).expect("buka ulang mesin");
     let _ = mesin
         .dispatch(FfiAction::Login {
             user_id,
@@ -344,14 +306,8 @@ fn ffi_tujuh_kode_error_baru_dan_duplikat_sku_barcode() {
             .execute("DROP TABLE barcode", [])
             .expect("drop barcode");
     }
-    let mesin = FfiMesinKasir::buka(
-        db_path.to_string_lossy().to_string(),
-        vec![0x35u8; 32],
-        Arc::new(JamUji),
-        Arc::new(IdUji(AtomicU64::new(200))),
-        1,
-    )
-    .expect("buka ulang mesin db rusak");
+    let mesin = FfiMesinKasir::buka(db_path.to_string_lossy().to_string(), vec![0x35u8; 32], 1)
+        .expect("buka ulang mesin db rusak");
     mesin
         .dispatch(ata_ffi::FfiAction::Login {
             user_id: vec![0x99u8; 16],

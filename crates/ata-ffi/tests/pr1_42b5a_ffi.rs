@@ -1,35 +1,11 @@
 //! Tes prasyarat PR-1 (`4.2b.5a`, `ADR-0029`) di sisi `ata-ffi`.
 
-use std::sync::Arc;
-
 use ata_core::pendaftaran::{hash_kode_daftar, pesan_bukti_kunci};
 use ata_ffi::{
-    FfiIdentitasPerangkatBaru, FfiMesinKasir, FfiPembuatId, FfiSumberJam, FfiUiError,
-    FfiUiErrorCode, buat_bukti_daftar_ed25519,
+    FfiIdentitasPerangkatBaru, FfiMesinKasir, FfiUiError, FfiUiErrorCode, buat_bukti_daftar_ed25519,
 };
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use tempfile::tempdir;
-
-struct JamFfi;
-
-impl FfiSumberJam for JamFfi {
-    fn sekarang_ms(&self) -> i64 {
-        1_700_000_000_000
-    }
-
-    fn tanggal_bisnis(&self) -> u32 {
-        20_261_227
-    }
-}
-
-struct IdFfi;
-
-impl FfiPembuatId for IdFfi {
-    fn id_baru(&self) -> Vec<u8> {
-        vec![0x01; 16]
-    }
-}
-
 #[test]
 fn buat_bukti_daftar_ed25519_valid_dan_tolak_masukan_salah() {
     let seed = vec![0x42_u8; 32];
@@ -92,14 +68,8 @@ fn buat_bukti_daftar_ed25519_valid_dan_tolak_masukan_salah() {
 fn ffi_already_registered_dan_field_progres_sync_view() {
     let dir = tempdir().expect("tempdir berhasil");
     let db_path = dir.path().join("ata_toko.db");
-    let mesin = FfiMesinKasir::buka(
-        db_path.to_string_lossy().into_owned(),
-        vec![0x55_u8; 32],
-        Arc::new(JamFfi),
-        Arc::new(IdFfi),
-        1,
-    )
-    .expect("buka FfiMesinKasir berhasil");
+    let mesin = FfiMesinKasir::buka(db_path.to_string_lossy().into_owned(), vec![0x55_u8; 32], 1)
+        .expect("buka FfiMesinKasir berhasil");
 
     let awal = mesin.state_saat_ini().expect("state awal valid");
     assert_eq!(awal.sync.downlink_pages_done, 0);

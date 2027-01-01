@@ -18,7 +18,8 @@ use crate::penjualan::{
 };
 use crate::perintah::PANJANG_ID;
 use crate::sesi::{
-    InputBukaKasir, InputKasGerak, InputTutupKasir, buka_kasir, catat_kas, login_pin, tutup_kasir,
+    InputBukaKasir, InputKasGerak, InputTutupKasir, buka_kasir, catat_kas, login_pin_dengan_boot,
+    tutup_kasir,
 };
 use crate::uang::SKALA_MILLI;
 
@@ -78,8 +79,15 @@ pub(super) fn jalankan_aksi(
             Err(UiError::kode(UiErrorCode::FeatureNotAvailable))
         }
         Action::Login { user_id, pin } => {
-            let pengguna = login_pin(&mut dalam.db, &user_id, &pin, jam.sekarang_ms())
-                .map_err(peta_error_sesi)?;
+            let boot_ms = jam.boot_ms().map_err(|_| {
+                UiError::dengan_detail(
+                    UiErrorCode::DeviceNotReady,
+                    "jam_monotonik_gagal".to_owned(),
+                )
+            })?;
+            let pengguna =
+                login_pin_dengan_boot(&mut dalam.db, &user_id, &pin, jam.sekarang_ms(), boot_ms)
+                    .map_err(peta_error_sesi)?;
             let terbatas = pengguna.hanya_tutup_shift;
             dalam.cashier = Some(pengguna);
             dalam.last_price_changes.clear();
@@ -358,10 +366,23 @@ pub(super) fn jalankan_aksi(
             pin,
         } => {
             let actor_user_id = wajib_login(dalam)?;
+            let boot_ms = jam.boot_ms().map_err(|_| {
+                UiError::dengan_detail(
+                    UiErrorCode::DeviceNotReady,
+                    "jam_monotonik_gagal".to_owned(),
+                )
+            })?;
             // Q2: tutup kasir wajib PIN orang yang menutup. login_pin memverifikasi Argon2id,
-            // menghormati batas salah/kunci akun, serta mengizinkan pemilik shift nonaktif (ADR-0036).
-            let _ = login_pin(&mut dalam.db, &actor_user_id, &pin, jam.sekarang_ms())
-                .map_err(peta_error_sesi)?;
+            // menghormati batas salah/kunci akun berbasis CLOCK_BOOTTIME, serta mengizinkan
+            // pemilik shift nonaktif (ADR-0036).
+            let _ = login_pin_dengan_boot(
+                &mut dalam.db,
+                &actor_user_id,
+                &pin,
+                jam.sekarang_ms(),
+                boot_ms,
+            )
+            .map_err(peta_error_sesi)?;
             let terbatas = dalam.cashier.as_ref().is_some_and(|c| c.hanya_tutup_shift);
             let hasil = tutup_kasir(
                 &mut dalam.db,
