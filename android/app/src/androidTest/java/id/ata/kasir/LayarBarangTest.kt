@@ -43,8 +43,17 @@ class LayarBarangTest {
         composeRule.onNodeWithTag("input_reg_pin").performTextInput(pinOwner)
         composeRule.onNodeWithTag("btn_daftar_dan_masuk").performScrollTo().performClick()
         wajibTampilTeks("Rp 100.000").performClick()
-        composeRule.onNodeWithTag("btn_buka_shift").performClick()
-        wajibTampilTag("kartu_shift_berhasil")
+        composeRule.onNodeWithTag("btn_buka_shift").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        try {
+            composeRule.onNodeWithTag("kartu_shift_berhasil").performScrollTo().assertIsDisplayed()
+        } catch (e: AssertionError) {
+            val errNodes = composeRule.onAllNodes(
+                androidx.compose.ui.test.hasTestTag("pesan_error_modal"),
+            ).fetchSemanticsNodes()
+            val detail = errNodes.joinToString { it.config.toString() }
+            throw AssertionError("Node testTag='kartu_shift_berhasil' tidak tampil (pesan_error_modal=$detail): ${e.message}", e)
+        }
 
         // Navigasi langsung dari layar Buka Kasir (pasca buka shift) ke tab Barang tanpa keluar/masuk ulang.
         wajibTampilTag("nav_tab_barang").performClick()
