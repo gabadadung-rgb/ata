@@ -446,6 +446,11 @@ PINTU-FFI:method:FfiMesinKasir::catat_mutasi_stok_ffi
 PINTU-FFI:method:FfiMesinKasir::daftar_mutasi_stok_ffi
 PINTU-FFI:method:FfiMesinKasir::ringkasan_stok_barang_ffi
 
+# --- Seluruh fungsi publik ata-core::barcode_masuk & pintu FFI (PR 2) ---
+BACA:crates/ata-core/src/barcode_masuk.rs:cari_barang_dari_barcode
+BACA:crates/ata-core/src/barcode_masuk.rs:normalisasi_barcode_mentah
+PINTU-FFI:method:FfiMesinKasir::cari_barang_dari_barcode_ffi
+
 # --- Seluruh alamat/route HTTP ata-server (AST syn) ---
 PINTU-SERVER:crates/ata-server/src/handler.rs:route:/healthz
 PINTU-SERVER:crates/ata-server/src/handler.rs:route:/v1/commands
