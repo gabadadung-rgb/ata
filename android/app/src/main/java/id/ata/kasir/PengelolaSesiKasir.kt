@@ -75,6 +75,8 @@ class PengelolaSesiKasir(private val appContext: Context) {
     private val _keadaan = MutableStateFlow(KeadaanLayarKasir(sedangMemuat = true))
     val keadaan: StateFlow<KeadaanLayarKasir> = _keadaan.asStateFlow()
 
+    val fiturInventory = PengelolaFiturInventory(appContext) { mesin }
+
     fun bukaMode(modeLatihan: Boolean) {
         val pakaiLatihan = modeLatihan && ModeLatihanKonfig.TERSEDIA
         tutupMesin()

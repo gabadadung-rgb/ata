@@ -192,4 +192,50 @@ impl FfiMesinKasir {
             })
             .collect())
     }
+
+    /// Mencatat mutasi stok dari teks bilangan bulat satuan dasar (skala `milli` dihitung di Rust).
+    pub fn catat_mutasi_stok_teks_ffi(
+        &self,
+        product_id: Vec<u8>,
+        jumlah_teks: String,
+        reason_kind: String,
+        note: String,
+        pin_opsional: Option<String>,
+    ) -> Result<FfiRingkasanStokBarang, FfiUiError> {
+        let angka: i64 = jumlah_teks.trim().parse().map_err(|_| {
+            err_ffi(
+                FfiUiErrorCode::InvalidInput,
+                "Masukkan angka bulat satuan dasar.".to_owned(),
+            )
+        })?;
+        let delta_milli = angka.checked_mul(1000).ok_or_else(|| {
+            err_ffi(
+                FfiUiErrorCode::InvalidInput,
+                "Jumlah stok terlalu besar.".to_owned(),
+            )
+        })?;
+        self.catat_mutasi_stok_ffi(product_id, delta_milli, reason_kind, note, pin_opsional)
+    }
+
+    /// Mengatur batas stok minimum dari teks bilangan bulat satuan dasar (skala `milli` dihitung di Rust).
+    pub fn atur_stok_minimum_teks_ffi(
+        &self,
+        product_id: Vec<u8>,
+        minimum_teks: String,
+        pin_opsional: Option<String>,
+    ) -> Result<FfiRingkasanStokBarang, FfiUiError> {
+        let angka: i64 = minimum_teks.trim().parse().map_err(|_| {
+            err_ffi(
+                FfiUiErrorCode::InvalidInput,
+                "Masukkan batas minimum angka bulat.".to_owned(),
+            )
+        })?;
+        let min_milli = angka.checked_mul(1000).ok_or_else(|| {
+            err_ffi(
+                FfiUiErrorCode::InvalidInput,
+                "Batas stok minimum terlalu besar.".to_owned(),
+            )
+        })?;
+        self.atur_stok_minimum_ffi(product_id, min_milli, pin_opsional)
+    }
 }

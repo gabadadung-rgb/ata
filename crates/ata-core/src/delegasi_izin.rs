@@ -409,3 +409,112 @@ pub fn verifikasi_rantai_izin_karyawan(db: &Database) -> Result<(), ErrorBarangK
     }
     Ok(())
 }
+
+/// Ringkasan karyawan beserta status ketiga izin delegasinya untuk layar owner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KaryawanDenganIzin {
+    pub user_id: [u8; PANJANG_ID],
+    pub name: String,
+    pub role: String,
+    pub tambah_barang: bool,
+    pub isi_harga_beli: bool,
+    pub ubah_harga: bool,
+}
+
+/// Hak menu yang dihitung sepenuhnya oleh `ata-core` untuk pengguna aktif.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HakMenuPengguna {
+    pub apakah_owner: bool,
+    pub boleh_kelola_barang: bool,
+    pub boleh_tambah_barang: bool,
+    pub boleh_isi_harga_beli: bool,
+    pub boleh_ubah_harga: bool,
+    pub boleh_kelola_karyawan: bool,
+    pub boleh_lihat_margin: bool,
+    pub kunci_margin_aktif: bool,
+}
+
+/// Mendaftar karyawan non-owner beserta status izin delegasi terkininya.
+pub fn daftar_karyawan_dengan_izin(
+    db: &Database,
+) -> Result<Vec<KaryawanDenganIzin>, ErrorBarangKatalog> {
+    let mut stmt = db
+        .conn()
+        .prepare(
+            "SELECT user_id, name, role
+             FROM app_user
+             WHERE active = 1 AND role != 'owner'
+             ORDER BY name ASC",
+        )
+        .map_err(|e| ErrorBarangKatalog::Database(format!("gagal query karyawan: {e}")))?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, Vec<u8>>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(|e| ErrorBarangKatalog::Database(format!("gagal baca karyawan: {e}")))?;
+
+    let mut out = Vec::new();
+    for row in rows {
+        let (uid_v, name, role) =
+            row.map_err(|e| ErrorBarangKatalog::Database(format!("baris karyawan rusak: {e}")))?;
+        let uid = ke_id16(uid_v, "user_id")?;
+        out.push(KaryawanDenganIzin {
+            user_id: uid,
+            name,
+            role,
+            tambah_barang: punya_izin_karyawan(db, uid, "tambah_barang")?,
+            isi_harga_beli: punya_izin_karyawan(db, uid, "isi_harga_beli")?,
+            ubah_harga: punya_izin_karyawan(db, uid, "ubah_harga")?,
+        });
+    }
+    Ok(out)
+}
+
+/// Menghitung hak menu dan kemampuan aksi pengguna aktif dari database (sumber kebenaran tunggal).
+pub fn hak_menu_pengguna(
+    db: &Database,
+    user_id: [u8; PANJANG_ID],
+    is_owner: bool,
+) -> Result<HakMenuPengguna, ErrorBarangKatalog> {
+    let kunci_margin_aktif: bool = db
+        .conn()
+        .query_row(
+            "SELECT one FROM owner_margin_key_state WHERE one = 1",
+            [],
+            |_| Ok(true),
+        )
+        .optional()
+        .map_err(|e| ErrorBarangKatalog::Database(format!("gagal cek kunci margin: {e}")))?
+        .unwrap_or(false);
+
+    if is_owner {
+        return Ok(HakMenuPengguna {
+            apakah_owner: true,
+            boleh_kelola_barang: true,
+            boleh_tambah_barang: true,
+            boleh_isi_harga_beli: true,
+            boleh_ubah_harga: true,
+            boleh_kelola_karyawan: true,
+            boleh_lihat_margin: true,
+            kunci_margin_aktif,
+        });
+    }
+
+    let boleh_tambah = punya_izin_karyawan(db, user_id, "tambah_barang")?;
+    let boleh_beli = punya_izin_karyawan(db, user_id, "isi_harga_beli")?;
+    let boleh_ubah = punya_izin_karyawan(db, user_id, "ubah_harga")?;
+    Ok(HakMenuPengguna {
+        apakah_owner: false,
+        boleh_kelola_barang: boleh_tambah || boleh_beli || boleh_ubah,
+        boleh_tambah_barang: boleh_tambah,
+        boleh_isi_harga_beli: boleh_beli,
+        boleh_ubah_harga: boleh_ubah,
+        boleh_kelola_karyawan: false,
+        boleh_lihat_margin: false,
+        kunci_margin_aktif,
+    })
+}

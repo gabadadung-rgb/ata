@@ -4,8 +4,9 @@ use crate::barang_katalog::peta_error_katalog_publik;
 use crate::{FfiMesinKasir, FfiUiError, FfiUiErrorCode, peta_error};
 use ata_core::buat_barang::ErrorBuatBarang;
 use ata_core::delegasi_izin::{
-    InputAturIzin, InputTambahKaryawan, atur_izin_karyawan, daftar_menunggu_diperiksa,
-    punya_izin_karyawan, selesaikan_review_owner, tambah_karyawan_oleh_owner,
+    InputAturIzin, InputTambahKaryawan, atur_izin_karyawan, daftar_karyawan_dengan_izin,
+    daftar_menunggu_diperiksa, hak_menu_pengguna, punya_izin_karyawan, selesaikan_review_owner,
+    tambah_karyawan_oleh_owner,
 };
 use ata_core::ui::peta_error_buat_barang;
 
@@ -204,4 +205,108 @@ impl FfiMesinKasir {
             })
             .map_err(peta_error)?
     }
+
+    /// Mengambil daftar karyawan non-owner beserta status ketiga izin delegasinya.
+    pub fn daftar_karyawan_dengan_izin_ffi(
+        &self,
+    ) -> Result<Vec<FfiKaryawanDenganIzin>, FfiUiError> {
+        let rows = self
+            .mesin
+            .dengan_db(|db| Ok(daftar_karyawan_dengan_izin(db).map_err(peta_error_katalog_publik)))
+            .map_err(peta_error)??;
+        Ok(rows
+            .into_iter()
+            .map(|r| FfiKaryawanDenganIzin {
+                user_id: r.user_id.to_vec(),
+                name: r.name,
+                role: r.role,
+                tambah_barang: r.tambah_barang,
+                isi_harga_beli: r.isi_harga_beli,
+                ubah_harga: r.ubah_harga,
+            })
+            .collect())
+    }
+
+    /// Menghitung hak menu pengguna aktif langsung dari `ata-core`.
+    pub fn hak_menu_pengguna_ffi(&self) -> Result<FfiHakMenuPengguna, FfiUiError> {
+        let pengguna = self.mesin.pengguna_login().map_err(peta_error)?;
+        let Some(p) = pengguna else {
+            return Ok(FfiHakMenuPengguna {
+                apakah_owner: false,
+                boleh_kelola_barang: false,
+                boleh_tambah_barang: false,
+                boleh_isi_harga_beli: false,
+                boleh_ubah_harga: false,
+                boleh_kelola_karyawan: false,
+                boleh_lihat_margin: false,
+                kunci_margin_aktif: false,
+            });
+        };
+        let is_owner = p.role == ata_core::sesi::Peran::Owner;
+        let h = self
+            .mesin
+            .dengan_db(|db| {
+                Ok(hak_menu_pengguna(db, p.user_id, is_owner).map_err(peta_error_katalog_publik))
+            })
+            .map_err(peta_error)??;
+        Ok(FfiHakMenuPengguna {
+            apakah_owner: h.apakah_owner,
+            boleh_kelola_barang: h.boleh_kelola_barang,
+            boleh_tambah_barang: h.boleh_tambah_barang,
+            boleh_isi_harga_beli: h.boleh_isi_harga_beli,
+            boleh_ubah_harga: h.boleh_ubah_harga,
+            boleh_kelola_karyawan: h.boleh_kelola_karyawan,
+            boleh_lihat_margin: h.boleh_lihat_margin,
+            kunci_margin_aktif: h.kunci_margin_aktif,
+        })
+    }
+
+    /// Owner mengaktifkan/mencabut izin delegasi memakai enum bertipe dari Rust.
+    pub fn atur_izin_karyawan_jenis_ffi(
+        &self,
+        target_user_id: Vec<u8>,
+        jenis: FfiJenisIzinDelegasi,
+        aktif: bool,
+        note: String,
+        pin_owner: String,
+    ) -> Result<(), FfiUiError> {
+        let key = match jenis {
+            FfiJenisIzinDelegasi::TambahBarang => "tambah_barang",
+            FfiJenisIzinDelegasi::IsiModal => "isi_harga_beli",
+            FfiJenisIzinDelegasi::UbahHarga => "ubah_harga",
+        };
+        self.atur_izin_karyawan_ffi(target_user_id, key.to_owned(), aktif, note, pin_owner)
+    }
+}
+
+/// Jenis izin delegasi bertipe agar UI tidak memegang string aturan bisnis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiJenisIzinDelegasi {
+    TambahBarang,
+    IsiModal,
+    UbahHarga,
+}
+
+/// Ringkasan satu karyawan beserta status ketiga izin delegasinya.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiKaryawanDenganIzin {
+    pub user_id: Vec<u8>,
+    pub name: String,
+    pub role: String,
+    pub tambah_barang: bool,
+    pub isi_harga_beli: bool,
+    pub ubah_harga: bool,
+}
+
+/// Hak menu yang dihitung sepenuhnya oleh `ata-core`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct FfiHakMenuPengguna {
+    pub apakah_owner: bool,
+    pub boleh_kelola_barang: bool,
+    pub boleh_tambah_barang: bool,
+    pub boleh_isi_harga_beli: bool,
+    pub boleh_ubah_harga: bool,
+    pub boleh_kelola_karyawan: bool,
+    pub boleh_lihat_margin: bool,
+    pub kunci_margin_aktif: bool,
 }

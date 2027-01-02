@@ -86,10 +86,16 @@ fun LayarMasuk(
     onKirimLogin: (ByteArray, String) -> Boolean,
     onHapusErrorPin: () -> Unit,
     onCobaLagi: () -> Unit,
+    pesanErrorPemulihan: String? = null,
+    pesanSuksesPemulihan: String? = null,
+    onResetPinPemulihan: (kodePemulihan: String, pinBaru: String) -> Unit = { _, _ -> },
+    onPulihkanCadangan: (base64Cadangan: String, kodePemulihan: String, pinBaru: String) -> Unit = { _, _, _ -> },
 ) {
     var penggunaTerpilih by remember(modeLatihanAktif) { mutableStateOf<FfiUserSummary?>(null) }
     var dropdownTerbuka by remember { mutableStateOf(false) }
     var pinMasukan by remember { mutableStateOf("") }
+    var tampilDialogPemulihan by remember { mutableStateOf(false) }
+    var tabAwalPulih by remember { mutableStateOf(false) }
     val geserGuncang = remember { Animatable(0f) }
 
     // Sinkronkan status pengguna terpilih dari Rust setiap kali ViewState disegarkan.
@@ -335,6 +341,41 @@ fun LayarMasuk(
                             )
                         }
 
+                        if (aktifTerpilih == null) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Lupa PIN?",
+                                    fontFamily = PlusJakartaSans,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.5.sp,
+                                    color = AtaSlateMuted,
+                                    modifier = Modifier
+                                        .clickable {
+                                            tabAwalPulih = false
+                                            tampilDialogPemulihan = true
+                                        }
+                                        .testTag("btn_lupa_pin_masuk"),
+                                )
+                                Text(
+                                    text = "Pulihkan Cadangan",
+                                    fontFamily = PlusJakartaSans,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.5.sp,
+                                    color = AtaSlateMuted,
+                                    modifier = Modifier
+                                        .clickable {
+                                            tabAwalPulih = true
+                                            tampilDialogPemulihan = true
+                                        }
+                                        .testTag("btn_pulihkan_cadangan_masuk"),
+                                )
+                            }
+                        }
+
                         // Titik PIN 6 digit & keypad satu tangan (muncul setelah akun dipilih)
                         if (aktifTerpilih != null) {
                             Spacer(modifier = Modifier.height(22.dp))
@@ -432,6 +473,17 @@ fun LayarMasuk(
                     )
                 }
             }
+        }
+
+        if (tampilDialogPemulihan) {
+            id.ata.kasir.ui.komponen.DialogPemulihanMasuk(
+                tabAwalPulih = tabAwalPulih,
+                pesanError = pesanErrorPemulihan,
+                pesanSukses = pesanSuksesPemulihan,
+                onResetPin = onResetPinPemulihan,
+                onPulihkanCadangan = onPulihkanCadangan,
+                onTutup = { tampilDialogPemulihan = false },
+            )
         }
     }
 }

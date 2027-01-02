@@ -454,3 +454,17 @@ pub fn baca_harga_beli_dan_margin_owner(
         margin_rp: harga_jual_rp.saturating_sub(harga_beli_rp),
     })
 }
+
+/// Memeriksa apakah pasangan kunci margin owner sudah disiapkan pada perangkat ini.
+pub fn status_kunci_margin_owner(db: &Database) -> Result<bool, ErrorMarginOwner> {
+    let ada: Option<i64> = db
+        .conn()
+        .query_row(
+            "SELECT one FROM owner_margin_key_state WHERE one = 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| ErrorMarginOwner::Database(e.to_string()))?;
+    Ok(ada.is_some())
+}

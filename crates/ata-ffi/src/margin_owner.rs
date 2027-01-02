@@ -5,7 +5,7 @@ use ata_core::buat_barang::ErrorBuatBarang;
 use ata_core::margin_owner::{
     ErrorMarginOwner, StatusMarginOwner, baca_harga_beli_dan_margin_owner,
     bungkus_ulang_kunci_margin_ganti_pin, siapkan_kunci_margin_owner,
-    simpan_amplop_harga_beli_owner,
+    simpan_amplop_harga_beli_owner, status_kunci_margin_owner,
 };
 use ata_core::ui::peta_error_buat_barang;
 
@@ -214,5 +214,12 @@ impl FfiMesinKasir {
                 FfiStatusMarginOwner::BelumBisaDibaca { keterangan }
             }
         })
+    }
+
+    /// Memeriksa apakah kunci margin owner sudah diaktifkan pada perangkat ini.
+    pub fn status_kunci_margin_owner_ffi(&self) -> Result<bool, FfiUiError> {
+        self.mesin
+            .dengan_db(|db| Ok(status_kunci_margin_owner(db).map_err(peta_err_margin)))
+            .map_err(peta_error)?
     }
 }

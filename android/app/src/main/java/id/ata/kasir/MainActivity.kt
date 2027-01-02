@@ -87,12 +87,15 @@ class MainActivity : ComponentActivity() {
 
             // Baca ulang status dari Rust secara berkala saat di Layar Masuk
             // agar perubahan status kunci ditentukan 100% oleh Rust.
+            val fiturState by pengelola.fiturInventory.state.collectAsState()
             LaunchedEffect(keadaan.viewState?.screen, keadaan.sedangModeLatihan) {
                 if (keadaan.viewState?.screen == FfiScreen.MASUK) {
                     while (true) {
                         delay(5_000L)
                         pengelola.segarState()
                     }
+                } else if (keadaan.viewState?.screen == FfiScreen.BARANG) {
+                    pengelola.fiturInventory.segarkanHakMenu()
                 }
             }
 
@@ -136,6 +139,14 @@ class MainActivity : ComponentActivity() {
                             },
                             onHapusErrorPin = { pengelola.hapusPesanErrorPin() },
                             onCobaLagi = { pengelola.bukaMode(modeLatihan = keadaan.sedangModeLatihan) },
+                            pesanErrorPemulihan = fiturState.pesanErrorFitur,
+                            pesanSuksesPemulihan = fiturState.pesanSuksesFitur,
+                            onResetPinPemulihan = { kode, pinBaru ->
+                                pengelola.fiturInventory.resetPinPemulihan(kode, pinBaru)
+                            },
+                            onPulihkanCadangan = { b64, kode, pinBaru ->
+                                pengelola.fiturInventory.pulihkanCadangan(b64, kode, pinBaru)
+                            },
                         )
                     }
                     state.screen == FfiScreen.BARANG -> {
@@ -187,6 +198,44 @@ class MainActivity : ComponentActivity() {
                             },
                             onHapusPesan = { pengelola.hapusPesanBarang() },
                             onPilihLayar = { tujuan -> pengelola.navigasiKe(tujuan) },
+                            fiturState = fiturState,
+                            onBukaStok = { pid -> pengelola.fiturInventory.muatStokBarang(pid) },
+                            onCatatMutasiStok = { pid, jml, jenis, cat, pin ->
+                                pengelola.fiturInventory.catatMutasiStok(pid, jml, jenis, cat, pin)
+                            },
+                            onAturStokMinimum = { pid, min, pin ->
+                                pengelola.fiturInventory.aturStokMinimum(pid, min, pin)
+                            },
+                            onKirimScanBarcode = { raw, cb ->
+                                pengelola.fiturInventory.cariBarcodeMentah(raw, cb)
+                            },
+                            onEksporCsv = { pengelola.fiturInventory.eksporCsv() },
+                            onImporCsv = { isi, pin ->
+                                pengelola.fiturInventory.imporCsv(isi, pin)
+                                pengelola.cariBarang("")
+                            },
+                            onTerbitkanKode = { pin -> pengelola.fiturInventory.terbitkanKodePemulihan(pin) },
+                            onBuatCadangan = { pengelola.fiturInventory.buatCadangan() },
+                            onPulihkanCadangan = { b64, kode, pinBaru ->
+                                pengelola.fiturInventory.pulihkanCadangan(b64, kode, pinBaru)
+                            },
+                            onTutupDialogKode = { pengelola.fiturInventory.tutupDialogKodePemulihan() },
+                            onMuatKaryawan = { pengelola.fiturInventory.muatKaryawanDanReview() },
+                            onTambahKaryawan = { nama, peran, pinK, pinO ->
+                                pengelola.fiturInventory.tambahKaryawan(nama, peran, pinK, pinO)
+                                pengelola.segarState()
+                            },
+                            onAturIzinKaryawan = { uid, jenis, aktif, pinO ->
+                                pengelola.fiturInventory.aturIzinKaryawan(uid, jenis, aktif, pinO)
+                            },
+                            onSelesaikanReview = { id, setujui, pinO ->
+                                pengelola.fiturInventory.selesaikanReview(id, setujui, pinO)
+                            },
+                            onNyalakanMargin = { pinO -> pengelola.fiturInventory.nyalakanKunciMargin(pinO) },
+                            onBukaMarginBarang = { pid, sku, pinO ->
+                                pengelola.fiturInventory.bukaMarginBarang(pid, sku, pinO)
+                            },
+                            onHapusPesanFitur = { pengelola.fiturInventory.hapusPesan() },
                         )
                     }
                     state.screen == FfiScreen.BUKA_KASIR || !keadaan.modalAwalDibukaTeks.isNullOrEmpty() -> {
