@@ -102,12 +102,16 @@ pub(super) fn jalankan_aksi(
         }
         Action::Logout => {
             dalam.cashier = None;
+            dalam.sesi_kelola_barang.kunci();
             dalam.last_price_changes.clear();
             dalam.screen = Screen::Masuk;
             Ok(true)
         }
         Action::Navigate(tujuan) => {
             validasi_navigasi(dalam, tujuan)?;
+            if tujuan != Screen::Barang {
+                dalam.sesi_kelola_barang.kunci();
+            }
             dalam.screen = tujuan;
             Ok(true)
         }

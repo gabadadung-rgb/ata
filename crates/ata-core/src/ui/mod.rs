@@ -134,6 +134,7 @@ pub(super) struct KonteksDalam {
     pub(super) catalog_version: u64,
     pub(super) screen: Screen,
     pub(super) cashier: Option<PenggunaAktif>,
+    pub(super) sesi_kelola_barang: crate::sesi_kelola_barang::SesiKelolaBarang,
     pub(super) active_cart_id: Option<[u8; PANJANG_ID]>,
     pub(super) last_price_changes: Vec<PriceChangeView>,
     pub(super) last_payment: Option<PaymentView>,
@@ -253,6 +254,7 @@ impl MesinKasir {
             catalog_version,
             screen: Screen::Masuk,
             cashier: None,
+            sesi_kelola_barang: crate::sesi_kelola_barang::SesiKelolaBarang::baru(),
             active_cart_id,
             last_price_changes: Vec::new(),
             last_payment: None,
@@ -672,6 +674,134 @@ impl MesinKasir {
         Ok(dalam.cashier.clone())
     }
 
+    /// Membuka sesi Kelola Barang (`ADR-0050`) setelah pemanggil menerbitkan `TiketAksi<TambahBarang>`.
+    pub fn buka_sesi_kelola_barang(
+        &self,
+        tiket: crate::otorisasi::TiketAksi<crate::otorisasi::TambahBarang>,
+    ) -> Result<(), UiError> {
+        let mut dalam = self
+            .inti
+            .dalam
+            .lock()
+            .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
+        let boot_ms = self
+            .inti
+            .jam
+            .boot_ms()
+            .map_err(|_| UiError::kode(UiErrorCode::DeviceNotReady))?;
+        let pengguna = dalam.cashier.clone();
+        if let Some(ref p) = pengguna {
+            dalam
+                .sesi_kelola_barang
+                .buka(&tiket, p, boot_ms)
+                .map_err(|e| {
+                    error::peta_error_buat_barang(crate::buat_barang::ErrorBuatBarang::Otorisasi(e))
+                })?;
+            Ok(())
+        } else {
+            Err(UiError::kode(UiErrorCode::Unauthorized))
+        }
+    }
+
+    /// Mengunci sesi Kelola Barang seketika (dipanggil saat keluar menu, ON_STOP, atau logout).
+    pub fn kunci_sesi_kelola_barang(&self) -> Result<(), UiError> {
+        let mut dalam = self
+            .inti
+            .dalam
+            .lock()
+            .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
+        dalam.sesi_kelola_barang.kunci();
+        Ok(())
+    }
+
+    /// Memeriksa apakah sesi Kelola Barang masih aktif berbasis jam monotonik Rust (`ADR-0050`).
+    pub fn sesi_kelola_barang_aktif(&self) -> Result<bool, UiError> {
+        let mut dalam = self
+            .inti
+            .dalam
+            .lock()
+            .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
+        let boot_ms = self
+            .inti
+            .jam
+            .boot_ms()
+            .map_err(|_| UiError::kode(UiErrorCode::DeviceNotReady))?;
+        let pengguna = dalam.cashier.clone();
+        Ok(dalam
+            .sesi_kelola_barang
+            .apakah_aktif(pengguna.as_ref(), boot_ms))
+    }
+
+    /// Menerbitkan tiket `TiketAksi<TambahBarang>` bila sesi Kelola Barang masih aktif dan valid (`ADR-0050`).
+    pub fn ambil_tiket_sesi_kelola_barang(
+        &self,
+    ) -> Result<crate::otorisasi::TiketAksi<crate::otorisasi::TambahBarang>, UiError> {
+        let mut dalam = self
+            .inti
+            .dalam
+            .lock()
+            .map_err(|_| UiError::kode(UiErrorCode::InternalLock))?;
+        let boot_ms = self
+            .inti
+            .jam
+            .boot_ms()
+            .map_err(|_| UiError::kode(UiErrorCode::DeviceNotReady))?;
+        let pengguna = dalam.cashier.clone();
+        let Some(bukti) = dalam
+            .sesi_kelola_barang
+            .ambil_bukti_dan_sentuh(pengguna.as_ref(), boot_ms)
+        else {
+            return Err(UiError::kode(UiErrorCode::Unauthorized));
+        };
+        crate::otorisasi::terbitkan_tiket_tambah_barang_dari_sesi(
+            &mut dalam.db,
+            &bukti,
+            self.inti.jam.as_ref(),
+        )
+        .map_err(|e| {
+            error::peta_error_buat_barang(crate::buat_barang::ErrorBuatBarang::Otorisasi(e))
+        })
+    }
+
+    /// Menyimpan barang sederhana dengan `TiketAksi<TambahBarang>` sah sekaligus membuka/menyegarkan sesi.
+    pub fn simpan_barang_sederhana_sesi_wo(
+        &self,
+        input: &crate::barang_katalog::InputBarangSederhana,
+        tiket: crate::otorisasi::TiketAksi<crate::otorisasi::TambahBarang>,
+    ) -> Result<crate::barang_katalog::StatusSimpanBarang, crate::barang_katalog::ErrorBarangKatalog>
+    {
+        use crate::barang_katalog::ErrorBarangKatalog;
+        use crate::harga_beli_wo::ErrorHargaBeliWo;
+
+        let mut dalam =
+            self.inti.dalam.lock().map_err(|_| {
+                ErrorBarangKatalog::Database("kunci internal mesin rusak".to_owned())
+            })?;
+        let boot_ms =
+            self.inti.jam.boot_ms().map_err(|e| {
+                ErrorBarangKatalog::Database(format!("gagal baca jam monotonik: {e}"))
+            })?;
+        let pengguna = dalam.cashier.clone();
+        if let Some(ref p) = pengguna {
+            dalam
+                .sesi_kelola_barang
+                .buka(&tiket, p, boot_ms)
+                .map_err(|e| ErrorBarangKatalog::HargaBeliWo(ErrorHargaBeliWo::Otorisasi(e)))?;
+        }
+        let hasil = crate::barang_katalog::simpan_barang_sederhana_wo(
+            &mut dalam.db,
+            tiket,
+            self.inti.jam.as_ref(),
+            input,
+        )?;
+        if let Some(ref p) = pengguna {
+            let _ = dalam
+                .sesi_kelola_barang
+                .ambil_bukti_dan_sentuh(Some(p), boot_ms);
+        }
+        Ok(hasil)
+    }
+
     /// Mengembalikan sumber jam internal yang digunakan `MesinKasir`.
     #[must_use]
     pub fn jam(&self) -> Arc<dyn SumberJam> {
@@ -775,5 +905,23 @@ impl MesinKasir {
             self.inti.kirim_ke_pengamat(seq, &state);
         }
         Ok(state)
+    }
+}
+
+#[cfg(test)]
+mod tests_sesi_barang {
+    use super::*;
+
+    #[test]
+    fn simpan_barang_sederhana_sesi_wo_memiliki_tanda_tangan_tiket() {
+        type FnSimpanSesi = fn(
+            &MesinKasir,
+            &crate::barang_katalog::InputBarangSederhana,
+            crate::otorisasi::TiketAksi<crate::otorisasi::TambahBarang>,
+        ) -> Result<
+            crate::barang_katalog::StatusSimpanBarang,
+            crate::barang_katalog::ErrorBarangKatalog,
+        >;
+        let _f: FnSimpanSesi = MesinKasir::simpan_barang_sederhana_sesi_wo;
     }
 }

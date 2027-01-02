@@ -10,6 +10,7 @@ import uniffi.ata_ffi.FfiBarangDenganSatuanView
 import uniffi.ata_ffi.FfiInputBarangSederhana
 import uniffi.ata_ffi.FfiMesinKasir
 import uniffi.ata_ffi.FfiScreen
+import uniffi.ata_ffi.FfiStatusSimpanBarang
 import uniffi.ata_ffi.FfiUiErrorCode
 import uniffi.ata_ffi.FfiUiException
 import uniffi.ata_ffi.FfiViewState
@@ -25,6 +26,8 @@ data class KeadaanLayarKasir(
     val modalAwalDibukaTeks: String? = null,
     val daftarBarang: List<FfiBarangDenganSatuanView> = emptyList(),
     val daftarSatuanBawaan: List<String> = emptyList(),
+    val sesiKelolaBarangAktif: Boolean = false,
+    val peringatanNamaSama: String? = null,
     val pesanErrorLayar: String? = null,
     val pesanErrorPin: String? = null,
     val pesanErrorDaftar: String? = null,
@@ -301,11 +304,18 @@ class PengelolaSesiKasir(private val appContext: Context) {
             } else {
                 _keadaan.value.daftarSatuanBawaan
             }
+            val sesiAktif = if (tujuan == FfiScreen.BARANG) {
+                runCatching { aktif.sesiKelolaBarangAktif() }.getOrDefault(false)
+            } else {
+                false
+            }
             _keadaan.value = _keadaan.value.copy(
                 viewState = terbaru,
                 modalAwalDibukaTeks = null,
                 daftarBarang = daftar,
                 daftarSatuanBawaan = satuan,
+                sesiKelolaBarangAktif = sesiAktif,
+                peringatanNamaSama = null,
                 pesanErrorBarang = null,
                 pesanSuksesBarang = null,
                 pesanErrorLayar = null,
@@ -315,6 +325,15 @@ class PengelolaSesiKasir(private val appContext: Context) {
                 pesanErrorBarang = TeksPesanAwam.untukError(err),
             )
         }
+    }
+
+    fun kunciSesiKelolaBarang() {
+        val aktif = mesin ?: return
+        runCatching { aktif.kunciSesiKelolaBarang() }
+        _keadaan.value = _keadaan.value.copy(
+            sesiKelolaBarangAktif = false,
+            peringatanNamaSama = null,
+        )
     }
 
     fun cariBarang(kueri: String) {
@@ -352,6 +371,7 @@ class PengelolaSesiKasir(private val appContext: Context) {
         barcode: String,
         skuOpsional: String,
         pin: String,
+        konfirmasiNamaSama: Boolean = false,
     ): Boolean {
         val aktif = mesin ?: return false
         return try {
@@ -363,18 +383,38 @@ class PengelolaSesiKasir(private val appContext: Context) {
                     satuan = satuan,
                     barcode = barcode,
                     skuOpsional = skuOpsional,
+                    konfirmasiNamaSama = konfirmasiNamaSama,
                 ),
-                pin = pin,
+                pinOpsional = pin.ifBlank { null },
             )
-            val terbaru = aktif.daftarBarangDenganSatuan()
-            _keadaan.value = _keadaan.value.copy(
-                daftarBarang = terbaru,
-                pesanErrorBarang = null,
-                pesanSuksesBarang = hasil.pesanSukses,
-            )
-            true
+            val sesiAktif = runCatching { aktif.sesiKelolaBarangAktif() }.getOrDefault(false)
+            when (hasil) {
+                is FfiStatusSimpanBarang.Tersimpan -> {
+                    val terbaru = aktif.daftarBarangDenganSatuan()
+                    _keadaan.value = _keadaan.value.copy(
+                        daftarBarang = terbaru,
+                        sesiKelolaBarangAktif = sesiAktif,
+                        peringatanNamaSama = null,
+                        pesanErrorBarang = null,
+                        pesanSuksesBarang = hasil.pesanSukses,
+                    )
+                    true
+                }
+                is FfiStatusSimpanBarang.PerluKonfirmasiNamaSama -> {
+                    _keadaan.value = _keadaan.value.copy(
+                        sesiKelolaBarangAktif = sesiAktif,
+                        peringatanNamaSama = hasil.pesanPeringatan,
+                        pesanErrorBarang = null,
+                        pesanSuksesBarang = null,
+                    )
+                    false
+                }
+            }
         } catch (err: FfiUiException) {
+            val sesiAktif = runCatching { aktif.sesiKelolaBarangAktif() }.getOrDefault(false)
             _keadaan.value = _keadaan.value.copy(
+                sesiKelolaBarangAktif = sesiAktif,
+                peringatanNamaSama = null,
                 pesanErrorBarang = TeksPesanAwam.untukError(err),
                 pesanSuksesBarang = null,
             )
@@ -386,6 +426,7 @@ class PengelolaSesiKasir(private val appContext: Context) {
         _keadaan.value = _keadaan.value.copy(
             pesanErrorBarang = null,
             pesanSuksesBarang = null,
+            peringatanNamaSama = null,
         )
     }
 

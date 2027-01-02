@@ -79,6 +79,8 @@ fun LayarBarang(
     viewState: FfiViewState,
     daftarBarang: List<FfiBarangDenganSatuanView>,
     daftarSatuan: List<String>,
+    sesiKelolaBarangAktif: Boolean,
+    peringatanNamaSama: String?,
     dataTerenkripsi: Boolean,
     modeLatihanAktif: Boolean,
     pesanError: String?,
@@ -94,6 +96,7 @@ fun LayarBarang(
         barcode: String,
         skuOpsional: String,
         pin: String,
+        konfirmasiNamaSama: Boolean,
     ) -> Boolean,
     onHapusPesan: () -> Unit,
     onPilihLayar: (FfiScreen) -> Unit,
@@ -273,18 +276,32 @@ fun LayarBarang(
         if (tampilSheetTambah) {
             SheetTambahBarang(
                 daftarSatuan = daftarSatuan,
+                sesiKelolaBarangAktif = sesiKelolaBarangAktif,
+                peringatanNamaSama = peringatanNamaSama,
                 pesanError = pesanError,
+                pesanSukses = pesanSukses,
                 formatDigitRupiah = formatDigitRupiah,
                 onTutup = {
                     onHapusPesan()
                     tampilSheetTambah = false
                 },
-                onSimpan = { nama, hargaJual, hargaBeli, satuan, barcode, skuOpsional, pin ->
-                    val ok = onSimpanBarang(nama, hargaJual, hargaBeli, satuan, barcode, skuOpsional, pin)
-                    if (ok) {
+                onSimpan = { nama, hargaJual, hargaBeli, satuan, barcode, skuOpsional, pin, konfirmasiNamaSama, tambahLagi ->
+                    val ok = onSimpanBarang(
+                        nama,
+                        hargaJual,
+                        hargaBeli,
+                        satuan,
+                        barcode,
+                        skuOpsional,
+                        pin,
+                        konfirmasiNamaSama,
+                    )
+                    if (ok && !tambahLagi) {
                         tampilSheetTambah = false
                     }
+                    ok
                 },
+                onBatalKonfirmasi = onHapusPesan,
             )
         }
     }
@@ -349,9 +366,13 @@ private fun KartuBarang(
 @Composable
 private fun SheetTambahBarang(
     daftarSatuan: List<String>,
+    sesiKelolaBarangAktif: Boolean,
+    peringatanNamaSama: String?,
     pesanError: String?,
+    pesanSukses: String?,
     formatDigitRupiah: (String) -> String,
     onTutup: () -> Unit,
+    onBatalKonfirmasi: () -> Unit,
     onSimpan: (
         nama: String,
         hargaJualDigit: String,
@@ -360,7 +381,9 @@ private fun SheetTambahBarang(
         barcode: String,
         skuOpsional: String,
         pin: String,
-    ) -> Unit,
+        konfirmasiNamaSama: Boolean,
+        tambahLagi: Boolean,
+    ) -> Boolean,
 ) {
     var nama by remember { mutableStateOf("") }
     var barcode by remember { mutableStateOf("") }
@@ -371,6 +394,16 @@ private fun SheetTambahBarang(
         mutableStateOf(daftarSatuan.firstOrNull().orEmpty())
     }
     var pinOwner by remember { mutableStateOf("") }
+    var modeTambahLagiTerakhir by remember { mutableStateOf(false) }
+
+    val bersihkanForm = {
+        nama = ""
+        barcode = ""
+        skuOpsional = ""
+        hargaJualDigit = ""
+        hargaBeliDigit = ""
+        pinOwner = ""
+    }
 
     Box(
         contentAlignment = Alignment.BottomCenter,
@@ -415,6 +448,18 @@ private fun SheetTambahBarang(
                             .clip(RoundedCornerShape(8.dp))
                             .clickable(onClick = onTutup)
                             .padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
+
+                if (!pesanSukses.isNullOrEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = pesanSukses,
+                        fontFamily = PlusJakartaSans,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp,
+                        color = AtaEmerald,
+                        modifier = Modifier.testTag("pesan_sukses_sheet_barang"),
                     )
                 }
 
@@ -502,15 +547,111 @@ private fun SheetTambahBarang(
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
-                LabelInput("PIN Pemilik (6 digit)")
-                KotakInputSederhana(
-                    nilai = pinOwner,
-                    placeholder = "Masukkan PIN untuk menyimpan",
-                    keyboardType = KeyboardType.NumberPassword,
-                    rahasia = true,
-                    onNilaiBerubah = { baru -> pinOwner = baru.filter { it.isDigit() } },
-                    modifier = Modifier.testTag("input_pin_simpan_barang"),
-                )
+                if (sesiKelolaBarangAktif) {
+                    Text(
+                        text = "Sesi kelola barang terbuka (terkunci otomatis bila 5 menit diam / keluar menu / ke latar).",
+                        fontFamily = PlusJakartaSans,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 11.5.sp,
+                        color = AtaEmerald,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFFECFDF5))
+                            .border(1.dp, Color(0xFFA7F3D0), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                            .testTag("status_sesi_barang_aktif"),
+                    )
+                } else {
+                    LabelInput("PIN Pemilik (6 digit)")
+                    KotakInputSederhana(
+                        nilai = pinOwner,
+                        placeholder = "Masukkan PIN untuk membuka sesi",
+                        keyboardType = KeyboardType.NumberPassword,
+                        rahasia = true,
+                        onNilaiBerubah = { baru -> pinOwner = baru.filter { it.isDigit() } },
+                        modifier = Modifier.testTag("input_pin_simpan_barang"),
+                    )
+                }
+
+                if (!peringatanNamaSama.isNullOrEmpty()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(AtaAmberBg)
+                            .border(1.dp, AtaAmberBorder, RoundedCornerShape(12.dp))
+                            .padding(12.dp)
+                            .testTag("banner_nama_sama"),
+                    ) {
+                        Text(
+                            text = peringatanNamaSama,
+                            fontFamily = PlusJakartaSans,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                            color = AtaAmberText,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color.White,
+                                border = BorderStroke(1.dp, AtaAmberBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(onClick = onBatalKonfirmasi),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "Batal",
+                                        fontFamily = PlusJakartaSans,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.5.sp,
+                                        color = AtaAmberText,
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = AtaSlateDark,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        val ok = onSimpan(
+                                            nama,
+                                            hargaJualDigit,
+                                            hargaBeliDigit,
+                                            satuanTerpilih,
+                                            barcode,
+                                            skuOpsional,
+                                            pinOwner,
+                                            true,
+                                            modeTambahLagiTerakhir,
+                                        )
+                                        if (ok && modeTambahLagiTerakhir) {
+                                            bersihkanForm()
+                                        }
+                                    }
+                                    .testTag("btn_tetap_simpan_nama_sama"),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "Tetap Simpan",
+                                        fontFamily = PlusJakartaSans,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.5.sp,
+                                        color = Color.White,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
 
                 if (!pesanError.isNullOrEmpty()) {
                     Spacer(modifier = Modifier.height(8.dp))
@@ -525,27 +666,81 @@ private fun SheetTambahBarang(
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = AtaSlateDark,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(46.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable {
-                            onSimpan(nama, hargaJualDigit, hargaBeliDigit, satuanTerpilih, barcode, skuOpsional, pinOwner)
-                            pinOwner = ""
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color.White,
+                        border = BorderStroke(1.dp, AtaSlateDark),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                modeTambahLagiTerakhir = true
+                                val ok = onSimpan(
+                                    nama,
+                                    hargaJualDigit,
+                                    hargaBeliDigit,
+                                    satuanTerpilih,
+                                    barcode,
+                                    skuOpsional,
+                                    pinOwner,
+                                    false,
+                                    true,
+                                )
+                                if (ok) {
+                                    bersihkanForm()
+                                } else {
+                                    pinOwner = ""
+                                }
+                            }
+                            .testTag("btn_simpan_dan_tambah_lagi"),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "Simpan & Tambah Lagi",
+                                fontFamily = PlusJakartaSans,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.5.sp,
+                                color = AtaSlateDark,
+                            )
                         }
-                        .testTag("btn_simpan_barang"),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = "Simpan Barang",
-                            fontFamily = PlusJakartaSans,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp,
-                            color = Color.White,
-                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = AtaSlateDark,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                modeTambahLagiTerakhir = false
+                                val ok = onSimpan(
+                                    nama,
+                                    hargaJualDigit,
+                                    hargaBeliDigit,
+                                    satuanTerpilih,
+                                    barcode,
+                                    skuOpsional,
+                                    pinOwner,
+                                    false,
+                                    false,
+                                )
+                                if (!ok) {
+                                    pinOwner = ""
+                                }
+                            }
+                            .testTag("btn_simpan_barang"),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "Simpan Barang",
+                                fontFamily = PlusJakartaSans,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.5.sp,
+                                color = Color.White,
+                            )
+                        }
                     }
                 }
             }

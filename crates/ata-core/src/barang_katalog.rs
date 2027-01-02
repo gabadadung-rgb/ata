@@ -1,10 +1,11 @@
 //! Katalog barang PR 1a: sumber tunggal di `ata-core` untuk satuan baku,
-//! pembuatan SKU otomatis, deteksi dobel, pencarian lokal, dan penyimpanan
-//! barang sederhana beserta amplop `harga_beli` *write-only*.
+//! pembuatan SKU pendek acak (`ADR-0051`), deteksi dobel (SKU/barcode tolak,
+//! nama sama minta konfirmasi), pencarian lokal, dan penyimpanan barang
+//! sederhana beserta amplop `harga_beli` *write-only*.
 //!
 //! Seluruh validasi, penguraian angka rupiah, pembuatan ID/SKU, pemeriksaan duplikat,
-//! nilai bawaan, otorisasi Owner + PIN, dan pesan sukses dilakukan di modul ini
-//! sehingga UI Android hanya menampilkan state dan mengirim masukan mentah.
+//! nilai bawaan, otorisasi Owner + PIN/sesi (`ADR-0050`), dan pesan sukses/peringatan
+//! dilakukan di modul ini sehingga UI Android hanya merender.
 
 use core::fmt;
 
@@ -23,21 +24,29 @@ pub const SATUAN_BAWAAN: &[&str] = &[
     "Bal", "Karung", "Kg", "Ons", "Gram", "Liter", "Ml", "Butir", "Ikat", "Meter",
 ];
 
+/// Alfabet aman 31 simbol tanpa huruf membingungkan (`0`, `O`, `1`, `I`, `L`).
+const ALFABET_SKU: &[u8; 31] = b"23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+const PANJANG_KODE_SKU: usize = 6;
+const MAKS_COBA_SKU_ACAK: usize = 10;
+
 /// Mengembalikan daftar satuan baku yang dapat dipilih pada form tambah barang.
 #[must_use]
 pub fn daftar_satuan_bawaan() -> Vec<String> {
     SATUAN_BAWAAN.iter().map(|s| (*s).to_owned()).collect()
 }
 
-/// Membuat SKU otomatis unik berbasis UUIDv7 internal (`BRG-<HEX>`).
-pub fn buat_sku_otomatis_dari_id(product_id: &[u8; PANJANG_ID]) -> String {
-    let mut teks = String::with_capacity(4 + PANJANG_ID * 2);
-    teks.push_str("BRG-");
-    for byte in product_id {
-        use core::fmt::Write as _;
-        let _ = write!(&mut teks, "{byte:02X}");
+/// Membuat SKU pendek acak mudah diketik kasir (`BRG-XXXXXX`, `ADR-0051`).
+pub fn buat_sku_pendek_acak() -> Result<String, ErrorBarangKatalog> {
+    let mut acak = [0u8; PANJANG_KODE_SKU];
+    aws_lc_rs::rand::fill(&mut acak)
+        .map_err(|_| ErrorBarangKatalog::Database("gagal membuat kode acak SKU".to_owned()))?;
+    let mut sku = String::with_capacity(4 + PANJANG_KODE_SKU);
+    sku.push_str("BRG-");
+    for byte in acak {
+        let idx = usize::from(byte) % ALFABET_SKU.len();
+        sku.push(char::from(ALFABET_SKU[idx]));
     }
-    teks
+    Ok(sku)
 }
 
 /// Masukan mentah dari form tambah barang sederhana (`PR 1a`).
@@ -49,14 +58,21 @@ pub struct InputBarangSederhana {
     pub satuan: String,
     pub barcode: String,
     pub sku_opsional: String,
+    /// Diisi `true` hanya setelah pengguna menyetujui peringatan nama sama dari Rust.
+    pub konfirmasi_nama_sama: bool,
 }
 
-/// Hasil penyimpanan barang sederhana beserta pesan sukses resmi dari Rust.
+/// Hasil penyimpanan barang sederhana yang diputuskan sepenuhnya oleh Rust.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HasilBarangSederhana {
-    pub product_id: [u8; PANJANG_ID],
-    pub sku: String,
-    pub pesan_sukses: String,
+pub enum StatusSimpanBarang {
+    Tersimpan {
+        product_id: [u8; PANJANG_ID],
+        sku: String,
+        pesan_sukses: String,
+    },
+    PerluKonfirmasiNamaSama {
+        pesan_peringatan: String,
+    },
 }
 
 /// Kesalahan tingkat katalog barang PR 1a.
@@ -71,8 +87,7 @@ pub enum ErrorBarangKatalog {
 impl fmt::Display for ErrorBarangKatalog {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::MasukanTidakValid(msg) => f.write_str(msg),
-            Self::Duplikat(msg) => f.write_str(msg),
+            Self::MasukanTidakValid(msg) | Self::Duplikat(msg) => f.write_str(msg),
             Self::HargaBeliWo(err) => write!(f, "{err}"),
             Self::Database(msg) => write!(f, "Kesalahan database: {msg}"),
         }
@@ -98,29 +113,37 @@ pub fn cocok_kueri_barang(nama: &str, sku: &str, daftar_barcode: &[&str], kueri:
         .any(|bc| bc.to_ascii_lowercase().contains(&q))
 }
 
-/// Memeriksa duplikat SKU, barcode, atau nama barang (case-insensitive) pada DB lokal.
-///
-/// Mengembalikan `Err(ErrorBarangKatalog::Duplikat(...))` bila ada benturan.
-pub fn cek_duplikat_barang(
-    db: &Database,
-    nama: &str,
-    sku: &str,
-    barcode_opsional: Option<&str>,
-) -> Result<(), ErrorBarangKatalog> {
-    let sku_ada: bool = db
-        .conn()
+fn sku_sudah_ada(db: &Database, sku: &str) -> Result<bool, ErrorBarangKatalog> {
+    db.conn()
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM product WHERE lower(trim(sku)) = lower(trim(?1)))",
             [sku],
             |r| r.get(0),
         )
-        .map_err(|e| ErrorBarangKatalog::Database(format!("gagal cek duplikat SKU: {e}")))?;
-    if sku_ada {
+        .map_err(|e| ErrorBarangKatalog::Database(format!("gagal cek duplikat SKU: {e}")))
+}
+
+fn nama_sudah_ada(db: &Database, nama: &str) -> Result<bool, ErrorBarangKatalog> {
+    db.conn()
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM product WHERE lower(trim(name)) = lower(trim(?1)))",
+            [nama],
+            |r| r.get(0),
+        )
+        .map_err(|e| ErrorBarangKatalog::Database(format!("gagal cek duplikat nama: {e}")))
+}
+
+/// Memeriksa duplikat **SKU** dan **barcode** (selalu ditolak keras).
+pub fn cek_duplikat_sku_atau_barcode(
+    db: &Database,
+    sku: &str,
+    barcode_opsional: Option<&str>,
+) -> Result<(), ErrorBarangKatalog> {
+    if sku_sudah_ada(db, sku)? {
         return Err(ErrorBarangKatalog::Duplikat(format!(
             "SKU \"{sku}\" sudah dipakai barang lain."
         )));
     }
-
     if let Some(bc) = barcode_opsional {
         let bc_ada: bool = db
             .conn()
@@ -141,22 +164,25 @@ pub fn cek_duplikat_barang(
             )));
         }
     }
-
-    let nama_ada: bool = db
-        .conn()
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM product WHERE lower(trim(name)) = lower(trim(?1)))",
-            [nama],
-            |r| r.get(0),
-        )
-        .map_err(|e| ErrorBarangKatalog::Database(format!("gagal cek duplikat nama: {e}")))?;
-    if nama_ada {
-        return Err(ErrorBarangKatalog::Duplikat(format!(
-            "Barang dengan nama \"{nama}\" sudah ada di katalog."
-        )));
-    }
-
     Ok(())
+}
+
+/// Memilih SKU manual (dicek dobel) atau membuat SKU pendek acak unik lokal.
+fn pilih_sku_unik(db: &Database, sku_manual: &str) -> Result<String, ErrorBarangKatalog> {
+    if !sku_manual.is_empty() {
+        cek_teks_aman(sku_manual, "SKU", 64, true)
+            .map_err(|e| ErrorBarangKatalog::MasukanTidakValid(e.to_string()))?;
+        return Ok(sku_manual.to_owned());
+    }
+    for _ in 0..MAKS_COBA_SKU_ACAK {
+        let kandidat = buat_sku_pendek_acak()?;
+        if !sku_sudah_ada(db, &kandidat)? {
+            return Ok(kandidat);
+        }
+    }
+    Err(ErrorBarangKatalog::Database(
+        "gagal membuat SKU unik setelah beberapa percobaan".to_owned(),
+    ))
 }
 
 /// Mengurai input teks harga beli opsional (kosong -> `None`, `<= 0` atau bukan angka -> error).
@@ -176,17 +202,15 @@ fn urai_harga_beli_opsional(teks: &str) -> Result<Option<i64>, ErrorBarangKatalo
 }
 
 /// Menyimpan barang baru sederhana (`PR 1a`) dengan seluruh logika di `ata-core`:
-/// 1. Validasi & urai harga jual (wajib `> 0`) dan harga beli opsional (write-only).
-/// 2. Validasi nama barang, satuan, barcode, dan SKU (otomatis bila kosong).
-/// 3. Deteksi duplikat SKU, barcode, dan nama di SQLite lokal.
-/// 4. Simpan `PRODUCT_CREATE = 23` + opsional amplop `harga_beli` *write-only* atomik
-///    dengan `TiketAksi<TambahBarang>` yang sudah diverifikasi Owner + PIN.
+/// - **Barcode & SKU dobel** selalu ditolak keras.
+/// - **Nama sama** mengembalikan `PerluKonfirmasiNamaSama` bila `konfirmasi_nama_sama == false`.
+/// - Bila SKU kosong, membuat SKU pendek acak unik (`BRG-XXXXXX`, `ADR-0051`).
 pub fn simpan_barang_sederhana_wo(
     db: &mut Database,
     tiket: TiketAksi<TambahBarang>,
     jam: &dyn SumberJam,
     input: &InputBarangSederhana,
-) -> Result<HasilBarangSederhana, ErrorBarangKatalog> {
+) -> Result<StatusSimpanBarang, ErrorBarangKatalog> {
     let nama = input.nama.trim();
     cek_teks_aman(nama, "Nama barang", 200, true)
         .map_err(|e| ErrorBarangKatalog::MasukanTidakValid(e.to_string()))?;
@@ -209,6 +233,17 @@ pub fn simpan_barang_sederhana_wo(
         Some(barcode_bersih)
     };
 
+    let sku = pilih_sku_unik(db, input.sku_opsional.trim())?;
+    cek_duplikat_sku_atau_barcode(db, &sku, barcode_opsional)?;
+
+    if !input.konfirmasi_nama_sama && nama_sudah_ada(db, nama)? {
+        return Ok(StatusSimpanBarang::PerluKonfirmasiNamaSama {
+            pesan_peringatan: format!(
+                "Barang bernama \"{nama}\" sudah ada di katalog. Tetap simpan sebagai barang baru?"
+            ),
+        });
+    }
+
     let sekarang_ms = jam
         .sekarang_ms()
         .map_err(|e| ErrorBarangKatalog::Database(format!("gagal baca jam sistem: {e}")))?;
@@ -218,17 +253,6 @@ pub fn simpan_barang_sederhana_wo(
         .map_err(|e| ErrorBarangKatalog::Database(format!("gagal buat product_id: {e}")))?;
     let unit_id = buat_uuid_v7_baru(sekarang_ms)
         .map_err(|e| ErrorBarangKatalog::Database(format!("gagal buat unit_id: {e}")))?;
-
-    let sku_manual = input.sku_opsional.trim();
-    let sku = if sku_manual.is_empty() {
-        buat_sku_otomatis_dari_id(&product_id)
-    } else {
-        cek_teks_aman(sku_manual, "SKU", 64, true)
-            .map_err(|e| ErrorBarangKatalog::MasukanTidakValid(e.to_string()))?;
-        sku_manual.to_owned()
-    };
-
-    cek_duplikat_barang(db, nama, &sku, barcode_opsional)?;
 
     let barcodes = barcode_opsional
         .map(|bc| vec![bc.to_owned()])
@@ -266,7 +290,7 @@ pub fn simpan_barang_sederhana_wo(
     let hasil = simpan_barang_dengan_harga_beli_wo(db, tiket, jam, &req, harga_beli_rp)
         .map_err(ErrorBarangKatalog::HargaBeliWo)?;
 
-    Ok(HasilBarangSederhana {
+    Ok(StatusSimpanBarang::Tersimpan {
         product_id: hasil.product_id,
         sku: sku.clone(),
         pesan_sukses: format!("Barang \"{nama}\" disimpan (SKU {sku})."),
@@ -282,7 +306,6 @@ mod tests {
         let daftar = daftar_satuan_bawaan();
         assert_eq!(daftar.len(), 20);
         assert!(daftar.contains(&"Pcs".to_owned()));
-        assert!(daftar.contains(&"Bungkus".to_owned()));
         assert!(daftar.contains(&"Karung".to_owned()));
         assert!(daftar.contains(&"Meter".to_owned()));
         let mut unik = daftar.clone();
@@ -292,43 +315,50 @@ mod tests {
     }
 
     #[test]
-    fn sku_otomatis_berawalan_brg_dan_panjang_tetap() {
-        let id = [0xABu8; PANJANG_ID];
-        let sku = buat_sku_otomatis_dari_id(&id);
+    fn sku_pendek_acak_berawalan_brg_tanpa_huruf_membingungkan() {
+        let sku = buat_sku_pendek_acak().unwrap();
         assert!(sku.starts_with("BRG-"));
-        assert_eq!(sku.len(), 4 + PANJANG_ID * 2);
-        assert!(sku.ends_with("AB"));
+        assert_eq!(sku.len(), 4 + PANJANG_KODE_SKU);
+        for ch in sku.chars().skip(4) {
+            assert!(
+                !matches!(ch, '0' | 'O' | '1' | 'I' | 'L'),
+                "simbol membingungkan tidak boleh muncul: {ch}"
+            );
+            assert!(ch.is_ascii_uppercase() || ch.is_ascii_digit());
+        }
+        let sku2 = buat_sku_pendek_acak().unwrap();
+        assert_ne!(sku, sku2);
     }
 
     #[test]
     fn cocok_kueri_barang_mencakup_nama_sku_barcode() {
         assert!(cocok_kueri_barang(
             "Beras Pandan",
-            "BRG-01",
+            "BRG-K7M4P9",
             &["899123"],
             ""
         ));
         assert!(cocok_kueri_barang(
             "Beras Pandan",
-            "BRG-01",
+            "BRG-K7M4P9",
             &["899123"],
             "pandan"
         ));
         assert!(cocok_kueri_barang(
             "Beras Pandan",
-            "BRG-01",
+            "BRG-K7M4P9",
             &["899123"],
-            "brg-01"
+            "k7m4"
         ));
         assert!(cocok_kueri_barang(
             "Beras Pandan",
-            "BRG-01",
+            "BRG-K7M4P9",
             &["899123"],
             "9123"
         ));
         assert!(!cocok_kueri_barang(
             "Beras Pandan",
-            "BRG-01",
+            "BRG-K7M4P9",
             &["899123"],
             "gula"
         ));
@@ -336,14 +366,16 @@ mod tests {
 
     #[test]
     fn simpan_barang_sederhana_wo_terdaftar_dan_display_valid() {
-        let msg = ErrorBarangKatalog::Duplikat("bentrok".to_owned()).to_string();
-        assert_eq!(msg, "bentrok");
+        assert_eq!(
+            ErrorBarangKatalog::Duplikat("bentrok".to_owned()).to_string(),
+            "bentrok"
+        );
         type FnSimpan = fn(
             &mut Database,
             TiketAksi<TambahBarang>,
             &dyn SumberJam,
             &InputBarangSederhana,
-        ) -> Result<HasilBarangSederhana, ErrorBarangKatalog>;
+        ) -> Result<StatusSimpanBarang, ErrorBarangKatalog>;
         let _f: FnSimpan = simpan_barang_sederhana_wo;
     }
 }

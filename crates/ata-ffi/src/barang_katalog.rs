@@ -1,17 +1,17 @@
 //! Jembatan UniFFI tipis untuk katalog barang `PR 1a`.
 //!
-//! Seluruh satuan baku, SKU otomatis, deteksi dobel, validasi rupiah,
-//! pencarian lokal, otorisasi Owner + PIN, dan pesan sukses berasal dari `ata-core`.
+//! Seluruh satuan baku, SKU pendek acak (`ADR-0051`), deteksi dobel
+//! (barcode/SKU tolak keras, nama sama minta konfirmasi), sesi kelola barang
+//! 5 menit monotonik (`ADR-0050`), pencarian lokal, dan pesan sukses berasal dari `ata-core`.
 
 use crate::barang_satuan::FfiBarangDenganSatuanView;
 use crate::{FfiMesinKasir, FfiUiError, FfiUiErrorCode, peta_error};
 use ata_core::barang_katalog::{
-    ErrorBarangKatalog, InputBarangSederhana, cocok_kueri_barang, daftar_satuan_bawaan,
-    simpan_barang_sederhana_wo,
+    ErrorBarangKatalog, InputBarangSederhana, StatusSimpanBarang, cocok_kueri_barang,
+    daftar_satuan_bawaan,
 };
 use ata_core::buat_barang::ErrorBuatBarang;
 use ata_core::harga_beli_wo::ErrorHargaBeliWo;
-use ata_core::otorisasi::terbitkan_tiket_tambah_barang;
 use ata_core::ui::peta_error_buat_barang;
 
 /// Masukan mentah dari form tambah barang sederhana (`PR 1a`).
@@ -23,14 +23,20 @@ pub struct FfiInputBarangSederhana {
     pub satuan: String,
     pub barcode: String,
     pub sku_opsional: String,
+    pub konfirmasi_nama_sama: bool,
 }
 
-/// Hasil simpan barang sederhana beserta pesan sukses resmi dari Rust.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct FfiHasilBarangSederhana {
-    pub product_id: Vec<u8>,
-    pub sku: String,
-    pub pesan_sukses: String,
+/// Hasil simpan barang sederhana yang diputuskan sepenuhnya oleh Rust.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiStatusSimpanBarang {
+    Tersimpan {
+        product_id: Vec<u8>,
+        sku: String,
+        pesan_sukses: String,
+    },
+    PerluKonfirmasiNamaSama {
+        pesan_peringatan: String,
+    },
 }
 
 /// Mengembalikan daftar satuan baku ritel/UMKM dari `ata-core`.
@@ -66,15 +72,43 @@ fn peta_error_katalog(err: ErrorBarangKatalog) -> FfiUiError {
 
 #[uniffi::export]
 impl FfiMesinKasir {
-    /// Menyimpan barang sederhana beserta opsional amplop `harga_beli` *write-only*.
-    ///
-    /// Seluruh validasi, pembuatan ID/SKU otomatis, deteksi dobel, dan pesan sukses
-    /// dilakukan di `ata-core` dalam satu transaksi DB setelah verifikasi Owner + PIN.
+    /// Membuka sesi Kelola Barang 5 menit (`ADR-0050`) setelah verifikasi PIN Owner.
+    pub fn buka_sesi_kelola_barang(&self, pin: String) -> Result<(), FfiUiError> {
+        let pengguna = self.mesin.pengguna_login().map_err(peta_error)?;
+        let jam = self.mesin.jam();
+        let tiket = self
+            .mesin
+            .dengan_db(|db| {
+                Ok(ata_core::otorisasi::terbitkan_tiket_tambah_barang(
+                    db,
+                    pengguna.as_ref(),
+                    &pin,
+                    jam.as_ref(),
+                )
+                .map_err(|e| peta_error(peta_error_buat_barang(ErrorBuatBarang::Otorisasi(e)))))
+            })
+            .map_err(peta_error)??;
+        self.mesin
+            .buka_sesi_kelola_barang(tiket)
+            .map_err(peta_error)
+    }
+
+    /// Mengunci sesi Kelola Barang seketika (dipanggil saat keluar menu, ON_STOP, atau logout).
+    pub fn kunci_sesi_kelola_barang(&self) -> Result<(), FfiUiError> {
+        self.mesin.kunci_sesi_kelola_barang().map_err(peta_error)
+    }
+
+    /// Memeriksa status aktif sesi Kelola Barang berbasis jam monotonik Rust (`ADR-0050`).
+    pub fn sesi_kelola_barang_aktif(&self) -> Result<bool, FfiUiError> {
+        self.mesin.sesi_kelola_barang_aktif().map_err(peta_error)
+    }
+
+    /// Menyimpan barang sederhana memakai sesi Kelola Barang aktif atau membuka sesi dengan `pin_opsional`.
     pub fn simpan_barang_sederhana_wo(
         &self,
         input: FfiInputBarangSederhana,
-        pin: String,
-    ) -> Result<FfiHasilBarangSederhana, FfiUiError> {
+        pin_opsional: Option<String>,
+    ) -> Result<FfiStatusSimpanBarang, FfiUiError> {
         let req = InputBarangSederhana {
             nama: input.nama,
             harga_jual_teks: input.harga_jual_teks,
@@ -82,33 +116,44 @@ impl FfiMesinKasir {
             satuan: input.satuan,
             barcode: input.barcode,
             sku_opsional: input.sku_opsional,
+            konfirmasi_nama_sama: input.konfirmasi_nama_sama,
         };
-        let pengguna = self.mesin.pengguna_login().map_err(peta_error)?;
-        let jam = self.mesin.jam();
+        let tiket = if let Some(pin) = pin_opsional.filter(|p| !p.trim().is_empty()) {
+            let pengguna = self.mesin.pengguna_login().map_err(peta_error)?;
+            let jam = self.mesin.jam();
+            self.mesin
+                .dengan_db(|db| {
+                    Ok(ata_core::otorisasi::terbitkan_tiket_tambah_barang(
+                        db,
+                        pengguna.as_ref(),
+                        &pin,
+                        jam.as_ref(),
+                    )
+                    .map_err(|e| peta_error(peta_error_buat_barang(ErrorBuatBarang::Otorisasi(e)))))
+                })
+                .map_err(peta_error)??
+        } else {
+            self.mesin
+                .ambil_tiket_sesi_kelola_barang()
+                .map_err(peta_error)?
+        };
         let hasil = self
             .mesin
-            .dengan_db(|db| {
-                let tiket = match terbitkan_tiket_tambah_barang(
-                    db,
-                    pengguna.as_ref(),
-                    &pin,
-                    jam.as_ref(),
-                ) {
-                    Ok(t) => t,
-                    Err(e) => {
-                        return Ok(Err(peta_error(peta_error_buat_barang(
-                            ErrorBuatBarang::Otorisasi(e),
-                        ))));
-                    }
-                };
-                Ok(simpan_barang_sederhana_wo(db, tiket, jam.as_ref(), &req)
-                    .map_err(peta_error_katalog))
-            })
-            .map_err(peta_error)??;
-        Ok(FfiHasilBarangSederhana {
-            product_id: hasil.product_id.to_vec(),
-            sku: hasil.sku,
-            pesan_sukses: hasil.pesan_sukses,
+            .simpan_barang_sederhana_sesi_wo(&req, tiket)
+            .map_err(peta_error_katalog)?;
+        Ok(match hasil {
+            StatusSimpanBarang::Tersimpan {
+                product_id,
+                sku,
+                pesan_sukses,
+            } => FfiStatusSimpanBarang::Tersimpan {
+                product_id: product_id.to_vec(),
+                sku,
+                pesan_sukses,
+            },
+            StatusSimpanBarang::PerluKonfirmasiNamaSama { pesan_peringatan } => {
+                FfiStatusSimpanBarang::PerluKonfirmasiNamaSama { pesan_peringatan }
+            }
         })
     }
 
