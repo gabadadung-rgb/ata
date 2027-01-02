@@ -140,16 +140,18 @@ class LayarBarangTest {
         composeRule.waitForIdle()
 
         // Bukti Opsi B: footer tetap dan kedua tombol wajib terlihat saat keyboard terbuka!
+        composeRule.onNodeWithTag("footer_sheet_tambah_barang").assertExists()
         try {
             composeRule.waitUntil(timeoutMillis = 3_000L) {
                 runCatching {
-                    composeRule.onNodeWithTag("footer_sheet_tambah_barang").assertIsDisplayed()
+                    composeRule.onNodeWithTag("btn_simpan_dan_tambah_lagi").assertIsDisplayed()
+                    composeRule.onNodeWithTag("btn_simpan_barang").assertIsDisplayed()
                     true
                 }.getOrDefault(false)
             }
         } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
             simpanScreenshot("99_gagal_footer_keyboard.png")
-            throw AssertionError("Footer tetap tidak tampil saat keyboard terbuka", e)
+            throw AssertionError("Tombol footer tetap tidak tampil saat keyboard terbuka", e)
         }
         wajibTampilTag("btn_simpan_dan_tambah_lagi")
         wajibTampilTag("btn_simpan_barang")
