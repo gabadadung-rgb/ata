@@ -15,12 +15,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -131,6 +133,7 @@ internal fun SheetTambahBarang(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0x660F172A))
+            .navigationBarsPadding()
             .imePadding()
             .clickable(onClick = onTutup),
     ) {
@@ -142,16 +145,14 @@ internal fun SheetTambahBarang(
                 .clickable(enabled = false, onClick = {})
                 .testTag("sheet_tambah_barang"),
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 18.dp),
-            ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Header tetap
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
                 ) {
                     Text(
                         text = "Tambah Barang",
@@ -172,18 +173,16 @@ internal fun SheetTambahBarang(
                             .padding(horizontal = 8.dp, vertical = 4.dp),
                     )
                 }
+                HorizontalDivider(thickness = 1.dp, color = AtaBorder)
 
-                if (!pesanSukses.isNullOrEmpty()) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = pesanSukses,
-                        fontFamily = PlusJakartaSans,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp,
-                        color = AtaEmerald,
-                        modifier = Modifier.testTag("pesan_sukses_sheet_barang"),
-                    )
-                }
+                // Area form yang dapat digulir sampai kolom terakhir
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                ) {
 
                 Spacer(modifier = Modifier.height(10.dp))
                 LabelInput("Avatar / Simbol")
@@ -410,99 +409,124 @@ internal fun SheetTambahBarang(
                     }
                 }
 
-                if (!peringatanNamaSama.isNullOrEmpty()) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    BannerKonfirmasiNamaSama(
-                        pesan = peringatanNamaSama,
-                        onBatal = onBatalKonfirmasi,
-                        onTetapSimpan = {
-                            val ok = onSimpan(
-                                nama,
-                                kategori,
-                                avatarSimbol,
-                                hargaJualDigit,
-                                hargaGrosirDigit,
-                                hargaBeliDigit,
-                                satuanEfektif,
-                                barcode,
-                                skuOpsional,
-                                bolehPecahanDasar,
-                                satuanTambahan,
-                                pinOwner,
-                                true,
-                                modeTambahLagiTerakhir,
-                            )
-                            if (ok && modeTambahLagiTerakhir) bersihkanForm()
-                        },
-                    )
                 }
 
-                if (!pesanError.isNullOrEmpty()) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = pesanError,
-                        fontFamily = PlusJakartaSans,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp,
-                        color = AtaRed,
-                        modifier = Modifier.testTag("pesan_error_barang"),
-                    )
-                }
+                // Footer tetap di luar area gulir: selalu di atas keyboard dan tombol navigasi
+                HorizontalDivider(thickness = 1.dp, color = AtaBorder)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color.White)
+                        .padding(horizontal = 20.dp, vertical = 12.dp)
+                        .testTag("footer_sheet_tambah_barang"),
+                ) {
+                    if (!pesanSukses.isNullOrEmpty()) {
+                        Text(
+                            text = pesanSukses,
+                            fontFamily = PlusJakartaSans,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                            color = AtaEmerald,
+                            modifier = Modifier
+                                .padding(bottom = 8.dp)
+                                .testTag("pesan_sukses_sheet_barang"),
+                        )
+                    }
 
-                Spacer(modifier = Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TombolAksiSheet(
-                        teks = "Simpan & Tambah Lagi",
-                        utama = false,
-                        tag = "btn_simpan_dan_tambah_lagi",
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            modeTambahLagiTerakhir = true
-                            val ok = onSimpan(
-                                nama,
-                                kategori,
-                                avatarSimbol,
-                                hargaJualDigit,
-                                hargaGrosirDigit,
-                                hargaBeliDigit,
-                                satuanEfektif,
-                                barcode,
-                                skuOpsional,
-                                bolehPecahanDasar,
-                                satuanTambahan,
-                                pinOwner,
-                                false,
-                                true,
-                            )
-                            if (ok) bersihkanForm() else pinOwner = ""
-                        },
-                    )
-                    TombolAksiSheet(
-                        teks = "Simpan Barang",
-                        utama = true,
-                        tag = "btn_simpan_barang",
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            modeTambahLagiTerakhir = false
-                            val ok = onSimpan(
-                                nama,
-                                kategori,
-                                avatarSimbol,
-                                hargaJualDigit,
-                                hargaGrosirDigit,
-                                hargaBeliDigit,
-                                satuanEfektif,
-                                barcode,
-                                skuOpsional,
-                                bolehPecahanDasar,
-                                satuanTambahan,
-                                pinOwner,
-                                false,
-                                false,
-                            )
-                            if (!ok) pinOwner = ""
-                        },
-                    )
+                    if (!peringatanNamaSama.isNullOrEmpty()) {
+                        BannerKonfirmasiNamaSama(
+                            pesan = peringatanNamaSama,
+                            onBatal = onBatalKonfirmasi,
+                            onTetapSimpan = {
+                                val ok = onSimpan(
+                                    nama,
+                                    kategori,
+                                    avatarSimbol,
+                                    hargaJualDigit,
+                                    hargaGrosirDigit,
+                                    hargaBeliDigit,
+                                    satuanEfektif,
+                                    barcode,
+                                    skuOpsional,
+                                    bolehPecahanDasar,
+                                    satuanTambahan,
+                                    pinOwner,
+                                    true,
+                                    modeTambahLagiTerakhir,
+                                )
+                                if (ok && modeTambahLagiTerakhir) bersihkanForm()
+                            },
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+
+                    if (!pesanError.isNullOrEmpty()) {
+                        Text(
+                            text = pesanError,
+                            fontFamily = PlusJakartaSans,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                            color = AtaRed,
+                            modifier = Modifier
+                                .padding(bottom = 8.dp)
+                                .testTag("pesan_error_barang"),
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TombolAksiSheet(
+                            teks = "Simpan & Tambah Lagi",
+                            utama = false,
+                            tag = "btn_simpan_dan_tambah_lagi",
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                modeTambahLagiTerakhir = true
+                                val ok = onSimpan(
+                                    nama,
+                                    kategori,
+                                    avatarSimbol,
+                                    hargaJualDigit,
+                                    hargaGrosirDigit,
+                                    hargaBeliDigit,
+                                    satuanEfektif,
+                                    barcode,
+                                    skuOpsional,
+                                    bolehPecahanDasar,
+                                    satuanTambahan,
+                                    pinOwner,
+                                    false,
+                                    true,
+                                )
+                                if (ok) bersihkanForm() else pinOwner = ""
+                            },
+                        )
+                        TombolAksiSheet(
+                            teks = "Simpan Barang",
+                            utama = true,
+                            tag = "btn_simpan_barang",
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                modeTambahLagiTerakhir = false
+                                val ok = onSimpan(
+                                    nama,
+                                    kategori,
+                                    avatarSimbol,
+                                    hargaJualDigit,
+                                    hargaGrosirDigit,
+                                    hargaBeliDigit,
+                                    satuanEfektif,
+                                    barcode,
+                                    skuOpsional,
+                                    bolehPecahanDasar,
+                                    satuanTambahan,
+                                    pinOwner,
+                                    false,
+                                    false,
+                                )
+                                if (!ok) pinOwner = ""
+                            },
+                        )
+                    }
                 }
             }
         }

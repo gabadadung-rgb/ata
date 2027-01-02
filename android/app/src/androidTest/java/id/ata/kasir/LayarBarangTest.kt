@@ -68,7 +68,7 @@ class LayarBarangTest {
         composeRule.onNodeWithTag("input_pin_simpan_barang").performScrollTo().performTextInput(pinOwner)
         simpanScreenshot("06_barang_tambah_potrait.png")
 
-        composeRule.onNodeWithTag("btn_simpan_barang").performScrollTo().performClick()
+        composeRule.onNodeWithTag("btn_simpan_barang").assertIsDisplayed().performClick()
         wajibTampilTeks("Gula Pasir Uji")
         val bocor = composeRule.onAllNodes(
             androidx.compose.ui.test.hasText("14.789", substring = true),
@@ -136,10 +136,18 @@ class LayarBarangTest {
             .performScrollTo()
             .assertIsDisplayed()
         composeRule.onNodeWithTag("input_pin_simpan_barang").performScrollTo().performTextInput(pinOwner)
-        composeRule.onNodeWithTag("btn_simpan_dan_tambah_lagi").performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        // Sheet tetap terbuka, sesi aktif (tanpa kolom PIN), dan pesan sukses tampil.
+        // Bukti Opsi B: footer tetap dan kedua tombol wajib terlihat saat keyboard terbuka!
+        wajibTampilTag("footer_sheet_tambah_barang")
+        wajibTampilTag("btn_simpan_dan_tambah_lagi")
+        wajibTampilTag("btn_simpan_barang")
+        simpanScreenshot("08_barang_footer_keyboard.png")
+
+        composeRule.onNodeWithTag("btn_simpan_dan_tambah_lagi").performClick()
+        composeRule.waitForIdle()
+
+        // Sheet tetap terbuka, sesi aktif (tanpa kolom PIN), dan pesan sukses tampil di footer tetap.
         wajibTampilTag("sheet_tambah_barang")
         try {
             composeRule.waitUntil(timeoutMillis = 5_000L) {
@@ -148,6 +156,7 @@ class LayarBarangTest {
                 ).fetchSemanticsNodes().isNotEmpty()
             }
         } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+            simpanScreenshot("99_gagal_simpan_tambah_lagi.png")
             val errNodes = composeRule.onAllNodes(
                 androidx.compose.ui.test.hasTestTag("pesan_error_barang"),
             ).fetchSemanticsNodes()
@@ -157,13 +166,13 @@ class LayarBarangTest {
                 e,
             )
         }
-        composeRule.onNodeWithTag("pesan_sukses_sheet_barang").performScrollTo().assertIsDisplayed()
+        wajibTampilTag("pesan_sukses_sheet_barang")
         composeRule.onNodeWithTag("status_sesi_barang_aktif").performScrollTo().assertIsDisplayed()
 
         // Barang 2: tanpa ketik PIN ulang!
         composeRule.onNodeWithTag("input_nama_barang").performScrollTo().performTextInput("Mi Uji")
         composeRule.onNodeWithTag("input_harga_jual").performScrollTo().performTextInput("3500")
-        composeRule.onNodeWithTag("btn_simpan_barang").performScrollTo().performClick()
+        composeRule.onNodeWithTag("btn_simpan_barang").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
         wajibTampilTeks("Rokok Uji")
