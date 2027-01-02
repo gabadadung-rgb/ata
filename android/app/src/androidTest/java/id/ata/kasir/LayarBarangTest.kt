@@ -62,13 +62,13 @@ class LayarBarangTest {
         // Tambah barang beserta harga beli write-only dan verifikasi tidak pernah tampil balik.
         composeRule.onNodeWithTag("btn_tambah_barang").performClick()
         wajibTampilTag("sheet_tambah_barang")
-        composeRule.onNodeWithTag("input_nama_barang").performTextInput("Gula Pasir Uji")
-        composeRule.onNodeWithTag("input_harga_jual").performTextInput("18000")
-        composeRule.onNodeWithTag("input_modal_barang_wo").performTextInput("14789")
+        composeRule.onNodeWithTag("input_nama_barang").performScrollTo().performTextInput("Gula Pasir Uji")
+        composeRule.onNodeWithTag("input_harga_jual").performScrollTo().performTextInput("18000")
+        composeRule.onNodeWithTag("input_modal_barang_wo").performScrollTo().performTextInput("14789")
         composeRule.onNodeWithTag("input_pin_simpan_barang").performScrollTo().performTextInput(pinOwner)
         simpanScreenshot("06_barang_tambah_potrait.png")
 
-        composeRule.onNodeWithTag("btn_simpan_barang").performScrollTo().performClick()
+        composeRule.onNodeWithTag("btn_simpan_barang").assertIsDisplayed().performClick()
         wajibTampilTeks("Gula Pasir Uji")
         val bocor = composeRule.onAllNodes(
             androidx.compose.ui.test.hasText("14.789", substring = true),
@@ -108,6 +108,92 @@ class LayarBarangTest {
         wajibTampilTag("nav_tab_barang").performClick()
         wajibTampilTag("layar_barang")
         wajibTampilTeks("Gula Pasir Uji")
+    }
+
+    @Test
+    fun owner_simpan_dan_tambah_lagi_tanpa_pin_ulang() {
+        val pinOwner = "593714"
+        wajibTampilTag("btn_buka_daftar").performClick()
+        composeRule.onNodeWithTag("input_reg_store").performTextInput("Toko Uji Cepat")
+        composeRule.onNodeWithTag("input_reg_name").performTextInput("Pemilik Cepat")
+        composeRule.onNodeWithTag("input_reg_email").performTextInput("cepat@uji.test")
+        composeRule.onNodeWithTag("input_reg_pin").performTextInput(pinOwner)
+        composeRule.onNodeWithTag("btn_daftar_dan_masuk").performScrollTo().performClick()
+        wajibTampilTeks("Rp 100.000").performClick()
+        composeRule.onNodeWithTag("btn_buka_shift").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("kartu_shift_berhasil").performScrollTo().assertIsDisplayed()
+
+        wajibTampilTag("nav_tab_barang").performClick()
+        wajibTampilTag("layar_barang")
+
+        // Barang 1: pakai PIN + tombol Simpan & Tambah Lagi.
+        composeRule.onNodeWithTag("btn_tambah_barang").performClick()
+        wajibTampilTag("sheet_tambah_barang")
+        composeRule.onNodeWithTag("input_nama_barang").performScrollTo().performTextInput("Rokok Uji")
+        composeRule.onNodeWithTag("input_harga_jual").performScrollTo().performTextInput("25000")
+        composeRule.onNodeWithTag("petunjuk_sesi_pin", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("input_pin_simpan_barang").performScrollTo().performTextInput(pinOwner)
+        Thread.sleep(500L)
+        composeRule.waitForIdle()
+
+        // Bukti Opsi B: footer tetap dan kedua tombol wajib terlihat saat keyboard terbuka!
+        composeRule.onNodeWithTag("footer_sheet_tambah_barang", useUnmergedTree = true).assertExists()
+        try {
+            composeRule.waitUntil(timeoutMillis = 3_000L) {
+                runCatching {
+                    composeRule.onNodeWithTag("btn_simpan_dan_tambah_lagi").assertIsDisplayed()
+                    composeRule.onNodeWithTag("btn_simpan_barang").assertIsDisplayed()
+                    true
+                }.getOrDefault(false)
+            }
+        } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+            simpanScreenshot("99_gagal_footer_keyboard.png")
+            throw AssertionError("Tombol footer tetap tidak tampil saat keyboard terbuka", e)
+        }
+        wajibTampilTag("btn_simpan_dan_tambah_lagi")
+        wajibTampilTag("btn_simpan_barang")
+        simpanScreenshot("08_barang_footer_keyboard.png")
+
+        composeRule.onNodeWithTag("btn_simpan_dan_tambah_lagi").performClick()
+        composeRule.waitForIdle()
+
+        // Sheet tetap terbuka, sesi aktif (tanpa kolom PIN), dan pesan sukses tampil di footer tetap.
+        wajibTampilTag("sheet_tambah_barang")
+        try {
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodes(
+                    androidx.compose.ui.test.hasTestTag("pesan_sukses_sheet_barang"),
+                    useUnmergedTree = true,
+                ).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+            simpanScreenshot("99_gagal_simpan_tambah_lagi.png")
+            val errNodes = composeRule.onAllNodes(
+                androidx.compose.ui.test.hasTestTag("pesan_error_barang"),
+                useUnmergedTree = true,
+            ).fetchSemanticsNodes()
+            val detail = errNodes.joinToString { it.config.toString() }
+            throw AssertionError(
+                "Node testTag='pesan_sukses_sheet_barang' tidak tampil setelah Simpan & Tambah Lagi (pesan_error_barang=$detail)",
+                e,
+            )
+        }
+        composeRule.onNodeWithTag("pesan_sukses_sheet_barang", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("status_sesi_barang_aktif", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        // Barang 2: tanpa ketik PIN ulang!
+        composeRule.onNodeWithTag("input_nama_barang").performScrollTo().performTextInput("Mi Uji")
+        composeRule.onNodeWithTag("input_harga_jual").performScrollTo().performTextInput("3500")
+        composeRule.onNodeWithTag("btn_simpan_barang").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        wajibTampilTeks("Rokok Uji")
+        wajibTampilTeks("Mi Uji")
     }
 
     private fun wajibTampilTag(tag: String) =

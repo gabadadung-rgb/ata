@@ -57,6 +57,7 @@ pub struct FfiSatuanView {
     pub isi_dasar_aman: i64,
     pub barcode: Option<String>,
     pub sell_price_rp: Option<i64>,
+    pub wholesale_price_rp: Option<i64>,
     pub harga_jual_tampil_rp: i64,
     pub is_base: bool,
     pub active: bool,
@@ -69,6 +70,8 @@ pub struct FfiBarangDenganSatuanView {
     pub product_id: Vec<u8>,
     pub sku: String,
     pub name: String,
+    pub category: String,
+    pub avatar_symbol: String,
     pub active: bool,
     pub ownership_kind: String,
     pub is_titipan: bool,
@@ -333,7 +336,8 @@ impl FfiMesinKasir {
             .dengan_db(|db| {
                 let mut stmt = match db.conn().prepare(
                     "SELECT product_id, sku, name, active, ownership_kind,
-                            primary_location, backup_location, track_expiry, expiry_alert_days
+                            primary_location, backup_location, track_expiry, expiry_alert_days,
+                            category, avatar_symbol
                      FROM product
                      ORDER BY name ASC",
                 ) {
@@ -352,6 +356,8 @@ impl FfiMesinKasir {
                         r.get::<_, String>(6)?,
                         r.get::<_, i64>(7)?,
                         r.get::<_, i64>(8)?,
+                        r.get::<_, String>(9)?,
+                        r.get::<_, String>(10)?,
                     ))
                 }) {
                     Ok(it) => it,
@@ -370,6 +376,8 @@ impl FfiMesinKasir {
                         backup_location,
                         track_expiry,
                         expiry_alert_days,
+                        category,
+                        avatar_symbol,
                     ) = match row {
                         Ok(r) => r,
                         Err(e) => return Ok(Err(err_db(e))),
@@ -377,7 +385,7 @@ impl FfiMesinKasir {
 
                     let mut ustmt = match db.conn().prepare(
                         "SELECT unit_id, unit_name, conversion_milli, barcode, sell_price_rp,
-                                is_base, active, allow_fraction
+                                is_base, active, allow_fraction, wholesale_price_rp
                          FROM product_unit
                          WHERE product_id = ?1
                          ORDER BY is_base DESC, conversion_milli ASC",
@@ -388,6 +396,7 @@ impl FfiMesinKasir {
                     let unit_rows = match ustmt.query_map([pid.as_slice()], |r| {
                         let conversion_milli: i64 = r.get(2)?;
                         let sell_price_rp: Option<i64> = r.get(4)?;
+                        let wholesale_price_rp: Option<i64> = r.get(8)?;
                         Ok(FfiSatuanView {
                             unit_id: r.get(0)?,
                             unit_name: r.get(1)?,
@@ -401,6 +410,7 @@ impl FfiMesinKasir {
                             ),
                             barcode: r.get(3)?,
                             sell_price_rp,
+                            wholesale_price_rp,
                             harga_jual_tampil_rp: ata_core::pin_dan_bawaan::harga_jual_tampil_rp(
                                 sell_price_rp,
                             ),
@@ -424,6 +434,8 @@ impl FfiMesinKasir {
                         product_id: pid,
                         sku,
                         name,
+                        category,
+                        avatar_symbol,
                         active: active != 0,
                         ownership_kind,
                         is_titipan,

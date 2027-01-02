@@ -407,6 +407,18 @@ PINTU-FFI:method:FfiMesinKasir::kunci_sesi_kelola_barang
 PINTU-FFI:method:FfiMesinKasir::sesi_kelola_barang_aktif
 PINTU-FFI:method:FfiMesinKasir::simpan_barang_sederhana_wo
 
+# --- Seluruh fungsi publik ata-core::barang_satuan_bertingkat (PR 1b) ---
+BACA:crates/ata-core/src/barang_satuan_bertingkat.rs:daftar_avatar_bawaan
+BACA:crates/ata-core/src/barang_satuan_bertingkat.rs:daftar_kategori_bawaan
+BACA:crates/ata-core/src/barang_satuan_bertingkat.rs:petunjuk_sesi_kelola_barang
+BACA:crates/ata-core/src/barang_satuan_bertingkat.rs:urai_konversi_milli_teks
+TULIS:crates/ata-core/src/barang_satuan_bertingkat.rs:simpan_barang_bertingkat_wo
+PINTU-FFI:fn:daftar_avatar_bawaan_ffi
+PINTU-FFI:fn:daftar_kategori_bawaan_ffi
+PINTU-FFI:fn:petunjuk_sesi_kelola_barang_ffi
+PINTU-FFI:fn:satuan_lainnya_label_ffi
+PINTU-FFI:method:FfiMesinKasir::simpan_barang_bertingkat_wo
+
 # --- Seluruh alamat/route HTTP ata-server (AST syn) ---
 PINTU-SERVER:crates/ata-server/src/handler.rs:route:/healthz
 PINTU-SERVER:crates/ata-server/src/handler.rs:route:/v1/commands

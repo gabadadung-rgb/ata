@@ -7,6 +7,7 @@ use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 
+pub mod barang_bertingkat;
 pub mod barang_katalog;
 pub mod barang_satuan;
 pub mod json_protokol;

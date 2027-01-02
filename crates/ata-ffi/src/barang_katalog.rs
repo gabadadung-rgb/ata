@@ -46,6 +46,10 @@ pub fn daftar_satuan_bawaan_ffi() -> Vec<String> {
     daftar_satuan_bawaan()
 }
 
+pub(crate) fn peta_error_katalog_publik(err: ErrorBarangKatalog) -> FfiUiError {
+    peta_error_katalog(err)
+}
+
 fn peta_error_katalog(err: ErrorBarangKatalog) -> FfiUiError {
     match err {
         ErrorBarangKatalog::MasukanTidakValid(msg) | ErrorBarangKatalog::Duplikat(msg) => {
