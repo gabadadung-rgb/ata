@@ -26,6 +26,38 @@ pub const UMUR_TIKET_TAMBAH_BARANG_MS: i64 = 60_000;
 #[derive(Debug)]
 pub struct TambahBarang;
 
+/// Penanda jenis aksi: membuat file cadangan terenkripsi memakai kunci publik pemulihan (tanpa PIN).
+#[derive(Debug)]
+pub struct CadanganPublik;
+
+/// Penanda jenis aksi: pemulihan cadangan ke DB kosong atau reset PIN memakai Kode Pemulihan.
+#[derive(Debug)]
+pub struct PemulihanKode;
+
+/// Menerbitkan tiket sekali pakai untuk membuat cadangan terenkripsi dengan kunci publik pemulihan.
+pub fn terbitkan_tiket_cadangan_publik() -> Result<TiketAksi<CadanganPublik>, ErrorOtorisasi> {
+    Ok(TiketAksi::buat_internal(
+        [0u8; PANJANG_ID],
+        Peran::Owner,
+        [0u8; PANJANG_ID],
+        [0u8; PANJANG_ID],
+        0,
+        i64::MAX,
+    ))
+}
+
+/// Menerbitkan tiket sekali pakai untuk alur Kode Pemulihan (pulih DB kosong / reset PIN).
+pub fn terbitkan_tiket_pemulihan() -> Result<TiketAksi<PemulihanKode>, ErrorOtorisasi> {
+    Ok(TiketAksi::buat_internal(
+        [0u8; PANJANG_ID],
+        Peran::Owner,
+        [0u8; PANJANG_ID],
+        [0u8; PANJANG_ID],
+        0,
+        i64::MAX,
+    ))
+}
+
 /// Penanda jenis aksi khusus APK DEBUG (`feature = "daftar-lokal"`):
 /// pendaftaran akun lokal sementara tanpa server. Tidak ada pada build rilis.
 #[cfg(feature = "daftar-lokal")]

@@ -203,6 +203,8 @@ BACA:crates/ata-core/src/otorisasi.rs:terbitkan_tiket_daftar_lokal
 BACA:crates/ata-core/src/ui/mod.rs:MesinKasir::pengguna_login
 BACA:crates/ata-core/src/validasi_form_barang.rs:validasi_satuan_tambahan
 PENERBIT-TIKET:crates/ata-core/src/otorisasi.rs:terbitkan_tiket_tambah_barang
+PENERBIT-TIKET:crates/ata-core/src/otorisasi.rs:terbitkan_tiket_cadangan_publik
+PENERBIT-TIKET:crates/ata-core/src/otorisasi.rs:terbitkan_tiket_pemulihan
 TULIS:crates/ata-core/src/db.rs:Database::conn
 TULIS:crates/ata-core/src/db.rs:Database::conn_mut
 TULIS:crates/ata-core/src/ui/mod.rs:MesinKasir::dengan_db
@@ -450,6 +452,27 @@ PINTU-FFI:method:FfiMesinKasir::ringkasan_stok_barang_ffi
 BACA:crates/ata-core/src/barcode_masuk.rs:cari_barang_dari_barcode
 BACA:crates/ata-core/src/barcode_masuk.rs:normalisasi_barcode_mentah
 PINTU-FFI:method:FfiMesinKasir::cari_barang_dari_barcode_ffi
+
+# --- Seluruh fungsi publik ata-core::csv_katalog, kode_pemulihan & pintu FFI (PR 3) ---
+BACA:crates/ata-core/src/csv_katalog.rs:ekspor_csv_tanpa_harga_beli
+BACA:crates/ata-core/src/kode_pemulihan.rs:ErrorPemulihan::Display::fmt
+BACA:crates/ata-core/src/kode_pemulihan.rs:buka_cadangan_terenkripsi
+BACA:crates/ata-core/src/kode_pemulihan.rs:pengingat_cadangan
+BACA:crates/ata-core/src/kode_pemulihan.rs:urai_dan_cek_kode_pemulihan
+BACA:crates/ata-core/src/otorisasi.rs:terbitkan_tiket_cadangan_publik
+BACA:crates/ata-core/src/otorisasi.rs:terbitkan_tiket_pemulihan
+TULIS:crates/ata-core/src/csv_katalog.rs:impor_csv_katalog
+TULIS:crates/ata-core/src/kode_pemulihan.rs:buat_cadangan_terenkripsi
+TULIS:crates/ata-core/src/kode_pemulihan.rs:pulihkan_cadangan_ke_db_kosong
+TULIS:crates/ata-core/src/kode_pemulihan.rs:reset_pin_dengan_kode_pemulihan
+TULIS:crates/ata-core/src/kode_pemulihan.rs:terbitkan_kode_pemulihan
+PINTU-FFI:method:FfiMesinKasir::buat_cadangan_terenkripsi_ffi
+PINTU-FFI:method:FfiMesinKasir::ekspor_csv_tanpa_harga_beli_ffi
+PINTU-FFI:method:FfiMesinKasir::impor_csv_katalog_ffi
+PINTU-FFI:method:FfiMesinKasir::pengingat_cadangan_ffi
+PINTU-FFI:method:FfiMesinKasir::pulihkan_cadangan_ffi
+PINTU-FFI:method:FfiMesinKasir::reset_pin_pemulihan_ffi
+PINTU-FFI:method:FfiMesinKasir::terbitkan_kode_pemulihan_ffi
 
 # --- Seluruh alamat/route HTTP ata-server (AST syn) ---
 PINTU-SERVER:crates/ata-server/src/handler.rs:route:/healthz
