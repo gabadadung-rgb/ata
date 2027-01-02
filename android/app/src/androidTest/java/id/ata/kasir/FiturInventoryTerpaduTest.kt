@@ -53,14 +53,31 @@ class FiturInventoryTerpaduTest {
         wajibTampilTag("nav_tab_barang").performClick()
         wajibTampilTag("layar_barang")
 
-        // Tambah satu barang contoh.
+        // Tambah satu barang contoh + cek 3 tab v10 (Manual, Paket Sembako, Impor CSV) + Expired Awal.
         composeRule.onNodeWithTag("btn_tambah_barang").performClick()
         wajibTampilTag("sheet_tambah_barang")
+        wajibTampilTag("tab_tambah_paket").performClick()
+        wajibTampilTag("panel_paket_sembako")
+        simpanScreenshot("14_tambah_paket_sembako.png")
+        wajibTampilTag("tab_tambah_csv").performClick()
+        wajibTampilTag("panel_impor_csv_v10")
+        wajibTampilTag("btn_unduh_template_csv").assertIsDisplayed()
+        simpanScreenshot("15_tambah_impor_csv.png")
+        wajibTampilTag("tab_tambah_manual").performClick()
+        wajibTampilTag("btn_kamera_barcode_form").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("input_nama_barang").performScrollTo().performTextInput("Rokok Uji")
         composeRule.onNodeWithTag("input_harga_jual").performScrollTo().performTextInput("25000")
         composeRule.onNodeWithTag("input_pin_simpan_barang").performScrollTo().performTextInput(pinOwner)
+        composeRule.onNodeWithTag("btn_exp_6_bln").performScrollTo().performClick()
         composeRule.onNodeWithTag("btn_simpan_barang").assertIsDisplayed().performClick()
         wajibTampilTeks("Rokok Uji")
+
+        // Cek bar filter Aktif / Tipis / Exp / Arsip.
+        wajibTampilTag("baris_filter_barang_v10")
+        wajibTampilTag("filter_tipis").performClick()
+        wajibTampilTag("filter_exp").performClick()
+        wajibTampilTag("filter_arsip").performClick()
+        wajibTampilTag("filter_aktif").performClick()
 
         // 2. Fitur 1d: Stok (stok awal, batas minimum, tampilan bertingkat, peringatan).
         wajibTampilTeks("Kelola Stok").performClick()
@@ -83,7 +100,9 @@ class FiturInventoryTerpaduTest {
         simpanScreenshot("10_barang_scan_barcode.png")
         composeRule.onNodeWithTag("btn_tutup_scan_barcode").performClick()
 
-        // 4. Fitur 3: Ekspor CSV, Terbitkan Kode Pemulihan, dan tombol pemilih file SAF.
+        // 4. Fitur 3: Menu Keamanan -> Cadangan & Kode Pemulihan (SAF).
+        wajibTampilTag("btn_menu_keamanan").performClick()
+        wajibTampilTag("dialog_cadangan_keamanan")
         wajibTampilTag("btn_csv_cadangan").performClick()
         wajibTampilTag("sheet_csv_dan_cadangan")
         composeRule.onNodeWithTag("btn_ekspor_csv").performScrollTo().performClick()
@@ -98,7 +117,8 @@ class FiturInventoryTerpaduTest {
         simpanScreenshot("11_barang_csv_cadangan.png")
         composeRule.onNodeWithTag("btn_tutup_csv_cadangan").performScrollTo().performClick()
 
-        // 5. Fitur 4: Karyawan (tambah, aktifkan izin, antrean menunggu diperiksa).
+        // 5. Fitur 4: Menu Keamanan -> Karyawan (tambah, aktifkan izin, antrean menunggu diperiksa).
+        wajibTampilTag("btn_menu_keamanan").performClick()
         wajibTampilTag("btn_karyawan").performClick()
         wajibTampilTag("sheet_karyawan_dan_izin")
         composeRule.onNodeWithTag("input_pin_owner_karyawan").performScrollTo().performTextInput(pinOwner)
@@ -110,7 +130,8 @@ class FiturInventoryTerpaduTest {
         simpanScreenshot("12_barang_karyawan.png")
         composeRule.onNodeWithTag("btn_tutup_karyawan").performScrollTo().performClick()
 
-        // 6. Fitur 5: Margin Owner (nyalakan kunci, buka margin per barang).
+        // 6. Fitur 5: Menu Keamanan -> Margin Owner (nyalakan kunci, buka margin per barang).
+        wajibTampilTag("btn_menu_keamanan").performClick()
         wajibTampilTag("btn_margin_owner").performClick()
         wajibTampilTag("sheet_margin_owner")
         composeRule.onNodeWithTag("input_pin_margin_owner").performScrollTo().performTextInput(pinOwner)

@@ -146,12 +146,19 @@ fun LayarBarang(
     onNyalakanMargin: (String) -> Unit = {},
     onBukaMarginBarang: (ByteArray, String, String) -> Unit = { _, _, _ -> },
     onHapusPesanFitur: () -> Unit = {},
+    onPilihFilter: (uniffi.ata_ffi.FfiFilterBarangV10) -> Unit = {},
+    onHitungExpiredBulan: (Int) -> String = { "" },
+    onPilihCsvPratinjau: (String) -> Unit = {},
+    onKonfirmasiImporCsv: (String, List<UInt>, String) -> Boolean = { _, _, _ -> false },
+    onBatalPratinjauCsv: () -> Unit = {},
 ) {
     var kueriCari by remember { mutableStateOf("") }
     var tampilSheetTambah by remember { mutableStateOf(false) }
+    var tabTambahAwal by remember { mutableStateOf(0) }
     var barangDipilih by remember { mutableStateOf<FfiBarangDenganSatuanView?>(null) }
     var barangStokDipilih by remember { mutableStateOf<FfiBarangDenganSatuanView?>(null) }
     var tampilScanCari by remember { mutableStateOf(false) }
+    var tampilKeamanan by remember { mutableStateOf(false) }
     var tampilCsvCadangan by remember { mutableStateOf(false) }
     var tampilKaryawan by remember { mutableStateOf(false) }
     var tampilMargin by remember { mutableStateOf(false) }
@@ -227,6 +234,7 @@ fun LayarBarang(
                             .clip(RoundedCornerShape(12.dp))
                             .clickable {
                                 onHapusPesan()
+                                tabTambahAwal = 0
                                 tampilSheetTambah = true
                             }
                             .testTag("btn_tambah_barang"),
@@ -262,19 +270,28 @@ fun LayarBarang(
                         onHapusPesanFitur()
                         tampilScanCari = true
                     },
-                    onBukaCsvCadangan = {
+                    onBukaImpor = {
+                        onHapusPesan()
+                        tabTambahAwal = 2
+                        tampilSheetTambah = true
+                    },
+                    onEksporCepat = {
+                        onEksporCsv()
                         onHapusPesanFitur()
                         tampilCsvCadangan = true
                     },
-                    onBukaKaryawan = {
+                    onBukaKeamanan = {
                         onHapusPesanFitur()
-                        onMuatKaryawan()
-                        tampilKaryawan = true
+                        tampilKeamanan = true
                     },
-                    onBukaMargin = {
-                        onHapusPesanFitur()
-                        tampilMargin = true
-                    },
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                BarisFilterBarangV10(
+                    filterAktif = fiturState.filterAktif,
+                    ringkasan = fiturState.ringkasanFilter,
+                    onPilihFilter = onPilihFilter,
                 )
 
                 if (!pesanSukses.isNullOrEmpty()) {
@@ -396,6 +413,36 @@ fun LayarBarang(
                     }
                     ok
                 },
+                tabAwal = tabTambahAwal,
+                daftarPaketSembako = fiturState.daftarPaketSembako,
+                templateCsvV10 = fiturState.templateCsvV10,
+                barisPratinjauCsv = fiturState.barisPratinjauCsv,
+                formatRupiah = formatRupiah,
+                onHitungExpiredBulan = onHitungExpiredBulan,
+                onPilihCsvPratinjau = onPilihCsvPratinjau,
+                onKonfirmasiImporCsv = onKonfirmasiImporCsv,
+                onBatalPratinjauCsv = onBatalPratinjauCsv,
+                onCekBarcodeForm = onKirimScanBarcode,
+            )
+        }
+
+        if (tampilKeamanan) {
+            DialogCadanganKeamanan(
+                hakMenu = fiturState.hakMenu,
+                onBukaCsvCadangan = {
+                    onHapusPesanFitur()
+                    tampilCsvCadangan = true
+                },
+                onBukaKaryawan = {
+                    onHapusPesanFitur()
+                    onMuatKaryawan()
+                    tampilKaryawan = true
+                },
+                onBukaMargin = {
+                    onHapusPesanFitur()
+                    tampilMargin = true
+                },
+                onTutup = { tampilKeamanan = false },
             )
         }
 

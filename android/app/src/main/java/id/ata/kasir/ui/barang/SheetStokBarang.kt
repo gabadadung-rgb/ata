@@ -155,7 +155,7 @@ fun SheetStokBarang(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Button(
-                        onClick = { onCatatMutasi(jumlahTeks, "stok_awal", catatan.ifBlank { "Stok awal" }, pin) },
+                        onClick = { onCatatMutasi(jumlahTeks, "opening", catatan.ifBlank { "Stok awal" }, pin) },
                         modifier = Modifier
                             .weight(1f)
                             .testTag("btn_simpan_stok_awal"),
@@ -163,7 +163,7 @@ fun SheetStokBarang(
                         Text("Stok Awal", fontSize = 12.sp)
                     }
                     OutlinedButton(
-                        onClick = { onCatatMutasi(jumlahTeks, "koreksi", catatan.ifBlank { "Koreksi stok" }, pin) },
+                        onClick = { onCatatMutasi(jumlahTeks, "adjust", catatan.ifBlank { "Koreksi stok" }, pin) },
                         modifier = Modifier
                             .weight(1f)
                             .testTag("btn_koreksi_stok"),

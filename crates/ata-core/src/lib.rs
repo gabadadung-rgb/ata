@@ -22,6 +22,7 @@ pub mod hitung_satuan;
 pub mod id_uuid;
 pub mod jam_sistem;
 pub mod json_protokol;
+pub mod katalog_v10;
 pub mod kode_pemulihan;
 pub mod kunci_server_lokal;
 pub mod margin_owner;

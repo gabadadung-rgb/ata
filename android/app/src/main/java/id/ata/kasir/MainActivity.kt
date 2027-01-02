@@ -236,6 +236,15 @@ class MainActivity : ComponentActivity() {
                                 pengelola.fiturInventory.bukaMarginBarang(pid, sku, pinO)
                             },
                             onHapusPesanFitur = { pengelola.fiturInventory.hapusPesan() },
+                            onPilihFilter = { f -> pengelola.fiturInventory.pilihFilter(f) },
+                            onHitungExpiredBulan = { bln -> pengelola.fiturInventory.hitungExpiredTambahBulan(bln) },
+                            onPilihCsvPratinjau = { isi -> pengelola.fiturInventory.pratinjauCsvV10(isi) },
+                            onKonfirmasiImporCsv = { isi, pilih, pin ->
+                                val ok = pengelola.fiturInventory.imporCsvV10Atomik(isi, pilih, pin)
+                                if (ok) pengelola.cariBarang("")
+                                ok
+                            },
+                            onBatalPratinjauCsv = { pengelola.fiturInventory.batalPratinjauCsv() },
                         )
                     }
                     state.screen == FfiScreen.BUKA_KASIR || !keadaan.modalAwalDibukaTeks.isNullOrEmpty() -> {

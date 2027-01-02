@@ -38,6 +38,12 @@ data class KeadaanFiturInventory(
     val hasilMarginPerProduk: Map<String, FfiStatusMarginOwner> = emptyMap(),
     val pesanErrorFitur: String? = null,
     val pesanSuksesFitur: String? = null,
+    val filterAktif: uniffi.ata_ffi.FfiFilterBarangV10 = uniffi.ata_ffi.FfiFilterBarangV10.AKTIF,
+    val ringkasanFilter: uniffi.ata_ffi.FfiRingkasanFilterBarang = uniffi.ata_ffi.FfiRingkasanFilterBarang(0u, 0u, 0u, 0u),
+    val daftarPaketSembako: List<uniffi.ata_ffi.FfiItemPaketSembako> = emptyList(),
+    val barisPratinjauCsv: List<uniffi.ata_ffi.FfiBarisPratinjauCsvV10> = emptyList(),
+    val templateCsvV10: String = "",
+    val productIdBarcodeKetemu: ByteArray? = null,
 )
 
 /**
@@ -67,10 +73,64 @@ class PengelolaFiturInventory(
         val m = mesinProvider() ?: return
         val hak = runCatching { m.hakMenuPenggunaFfi() }.getOrNull() ?: return
         val pengingat = runCatching { m.pengingatCadanganFfi() }.getOrNull()
+        val ringkas = runCatching { m.ringkasanFilterBarangFfi() }.getOrNull()
+            ?: _state.value.ringkasanFilter
+        val paket = runCatching { uniffi.ata_ffi.daftarPaketSembakoFfi() }.getOrDefault(emptyList())
+        val tmpl = runCatching { uniffi.ata_ffi.templateCsvKatalogV10Ffi() }.getOrDefault("")
         _state.value = _state.value.copy(
             hakMenu = hak,
             pengingatCadangan = pengingat,
+            ringkasanFilter = ringkas,
+            daftarPaketSembako = paket,
+            templateCsvV10 = tmpl,
         )
+    }
+
+    fun pilihFilter(filter: uniffi.ata_ffi.FfiFilterBarangV10) {
+        _state.value = _state.value.copy(filterAktif = filter)
+        segarkanHakMenu()
+    }
+
+    fun hitungExpiredTambahBulan(tambahBulan: Int): String {
+        val m = mesinProvider() ?: return ""
+        return runCatching { m.hitungExpiredTambahBulanFfi(tambahBulan) }.getOrDefault("")
+    }
+
+    fun pratinjauCsvV10(isiCsv: String) {
+        val m = mesinProvider() ?: return
+        try {
+            val rows = m.pratinjauCsvV10Ffi(isiCsv)
+            _state.value = _state.value.copy(
+                barisPratinjauCsv = rows,
+                pesanErrorFitur = null,
+            )
+        } catch (err: FfiUiException) {
+            _state.value = _state.value.copy(
+                barisPratinjauCsv = emptyList(),
+                pesanErrorFitur = TeksPesanAwam.untukError(err),
+            )
+        }
+    }
+
+    fun batalPratinjauCsv() {
+        _state.value = _state.value.copy(barisPratinjauCsv = emptyList())
+    }
+
+    fun imporCsvV10Atomik(isiCsv: String, nomorBaris: List<UInt>, pinOpsional: String?): Boolean {
+        val m = mesinProvider() ?: return false
+        return try {
+            val hasil = m.imporCsvV10AtomikFfi(isiCsv, nomorBaris, pinOpsional?.ifBlank { null })
+            segarkanHakMenu()
+            _state.value = _state.value.copy(
+                barisPratinjauCsv = emptyList(),
+                pesanErrorFitur = null,
+                pesanSuksesFitur = "Berhasil impor ${hasil.jumlahDiimpor} barang. ${hasil.pesanPeringatanHapus}",
+            )
+            true
+        } catch (err: FfiUiException) {
+            _state.value = _state.value.copy(pesanErrorFitur = TeksPesanAwam.untukError(err))
+            false
+        }
     }
 
     fun muatStokBarang(productId: ByteArray) {

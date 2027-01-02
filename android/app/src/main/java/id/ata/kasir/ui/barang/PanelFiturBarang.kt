@@ -35,69 +35,17 @@ import uniffi.ata_ffi.FfiJenisIzinDelegasi
 fun BarisAksiFiturBarang(
     fitur: KeadaanFiturInventory,
     onBukaScan: () -> Unit,
-    onBukaCsvCadangan: () -> Unit,
-    onBukaKaryawan: () -> Unit,
-    onBukaMargin: () -> Unit,
+    onBukaImpor: () -> Unit,
+    onEksporCepat: () -> Unit,
+    onBukaKeamanan: () -> Unit,
 ) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-    ) {
-        ChipAksiFitur(
-            label = "Scan Barcode",
-            tag = "btn_scan_barcode_cari",
-            onClick = onBukaScan,
-        )
-        if (fitur.hakMenu.apakahOwner || fitur.hakMenu.bolehKelolaBarang) {
-            ChipAksiFitur(
-                label = "CSV & Cadangan",
-                tag = "btn_csv_cadangan",
-                onClick = onBukaCsvCadangan,
-            )
-        }
-        if (fitur.hakMenu.bolehKelolaKaryawan) {
-            ChipAksiFitur(
-                label = "Karyawan",
-                tag = "btn_karyawan",
-                onClick = onBukaKaryawan,
-            )
-        }
-        if (fitur.hakMenu.bolehLihatMargin) {
-            ChipAksiFitur(
-                label = "Margin",
-                tag = "btn_margin_owner",
-                onClick = onBukaMargin,
-            )
-        }
-    }
-}
-
-@Composable
-private fun ChipAksiFitur(
-    label: String,
-    tag: String,
-    onClick: () -> Unit,
-) {
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = Color.White,
-        border = BorderStroke(1.dp, AtaBorder),
-        modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .testTag(tag),
-    ) {
-        Text(
-            text = label,
-            fontFamily = PlusJakartaSans,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 11.5.sp,
-            color = AtaSlateDark,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-        )
-    }
+    BarisAksiCepatV10(
+        hakMenu = fitur.hakMenu,
+        onScan = onBukaScan,
+        onImpor = onBukaImpor,
+        onEkspor = onEksporCepat,
+        onBukaCadanganKeamanan = onBukaKeamanan,
+    )
 }
 
 /**
