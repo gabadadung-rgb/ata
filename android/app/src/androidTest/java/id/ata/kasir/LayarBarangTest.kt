@@ -125,7 +125,10 @@ class LayarBarangTest {
         }
         wajibTampilTeks("Rp 100.000").performClick()
         composeRule.onNodeWithTag("btn_buka_shift").performScrollTo().performClick()
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 10_000L) {
+            composeRule.onAllNodes(androidx.compose.ui.test.hasTestTag("kartu_shift_berhasil"))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("kartu_shift_berhasil").performScrollTo().assertIsDisplayed()
 
         wajibTampilTag("nav_tab_barang").performClick()
