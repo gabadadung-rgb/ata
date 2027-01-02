@@ -14,6 +14,7 @@ pub mod barang_ubah_arsip;
 pub mod barcode_masuk;
 pub mod delegasi_izin;
 pub mod json_protokol;
+pub mod margin_owner;
 pub mod pemulihan_dan_csv;
 pub mod qr_dan_status_daftar;
 pub mod stok_bertingkat;

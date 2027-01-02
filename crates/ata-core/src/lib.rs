@@ -23,6 +23,7 @@ pub mod jam_sistem;
 pub mod json_protokol;
 pub mod kode_pemulihan;
 pub mod kunci_server_lokal;
+pub mod margin_owner;
 pub mod master_barang_lokal;
 pub mod otorisasi;
 pub mod pendaftaran;

@@ -488,6 +488,17 @@ PINTU-FFI:method:FfiMesinKasir::punya_izin_karyawan_ffi
 PINTU-FFI:method:FfiMesinKasir::selesaikan_review_owner_ffi
 PINTU-FFI:method:FfiMesinKasir::tambah_karyawan_oleh_owner_ffi
 
+# --- Seluruh fungsi publik ata-core::margin_owner & pintu FFI (PR 5) ---
+BACA:crates/ata-core/src/margin_owner.rs:ErrorMarginOwner::Display::fmt
+BACA:crates/ata-core/src/margin_owner.rs:baca_harga_beli_dan_margin_owner
+TULIS:crates/ata-core/src/margin_owner.rs:bungkus_ulang_kunci_margin_ganti_pin
+TULIS:crates/ata-core/src/margin_owner.rs:siapkan_kunci_margin_owner
+TULIS:crates/ata-core/src/margin_owner.rs:simpan_amplop_harga_beli_owner
+PINTU-FFI:method:FfiMesinKasir::baca_harga_beli_dan_margin_owner_ffi
+PINTU-FFI:method:FfiMesinKasir::bungkus_ulang_kunci_margin_ganti_pin_ffi
+PINTU-FFI:method:FfiMesinKasir::siapkan_kunci_margin_owner_ffi
+PINTU-FFI:method:FfiMesinKasir::simpan_amplop_harga_beli_owner_ffi
+
 # --- Seluruh alamat/route HTTP ata-server (AST syn) ---
 PINTU-SERVER:crates/ata-server/src/handler.rs:route:/healthz
 PINTU-SERVER:crates/ata-server/src/handler.rs:route:/v1/commands
