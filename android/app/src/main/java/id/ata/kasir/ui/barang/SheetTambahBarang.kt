@@ -196,13 +196,12 @@ internal fun SheetTambahBarang(
                         .forEachIndexed { idx, (label, tag) ->
                             val aktif = tabAktif == idx
                             Surface(
+                                onClick = { tabAktif = idx },
                                 shape = RoundedCornerShape(8.dp),
                                 color = if (aktif) Color.White else Color.Transparent,
                                 shadowElevation = if (aktif) 1.dp else 0.dp,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { tabAktif = idx }
                                     .testTag(tag),
                             ) {
                                 Text(

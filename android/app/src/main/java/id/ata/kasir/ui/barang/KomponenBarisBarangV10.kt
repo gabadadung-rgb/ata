@@ -66,13 +66,11 @@ private fun TombolAksiV10(
     onClick: () -> Unit,
 ) {
     Surface(
+        onClick = onClick,
         shape = RoundedCornerShape(12.dp),
         color = Color(0xFFF8FAFC),
         border = BorderStroke(1.dp, AtaBorder),
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .testTag(tag),
+        modifier = modifier.testTag(tag),
     ) {
         Text(
             text = label,
@@ -135,13 +133,11 @@ private fun SegmenFilter(
     onClick: () -> Unit,
 ) {
     Surface(
+        onClick = onClick,
         shape = RoundedCornerShape(9.dp),
         color = if (aktif) Color.White else Color.Transparent,
         shadowElevation = if (aktif) 1.dp else 0.dp,
-        modifier = modifier
-            .clip(RoundedCornerShape(9.dp))
-            .clickable(onClick = onClick)
-            .testTag(tag),
+        modifier = modifier.testTag(tag),
     ) {
         Row(
             horizontalArrangement = Arrangement.Center,
