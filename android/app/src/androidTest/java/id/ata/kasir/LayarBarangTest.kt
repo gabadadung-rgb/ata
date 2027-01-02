@@ -140,7 +140,7 @@ class LayarBarangTest {
         composeRule.waitForIdle()
 
         // Bukti Opsi B: footer tetap dan kedua tombol wajib terlihat saat keyboard terbuka!
-        composeRule.onNodeWithTag("footer_sheet_tambah_barang").assertExists()
+        composeRule.onNodeWithTag("footer_sheet_tambah_barang", useUnmergedTree = true).assertExists()
         try {
             composeRule.waitUntil(timeoutMillis = 3_000L) {
                 runCatching {
