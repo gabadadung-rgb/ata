@@ -62,9 +62,9 @@ class LayarBarangTest {
         // Tambah barang beserta harga beli write-only dan verifikasi tidak pernah tampil balik.
         composeRule.onNodeWithTag("btn_tambah_barang").performClick()
         wajibTampilTag("sheet_tambah_barang")
-        composeRule.onNodeWithTag("input_nama_barang").performTextInput("Gula Pasir Uji")
-        composeRule.onNodeWithTag("input_harga_jual").performTextInput("18000")
-        composeRule.onNodeWithTag("input_modal_barang_wo").performTextInput("14789")
+        composeRule.onNodeWithTag("input_nama_barang").performScrollTo().performTextInput("Gula Pasir Uji")
+        composeRule.onNodeWithTag("input_harga_jual").performScrollTo().performTextInput("18000")
+        composeRule.onNodeWithTag("input_modal_barang_wo").performScrollTo().performTextInput("14789")
         composeRule.onNodeWithTag("input_pin_simpan_barang").performScrollTo().performTextInput(pinOwner)
         simpanScreenshot("06_barang_tambah_potrait.png")
 
@@ -108,6 +108,48 @@ class LayarBarangTest {
         wajibTampilTag("nav_tab_barang").performClick()
         wajibTampilTag("layar_barang")
         wajibTampilTeks("Gula Pasir Uji")
+    }
+
+    @Test
+    fun owner_simpan_dan_tambah_lagi_tanpa_pin_ulang() {
+        val pinOwner = "593714"
+        wajibTampilTag("btn_buka_daftar").performClick()
+        composeRule.onNodeWithTag("input_reg_store").performTextInput("Toko Uji Cepat")
+        composeRule.onNodeWithTag("input_reg_name").performTextInput("Pemilik Cepat")
+        composeRule.onNodeWithTag("input_reg_email").performTextInput("cepat@uji.test")
+        composeRule.onNodeWithTag("input_reg_pin").performTextInput(pinOwner)
+        composeRule.onNodeWithTag("btn_daftar_dan_masuk").performScrollTo().performClick()
+        wajibTampilTeks("Rp 100.000").performClick()
+        composeRule.onNodeWithTag("btn_buka_shift").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("kartu_shift_berhasil").performScrollTo().assertIsDisplayed()
+
+        wajibTampilTag("nav_tab_barang").performClick()
+        wajibTampilTag("layar_barang")
+
+        // Barang 1: pakai PIN + tombol Simpan & Tambah Lagi.
+        composeRule.onNodeWithTag("btn_tambah_barang").performClick()
+        wajibTampilTag("sheet_tambah_barang")
+        composeRule.onNodeWithTag("input_nama_barang").performScrollTo().performTextInput("Rokok Uji")
+        composeRule.onNodeWithTag("input_harga_jual").performScrollTo().performTextInput("25000")
+        composeRule.onNodeWithTag("input_pin_simpan_barang").performScrollTo().performTextInput(pinOwner)
+        composeRule.onNodeWithTag("petunjuk_sesi_pin").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_simpan_dan_tambah_lagi").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        // Sheet tetap terbuka, sesi aktif (tanpa kolom PIN), dan pesan sukses tampil.
+        wajibTampilTag("sheet_tambah_barang")
+        composeRule.onNodeWithTag("pesan_sukses_sheet_barang").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("status_sesi_barang_aktif").performScrollTo().assertIsDisplayed()
+
+        // Barang 2: tanpa ketik PIN ulang!
+        composeRule.onNodeWithTag("input_nama_barang").performScrollTo().performTextInput("Mi Uji")
+        composeRule.onNodeWithTag("input_harga_jual").performScrollTo().performTextInput("3500")
+        composeRule.onNodeWithTag("btn_simpan_barang").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        wajibTampilTeks("Rokok Uji")
+        wajibTampilTeks("Mi Uji")
     }
 
     private fun wajibTampilTag(tag: String) =

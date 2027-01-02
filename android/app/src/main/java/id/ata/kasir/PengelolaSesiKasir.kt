@@ -7,16 +7,30 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import uniffi.ata_ffi.FfiAction
 import uniffi.ata_ffi.FfiBarangDenganSatuanView
-import uniffi.ata_ffi.FfiInputBarangSederhana
+import uniffi.ata_ffi.FfiInputBarangBertingkat
 import uniffi.ata_ffi.FfiMesinKasir
+import uniffi.ata_ffi.FfiSatuanTambahanMentah
 import uniffi.ata_ffi.FfiScreen
 import uniffi.ata_ffi.FfiStatusSimpanBarang
 import uniffi.ata_ffi.FfiUiErrorCode
 import uniffi.ata_ffi.FfiUiException
 import uniffi.ata_ffi.FfiViewState
+import uniffi.ata_ffi.daftarAvatarBawaanFfi
+import uniffi.ata_ffi.daftarKategoriBawaanFfi
 import uniffi.ata_ffi.daftarSatuanBawaanFfi
 import uniffi.ata_ffi.formatRupiahRibuanFfi
 import uniffi.ata_ffi.parseRupiahNonNegatifFfi
+import uniffi.ata_ffi.petunjukSesiKelolaBarangFfi
+import uniffi.ata_ffi.satuanLainnyaLabelFfi
+
+data class SatuanTambahanUi(
+    val namaSatuan: String = "",
+    val isiKonversiTeks: String = "",
+    val hargaEceranDigit: String = "",
+    val hargaGrosirDigit: String = "",
+    val barcode: String = "",
+    val bolehPecahan: Boolean = false,
+)
 
 data class KeadaanLayarKasir(
     val viewState: FfiViewState? = null,
@@ -26,6 +40,10 @@ data class KeadaanLayarKasir(
     val modalAwalDibukaTeks: String? = null,
     val daftarBarang: List<FfiBarangDenganSatuanView> = emptyList(),
     val daftarSatuanBawaan: List<String> = emptyList(),
+    val daftarKategoriBawaan: List<String> = emptyList(),
+    val daftarAvatarBawaan: List<String> = emptyList(),
+    val labelSatuanLainnya: String = "",
+    val petunjukSesiPin: String = "",
     val sesiKelolaBarangAktif: Boolean = false,
     val peringatanNamaSama: String? = null,
     val pesanErrorLayar: String? = null,
@@ -304,6 +322,26 @@ class PengelolaSesiKasir(private val appContext: Context) {
             } else {
                 _keadaan.value.daftarSatuanBawaan
             }
+            val kategori = if (tujuan == FfiScreen.BARANG && _keadaan.value.daftarKategoriBawaan.isEmpty()) {
+                daftarKategoriBawaanFfi()
+            } else {
+                _keadaan.value.daftarKategoriBawaan
+            }
+            val avatar = if (tujuan == FfiScreen.BARANG && _keadaan.value.daftarAvatarBawaan.isEmpty()) {
+                daftarAvatarBawaanFfi()
+            } else {
+                _keadaan.value.daftarAvatarBawaan
+            }
+            val lainnya = if (tujuan == FfiScreen.BARANG && _keadaan.value.labelSatuanLainnya.isEmpty()) {
+                satuanLainnyaLabelFfi()
+            } else {
+                _keadaan.value.labelSatuanLainnya
+            }
+            val petunjukPin = if (tujuan == FfiScreen.BARANG && _keadaan.value.petunjukSesiPin.isEmpty()) {
+                petunjukSesiKelolaBarangFfi()
+            } else {
+                _keadaan.value.petunjukSesiPin
+            }
             val sesiAktif = if (tujuan == FfiScreen.BARANG) {
                 runCatching { aktif.sesiKelolaBarangAktif() }.getOrDefault(false)
             } else {
@@ -314,6 +352,10 @@ class PengelolaSesiKasir(private val appContext: Context) {
                 modalAwalDibukaTeks = null,
                 daftarBarang = daftar,
                 daftarSatuanBawaan = satuan,
+                daftarKategoriBawaan = kategori,
+                daftarAvatarBawaan = avatar,
+                labelSatuanLainnya = lainnya,
+                petunjukSesiPin = petunjukPin,
                 sesiKelolaBarangAktif = sesiAktif,
                 peringatanNamaSama = null,
                 pesanErrorBarang = null,
@@ -365,24 +407,43 @@ class PengelolaSesiKasir(private val appContext: Context) {
 
     fun simpanBarangBaru(
         nama: String,
+        kategori: String,
+        avatarSimbol: String,
         hargaJualDigit: String,
+        hargaGrosirDigit: String,
         hargaBeliDigit: String,
         satuan: String,
         barcode: String,
         skuOpsional: String,
+        bolehPecahanDasar: Boolean,
+        satuanTambahan: List<SatuanTambahanUi>,
         pin: String,
         konfirmasiNamaSama: Boolean = false,
     ): Boolean {
         val aktif = mesin ?: return false
         return try {
-            val hasil = aktif.simpanBarangSederhanaWo(
-                input = FfiInputBarangSederhana(
+            val hasil = aktif.simpanBarangBertingkatWo(
+                input = FfiInputBarangBertingkat(
                     nama = nama,
-                    hargaJualTeks = hargaJualDigit,
+                    kategori = kategori,
+                    avatarSimbol = avatarSimbol,
+                    satuanDasar = satuan,
+                    hargaEceranDasarTeks = hargaJualDigit,
+                    hargaGrosirDasarTeks = hargaGrosirDigit,
                     hargaBeliTeks = hargaBeliDigit,
-                    satuan = satuan,
-                    barcode = barcode,
+                    barcodeDasar = barcode,
                     skuOpsional = skuOpsional,
+                    bolehPecahanDasar = bolehPecahanDasar,
+                    satuanTambahan = satuanTambahan.map { s ->
+                        FfiSatuanTambahanMentah(
+                            namaSatuan = s.namaSatuan,
+                            isiKonversiTeks = s.isiKonversiTeks,
+                            hargaEceranTeks = s.hargaEceranDigit,
+                            hargaGrosirTeks = s.hargaGrosirDigit,
+                            barcode = s.barcode,
+                            bolehPecahan = s.bolehPecahan,
+                        )
+                    },
                     konfirmasiNamaSama = konfirmasiNamaSama,
                 ),
                 pinOpsional = pin.ifBlank { null },

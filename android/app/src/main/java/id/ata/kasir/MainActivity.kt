@@ -143,6 +143,10 @@ class MainActivity : ComponentActivity() {
                             viewState = state,
                             daftarBarang = keadaan.daftarBarang,
                             daftarSatuan = keadaan.daftarSatuanBawaan,
+                            daftarKategori = keadaan.daftarKategoriBawaan,
+                            daftarAvatar = keadaan.daftarAvatarBawaan,
+                            labelSatuanLainnya = keadaan.labelSatuanLainnya,
+                            petunjukSesiPin = keadaan.petunjukSesiPin,
                             sesiKelolaBarangAktif = keadaan.sesiKelolaBarangAktif,
                             peringatanNamaSama = keadaan.peringatanNamaSama,
                             dataTerenkripsi = keadaan.dataTerenkripsi,
@@ -152,14 +156,19 @@ class MainActivity : ComponentActivity() {
                             formatRupiah = { nilai -> pengelola.formatRupiahDariRust(nilai) },
                             formatDigitRupiah = { teks -> pengelola.formatDigitModalDariRust(teks) },
                             onCariBarang = { kueri -> pengelola.cariBarang(kueri) },
-                            onSimpanBarang = { nama, hargaJual, hargaBeli, satuan, barcode, skuOpsional, pin, konfirmasiNamaSama ->
+                            onSimpanBarang = { nama, kategori, avatar, hargaJual, hargaGrosir, hargaBeli, satuan, barcode, skuOpsional, bolehPecahan, satuanTambahan, pin, konfirmasiNamaSama ->
                                 pengelola.simpanBarangBaru(
                                     nama,
+                                    kategori,
+                                    avatar,
                                     hargaJual,
+                                    hargaGrosir,
                                     hargaBeli,
                                     satuan,
                                     barcode,
                                     skuOpsional,
+                                    bolehPecahan,
+                                    satuanTambahan,
                                     pin,
                                     konfirmasiNamaSama,
                                 )
