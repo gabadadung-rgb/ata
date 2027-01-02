@@ -142,9 +142,9 @@ class PengelolaFiturInventory(
                 _state.value = _state.value.copy(statusScanBarcode = "Barcode tidak ditemukan di katalog.")
             } else {
                 _state.value = _state.value.copy(
-                    statusScanBarcode = "Ditemukan: ${hasil.name} (${hasil.sku})",
+                    statusScanBarcode = "Ditemukan: ${hasil.productName} (${hasil.sku})",
                 )
-                onKetemuNama(hasil.name)
+                onKetemuNama(hasil.productName)
             }
         } catch (err: FfiUiException) {
             _state.value = _state.value.copy(statusScanBarcode = TeksPesanAwam.untukError(err))
@@ -168,10 +168,10 @@ class PengelolaFiturInventory(
     fun imporCsv(isiCsv: String, pinOwner: String) {
         val m = mesinProvider() ?: return
         try {
-            val laporan = m.imporCsvKatalogFfi(isiCsv, pinOwner)
+            val laporan = m.imporCsvKatalogFfi(isiCsv, pinOwner.ifBlank { null })
             _state.value = _state.value.copy(
                 pesanErrorFitur = null,
-                pesanSuksesFitur = "Impor selesai (${laporan.jumlahBerhasil} barang). ${laporan.peringatanHapusFile}",
+                pesanSuksesFitur = "Impor selesai (${laporan.jumlahDiimpor} barang). ${laporan.pesanPeringatanHapus}",
             )
         } catch (err: FfiUiException) {
             _state.value = _state.value.copy(pesanErrorFitur = TeksPesanAwam.untukError(err))
@@ -207,11 +207,11 @@ class PengelolaFiturInventory(
         }
     }
 
-    fun pulihkanCadangan(base64: String, kode: String, pinBaru: String) {
+    fun pulihkanCadangan(base64: String, kode: String) {
         val m = mesinProvider() ?: return
         try {
             val raw = Base64.decode(base64.trim(), Base64.DEFAULT)
-            val pesan = m.pulihkanCadanganFfi(raw, kode, pinBaru)
+            val pesan = m.pulihkanCadanganFfi(raw, kode)
             _state.value = _state.value.copy(
                 pesanErrorFitur = null,
                 pesanSuksesFitur = pesan,
@@ -225,7 +225,12 @@ class PengelolaFiturInventory(
     fun resetPinPemulihan(kode: String, pinBaru: String) {
         val m = mesinProvider() ?: return
         try {
-            val pesan = m.resetPinPemulihanFfi(kode, pinBaru)
+            val akunOwner = m.stateSaatIni().users.firstOrNull()
+                ?: run {
+                    _state.value = _state.value.copy(pesanErrorFitur = "Belum ada akun owner pada perangkat ini.")
+                    return
+                }
+            val pesan = m.resetPinPemulihanFfi(akunOwner.userId, kode, pinBaru)
             _state.value = _state.value.copy(
                 pesanErrorFitur = null,
                 pesanSuksesFitur = pesan,
@@ -302,8 +307,8 @@ class PengelolaFiturInventory(
         val fileDb = File(appContext.noBackupFilesDir, "db/owner_margin.marker")
         return when (val hasil = KunciDbKeystore.ambilAtauBuatKunci(
             context = appContext,
-            aliasKeystore = "ata.owner.margin.v1",
-            namaBerkasKunci = "owner_margin_kek.wrap",
+            aliasKeystore = ALIAS_MARGIN_OWNER,
+            namaBerkasKunci = BERKAS_MARGIN_OWNER,
             fileDb = fileDb,
         )) {
             is KunciDbKeystore.HasilKunci.Siap -> hasil.kunciBytes
@@ -343,5 +348,10 @@ class PengelolaFiturInventory(
         } catch (err: FfiUiException) {
             _state.value = _state.value.copy(pesanErrorFitur = TeksPesanAwam.untukError(err))
         }
+    }
+
+    companion object {
+        private const val ALIAS_MARGIN_OWNER = "ata.margin.v1"
+        private const val BERKAS_MARGIN_OWNER = "margin_owner.wrap"
     }
 }
