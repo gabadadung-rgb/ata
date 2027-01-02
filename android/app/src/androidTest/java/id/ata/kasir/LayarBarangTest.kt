@@ -36,23 +36,23 @@ class LayarBarangTest {
         val pinOwner = "482913"
 
         // Mulai selalu dari DB bersih: daftar akun Owner lokal (khusus debug).
-        composeRule.onNodeWithTag("btn_buka_daftar").assertIsDisplayed().performClick()
+        wajibTampilTag("btn_buka_daftar").performClick()
         composeRule.onNodeWithTag("input_reg_store").performTextInput("Toko Uji Barang")
         composeRule.onNodeWithTag("input_reg_name").performTextInput("Pemilik Uji")
         composeRule.onNodeWithTag("input_reg_email").performTextInput("pemilik@uji.test")
         composeRule.onNodeWithTag("input_reg_pin").performTextInput(pinOwner)
         composeRule.onNodeWithTag("btn_daftar_dan_masuk").performScrollTo().performClick()
-        composeRule.onNodeWithText("Rp 100.000").assertIsDisplayed().performClick()
+        wajibTampilTeks("Rp 100.000").performClick()
         composeRule.onNodeWithTag("btn_buka_shift").performClick()
-        composeRule.onNodeWithTag("kartu_shift_berhasil").assertIsDisplayed()
+        wajibTampilTag("kartu_shift_berhasil")
 
         // Navigasi langsung dari layar Buka Kasir (pasca buka shift) ke tab Barang tanpa keluar/masuk ulang.
-        composeRule.onNodeWithTag("nav_tab_barang").assertIsDisplayed().performClick()
-        composeRule.onNodeWithTag("layar_barang").assertIsDisplayed()
+        wajibTampilTag("nav_tab_barang").performClick()
+        wajibTampilTag("layar_barang")
 
         // Tambah barang beserta harga beli write-only dan verifikasi tidak pernah tampil balik.
         composeRule.onNodeWithTag("btn_tambah_barang").performClick()
-        composeRule.onNodeWithTag("sheet_tambah_barang").assertIsDisplayed()
+        wajibTampilTag("sheet_tambah_barang")
         composeRule.onNodeWithTag("input_nama_barang").performTextInput("Gula Pasir Uji")
         composeRule.onNodeWithTag("input_harga_jual").performTextInput("18000")
         composeRule.onNodeWithTag("input_modal_barang_wo").performTextInput("14789")
@@ -60,7 +60,7 @@ class LayarBarangTest {
         simpanScreenshot("06_barang_tambah_potrait.png")
 
         composeRule.onNodeWithTag("btn_simpan_barang").performScrollTo().performClick()
-        composeRule.onNodeWithText("Gula Pasir Uji").assertIsDisplayed()
+        wajibTampilTeks("Gula Pasir Uji")
         val bocor = composeRule.onAllNodes(
             androidx.compose.ui.test.hasText("14.789", substring = true),
         ).fetchSemanticsNodes()
@@ -73,7 +73,7 @@ class LayarBarangTest {
         }
         composeRule.waitForIdle()
         Thread.sleep(600L)
-        composeRule.onNodeWithTag("layar_barang").assertIsDisplayed()
+        wajibTampilTag("layar_barang")
         simpanScreenshot("07_barang_lanskap.png")
 
         // Kembalikan ke potrait.
@@ -81,6 +81,20 @@ class LayarBarangTest {
             activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
     }
+
+    private fun wajibTampilTag(tag: String) =
+        try {
+            composeRule.onNodeWithTag(tag).assertIsDisplayed()
+        } catch (e: AssertionError) {
+            throw AssertionError("Node testTag='$tag' tidak tampil: ${e.message}", e)
+        }
+
+    private fun wajibTampilTeks(teks: String) =
+        try {
+            composeRule.onNodeWithText(teks).assertIsDisplayed()
+        } catch (e: AssertionError) {
+            throw AssertionError("Node text='$teks' tidak tampil: ${e.message}", e)
+        }
 
     private fun simpanScreenshot(namaBerkas: String) {
         composeRule.waitForIdle()
