@@ -457,6 +457,7 @@ jobs:
           mkdir -p android/app/build/generated/source/uniffi/main/kotlin
           # strip = "symbols" membuang simbol metadata dari .so rilis Android;
           # baca metadata UniFFI dari pustaka host debug (unstripped) dengan feature sama.
+          cargo build -p ata-ffi --lib
           cargo run -p ata-ffi --features "cli" --bin uniffi-bindgen -- \
             generate \
             --library target/debug/libata_ffi.so \
@@ -515,6 +516,7 @@ jobs:
           mkdir -p android/app/build/generated/source/uniffi/main/kotlin
           # strip = "symbols" membuang simbol metadata dari .so release Android;
           # baca metadata UniFFI dari pustaka host debug (unstripped) dengan feature sama.
+          cargo build -p ata-ffi --lib --features "daftar-lokal dev-seed"
           cargo run -p ata-ffi --features "cli daftar-lokal dev-seed" --bin uniffi-bindgen -- \
             generate \
             --library target/debug/libata_ffi.so \
@@ -636,6 +638,7 @@ jobs:
           mkdir -p android/app/build/generated/source/uniffi/main/kotlin
           # strip = "symbols" membuang simbol metadata dari .so release Android;
           # baca metadata UniFFI dari pustaka host debug (unstripped) dengan feature sama.
+          cargo build -p ata-ffi --lib --features "daftar-lokal dev-seed"
           cargo run -p ata-ffi --features "cli daftar-lokal dev-seed" --bin uniffi-bindgen -- \
             generate \
             --library target/debug/libata_ffi.so \
