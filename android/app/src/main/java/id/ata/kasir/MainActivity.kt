@@ -132,14 +132,16 @@ class MainActivity : ComponentActivity() {
                         LayarBarang(
                             viewState = state,
                             daftarBarang = keadaan.daftarBarang,
+                            daftarSatuan = keadaan.daftarSatuanBawaan,
                             dataTerenkripsi = keadaan.dataTerenkripsi,
                             modeLatihanAktif = keadaan.sedangModeLatihan,
                             pesanError = keadaan.pesanErrorBarang,
                             pesanSukses = keadaan.pesanSuksesBarang,
                             formatRupiah = { nilai -> pengelola.formatRupiahDariRust(nilai) },
                             formatDigitRupiah = { teks -> pengelola.formatDigitModalDariRust(teks) },
-                            onSimpanBarang = { nama, hargaJual, hargaBeli, satuan, barcode, pin ->
-                                pengelola.simpanBarangBaru(nama, hargaJual, hargaBeli, satuan, barcode, pin)
+                            onCariBarang = { kueri -> pengelola.cariBarang(kueri) },
+                            onSimpanBarang = { nama, hargaJual, hargaBeli, satuan, barcode, skuOpsional, pin ->
+                                pengelola.simpanBarangBaru(nama, hargaJual, hargaBeli, satuan, barcode, skuOpsional, pin)
                             },
                             onHapusPesan = { pengelola.hapusPesanBarang() },
                             onPilihLayar = { tujuan -> pengelola.navigasiKe(tujuan) },

@@ -134,25 +134,36 @@ fun FooterTerenkripsi(
     modifier: Modifier = Modifier,
 ) {
     if (!dataTerenkripsi) return
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
             .fillMaxWidth()
             .padding(top = 8.dp),
     ) {
-        Image(
-            painter = painterResource(id = R.drawable.ic_ata_lock),
-            contentDescription = null,
-            modifier = Modifier.size(14.dp),
-        )
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(
-            text = "Data Terenkripsi",
-            fontFamily = PlusJakartaSans,
-            fontWeight = FontWeight.Medium,
-            fontSize = 12.sp,
-            color = AtaSlateHint,
-        )
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = Color.White.copy(alpha = 0.94f),
+            border = BorderStroke(1.dp, AtaBorder.copy(alpha = 0.7f)),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.ic_ata_lock),
+                    contentDescription = null,
+                    modifier = Modifier.size(13.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Data Terenkripsi",
+                    fontFamily = PlusJakartaSans,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 11.5.sp,
+                    color = AtaSlateMuted,
+                )
+            }
+        }
     }
 }

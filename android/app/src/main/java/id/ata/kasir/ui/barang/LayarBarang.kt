@@ -68,31 +68,31 @@ import uniffi.ata_ffi.FfiBarangDenganSatuanView
 import uniffi.ata_ffi.FfiScreen
 import uniffi.ata_ffi.FfiViewState
 
-private val SATUAN_OPSI = listOf("Pcs", "Bungkus", "Dus", "Kg", "Liter", "Renceng")
-
 /**
  * Layar Kelola Barang (khusus Pemilik), responsif potrait dan lanskap.
  *
- * UI tipis: seluruh validasi, izin Owner, PIN, dan enkripsi `harga_beli` write-only
- * dijalankan oleh `ata-core`. Tidak ada tombol fitur di luar alur ini, tidak ada
- * tombol ganti peran, dan tidak ada pembacaan balik harga beli.
+ * UI tipis: seluruh daftar satuan, pencarian, validasi, SKU otomatis, peringatan dobel,
+ * izin Owner, PIN, pesan sukses, dan enkripsi `harga_beli` write-only berasal dari `ata-core`.
  */
 @Composable
 fun LayarBarang(
     viewState: FfiViewState,
     daftarBarang: List<FfiBarangDenganSatuanView>,
+    daftarSatuan: List<String>,
     dataTerenkripsi: Boolean,
     modeLatihanAktif: Boolean,
     pesanError: String?,
     pesanSukses: String?,
     formatRupiah: (Long) -> String,
     formatDigitRupiah: (String) -> String,
+    onCariBarang: (String) -> Unit,
     onSimpanBarang: (
         nama: String,
         hargaJualDigit: String,
         hargaBeliDigit: String,
         satuan: String,
         barcode: String,
+        skuOpsional: String,
         pin: String,
     ) -> Boolean,
     onHapusPesan: () -> Unit,
@@ -100,19 +100,6 @@ fun LayarBarang(
 ) {
     var kueriCari by remember { mutableStateOf("") }
     var tampilSheetTambah by remember { mutableStateOf(false) }
-
-    val daftarTersaring = remember(daftarBarang, kueriCari) {
-        val q = kueriCari.trim()
-        if (q.isEmpty()) {
-            daftarBarang
-        } else {
-            daftarBarang.filter { barang ->
-                barang.name.contains(q, ignoreCase = true) ||
-                    barang.sku.contains(q, ignoreCase = true) ||
-                    barang.units.any { it.barcode?.contains(q, ignoreCase = true) == true }
-            }
-        }
-    }
 
     Box(
         modifier = Modifier
@@ -207,7 +194,10 @@ fun LayarBarang(
                 KotakInputSederhana(
                     nilai = kueriCari,
                     placeholder = "Cari barang / SKU...",
-                    onNilaiBerubah = { kueriCari = it },
+                    onNilaiBerubah = {
+                        kueriCari = it
+                        onCariBarang(it)
+                    },
                     modifier = Modifier.testTag("input_cari_barang"),
                 )
 
@@ -232,7 +222,7 @@ fun LayarBarang(
                     .background(AtaSurfaceSoft),
             ) {
                 val kolom = if (maxWidth > maxHeight && maxWidth >= 560.dp) 2 else 1
-                if (daftarTersaring.isEmpty()) {
+                if (daftarBarang.isEmpty()) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
@@ -262,7 +252,7 @@ fun LayarBarang(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        items(daftarTersaring, key = { it.sku }) { barang ->
+                        items(daftarBarang, key = { it.sku }) { barang ->
                             KartuBarang(barang = barang, formatRupiah = formatRupiah)
                         }
                     }
@@ -282,14 +272,15 @@ fun LayarBarang(
 
         if (tampilSheetTambah) {
             SheetTambahBarang(
+                daftarSatuan = daftarSatuan,
                 pesanError = pesanError,
                 formatDigitRupiah = formatDigitRupiah,
                 onTutup = {
                     onHapusPesan()
                     tampilSheetTambah = false
                 },
-                onSimpan = { nama, hargaJual, hargaBeli, satuan, barcode, pin ->
-                    val ok = onSimpanBarang(nama, hargaJual, hargaBeli, satuan, barcode, pin)
+                onSimpan = { nama, hargaJual, hargaBeli, satuan, barcode, skuOpsional, pin ->
+                    val ok = onSimpanBarang(nama, hargaJual, hargaBeli, satuan, barcode, skuOpsional, pin)
                     if (ok) {
                         tampilSheetTambah = false
                     }
@@ -357,6 +348,7 @@ private fun KartuBarang(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SheetTambahBarang(
+    daftarSatuan: List<String>,
     pesanError: String?,
     formatDigitRupiah: (String) -> String,
     onTutup: () -> Unit,
@@ -366,14 +358,18 @@ private fun SheetTambahBarang(
         hargaBeliDigit: String,
         satuan: String,
         barcode: String,
+        skuOpsional: String,
         pin: String,
     ) -> Unit,
 ) {
     var nama by remember { mutableStateOf("") }
     var barcode by remember { mutableStateOf("") }
+    var skuOpsional by remember { mutableStateOf("") }
     var hargaJualDigit by remember { mutableStateOf("") }
     var hargaBeliDigit by remember { mutableStateOf("") }
-    var satuanTerpilih by remember { mutableStateOf("Pcs") }
+    var satuanTerpilih by remember(daftarSatuan) {
+        mutableStateOf(daftarSatuan.firstOrNull().orEmpty())
+    }
     var pinOwner by remember { mutableStateOf("") }
 
     Box(
@@ -432,13 +428,26 @@ private fun SheetTambahBarang(
                 )
 
                 Spacer(modifier = Modifier.height(10.dp))
-                LabelInput("Barcode (opsional)")
-                KotakInputSederhana(
-                    nilai = barcode,
-                    placeholder = "Ketik barcode bila ada",
-                    onNilaiBerubah = { barcode = it },
-                    modifier = Modifier.testTag("input_barcode_barang"),
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        LabelInput("Barcode (opsional)")
+                        KotakInputSederhana(
+                            nilai = barcode,
+                            placeholder = "Ketik barcode",
+                            onNilaiBerubah = { barcode = it },
+                            modifier = Modifier.testTag("input_barcode_barang"),
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        LabelInput("SKU (otomatis jika kosong)")
+                        KotakInputSederhana(
+                            nilai = skuOpsional,
+                            placeholder = "Otomatis",
+                            onNilaiBerubah = { skuOpsional = it },
+                            modifier = Modifier.testTag("input_sku_barang"),
+                        )
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -470,7 +479,7 @@ private fun SheetTambahBarang(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    SATUAN_OPSI.forEach { opsi ->
+                    daftarSatuan.forEach { opsi ->
                         val aktif = opsi == satuanTerpilih
                         Text(
                             text = opsi,
@@ -524,7 +533,7 @@ private fun SheetTambahBarang(
                         .height(46.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .clickable {
-                            onSimpan(nama, hargaJualDigit, hargaBeliDigit, satuanTerpilih, barcode, pinOwner)
+                            onSimpan(nama, hargaJualDigit, hargaBeliDigit, satuanTerpilih, barcode, skuOpsional, pinOwner)
                             pinOwner = ""
                         }
                         .testTag("btn_simpan_barang"),

@@ -415,7 +415,23 @@ fun LayarMasuk(
                 }
             }
 
-            FooterTerenkripsi(dataTerenkripsi = dataTerenkripsi)
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                FooterTerenkripsi(dataTerenkripsi = dataTerenkripsi)
+                if (id.ata.kasir.BuildConfig.DEBUG && id.ata.kasir.BuildConfig.DEBUG_BUILD_INFO.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = id.ata.kasir.BuildConfig.DEBUG_BUILD_INFO,
+                        fontFamily = PlusJakartaSans,
+                        fontWeight = FontWeight.Normal,
+                        fontSize = 10.sp,
+                        color = AtaSlateHint,
+                        modifier = Modifier.testTag("teks_versi_debug"),
+                    )
+                }
+            }
         }
     }
 }
