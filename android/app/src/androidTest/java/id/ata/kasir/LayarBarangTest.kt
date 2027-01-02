@@ -141,6 +141,22 @@ class LayarBarangTest {
 
         // Sheet tetap terbuka, sesi aktif (tanpa kolom PIN), dan pesan sukses tampil.
         wajibTampilTag("sheet_tambah_barang")
+        try {
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodes(
+                    androidx.compose.ui.test.hasTestTag("pesan_sukses_sheet_barang"),
+                ).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+            val errNodes = composeRule.onAllNodes(
+                androidx.compose.ui.test.hasTestTag("pesan_error_barang"),
+            ).fetchSemanticsNodes()
+            val detail = errNodes.joinToString { it.config.toString() }
+            throw AssertionError(
+                "Node testTag='pesan_sukses_sheet_barang' tidak tampil setelah Simpan & Tambah Lagi (pesan_error_barang=$detail)",
+                e,
+            )
+        }
         composeRule.onNodeWithTag("pesan_sukses_sheet_barang").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("status_sesi_barang_aktif").performScrollTo().assertIsDisplayed()
 
