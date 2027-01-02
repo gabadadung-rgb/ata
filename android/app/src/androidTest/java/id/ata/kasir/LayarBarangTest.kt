@@ -45,13 +45,8 @@ class LayarBarangTest {
         composeRule.onNodeWithText("Rp 100.000").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("btn_buka_shift").performClick()
         composeRule.onNodeWithTag("kartu_shift_berhasil").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn_keluar").performClick()
 
-        // Login sebagai Owner melalui keypad PIN LayarMasuk saat shift sudah terbuka.
-        composeRule.onNodeWithTag("dropdown_akun").assertIsDisplayed().performClick()
-        composeRule.onNodeWithText("Pemilik Uji").assertIsDisplayed().performClick()
-        ketikPin(pinOwner)
-
+        // Navigasi langsung dari layar Buka Kasir (pasca buka shift) ke tab Barang tanpa keluar/masuk ulang.
         composeRule.onNodeWithTag("nav_tab_barang").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("layar_barang").assertIsDisplayed()
 
@@ -85,13 +80,6 @@ class LayarBarangTest {
         composeRule.activityRule.scenario.onActivity { activity ->
             activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
-    }
-
-    private fun ketikPin(pin: String) {
-        pin.forEach { digit ->
-            composeRule.onNodeWithTag("pin_key_$digit").performClick()
-        }
-        composeRule.waitForIdle()
     }
 
     private fun simpanScreenshot(namaBerkas: String) {
