@@ -144,17 +144,25 @@ class FiturInventoryTerpaduTest {
     }
 
     private fun wajibTampilTag(tag: String) = run {
-        composeRule.waitUntil(10_000L) {
-            composeRule.onAllNodes(androidx.compose.ui.test.hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
+        try {
+            composeRule.waitUntil(10_000L) {
+                composeRule.onAllNodes(androidx.compose.ui.test.hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+            throw AssertionError("Timeout menunggu testTag='$tag' (${e.message})", e)
         }
         composeRule.onNodeWithTag(tag)
     }
 
     private fun wajibTampilTeks(teks: String) = run {
-        composeRule.waitUntil(10_000L) {
-            composeRule.onAllNodes(
-                androidx.compose.ui.test.hasText(teks, substring = true),
-            ).fetchSemanticsNodes().isNotEmpty()
+        try {
+            composeRule.waitUntil(10_000L) {
+                composeRule.onAllNodes(
+                    androidx.compose.ui.test.hasText(teks, substring = true),
+                ).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+            throw AssertionError("Timeout menunggu teks='$teks' (${e.message})", e)
         }
         composeRule.onNodeWithText(teks, substring = true)
     }
@@ -163,9 +171,13 @@ class FiturInventoryTerpaduTest {
         composeRule.waitForIdle()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val bitmap = instrumentation.uiAutomation.takeScreenshot() ?: return
-        val dir = File(instrumentation.targetContext.getExternalFilesDir(null), "screenshots")
-        if (!dir.exists()) {
-            dir.mkdirs()
+        val argDir = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")
+            ?: throw AssertionError(
+                "Argumen additionalTestOutputDir tidak tersedia; jalankan tes melalui Gradle connectedDebugAndroidTest.",
+            )
+        val dir = File(argDir)
+        if (!dir.exists() && !dir.mkdirs()) {
+            throw AssertionError("Gagal membuat folder additionalTestOutputDir: $argDir")
         }
         File(dir, namaFile).outputStream().use { out ->
             bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)

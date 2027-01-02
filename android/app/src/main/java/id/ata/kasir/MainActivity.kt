@@ -184,17 +184,20 @@ class MainActivity : ComponentActivity() {
                                     satuanTambahan,
                                     pin,
                                     konfirmasiNamaSama,
-                                )
+                                ).also { ok -> if (ok) pengelola.fiturInventory.segarkanHakMenu() }
                             },
                             onBukaRiwayatHarga = { pid -> pengelola.muatRiwayatHarga(pid) },
                             onUbahBarang = { pid, nama, sku, kat, av, bc, hJual, hGrosir, alasan, pin ->
                                 pengelola.ubahBarang(pid, nama, sku, kat, av, bc, hJual, hGrosir, alasan, pin)
+                                    .also { ok -> if (ok) pengelola.fiturInventory.segarkanHakMenu() }
                             },
                             onUbahHargaCepat = { pid, hBaru, gBaru, alasan, pin ->
                                 pengelola.ubahHargaCepat(pid, hBaru, gBaru, alasan, pin)
+                                    .also { ok -> if (ok) pengelola.fiturInventory.segarkanHakMenu() }
                             },
                             onAturArsipBarang = { pid, arsipkan, alasan, pin ->
                                 pengelola.aturArsipBarang(pid, arsipkan, alasan, pin)
+                                    .also { ok -> if (ok) pengelola.fiturInventory.segarkanHakMenu() }
                             },
                             onHapusPesan = { pengelola.hapusPesanBarang() },
                             onPilihLayar = { tujuan -> pengelola.navigasiKe(tujuan) },
