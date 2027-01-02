@@ -68,9 +68,19 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             val pengelola = remember { PengelolaSesiKasir(applicationContext) }
+            val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
             DisposableEffect(pengelola) {
                 pengelola.bukaMode(modeLatihan = false)
                 onDispose { pengelola.tutupMesin() }
+            }
+            DisposableEffect(lifecycleOwner, pengelola) {
+                val pengamat = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                    if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                        pengelola.kunciSesiKelolaBarang()
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(pengamat)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(pengamat) }
             }
 
             val keadaan by pengelola.keadaan.collectAsState()
@@ -132,14 +142,27 @@ class MainActivity : ComponentActivity() {
                         LayarBarang(
                             viewState = state,
                             daftarBarang = keadaan.daftarBarang,
+                            daftarSatuan = keadaan.daftarSatuanBawaan,
+                            sesiKelolaBarangAktif = keadaan.sesiKelolaBarangAktif,
+                            peringatanNamaSama = keadaan.peringatanNamaSama,
                             dataTerenkripsi = keadaan.dataTerenkripsi,
                             modeLatihanAktif = keadaan.sedangModeLatihan,
                             pesanError = keadaan.pesanErrorBarang,
                             pesanSukses = keadaan.pesanSuksesBarang,
                             formatRupiah = { nilai -> pengelola.formatRupiahDariRust(nilai) },
                             formatDigitRupiah = { teks -> pengelola.formatDigitModalDariRust(teks) },
-                            onSimpanBarang = { nama, hargaJual, hargaBeli, satuan, barcode, pin ->
-                                pengelola.simpanBarangBaru(nama, hargaJual, hargaBeli, satuan, barcode, pin)
+                            onCariBarang = { kueri -> pengelola.cariBarang(kueri) },
+                            onSimpanBarang = { nama, hargaJual, hargaBeli, satuan, barcode, skuOpsional, pin, konfirmasiNamaSama ->
+                                pengelola.simpanBarangBaru(
+                                    nama,
+                                    hargaJual,
+                                    hargaBeli,
+                                    satuan,
+                                    barcode,
+                                    skuOpsional,
+                                    pin,
+                                    konfirmasiNamaSama,
+                                )
                             },
                             onHapusPesan = { pengelola.hapusPesanBarang() },
                             onPilihLayar = { tujuan -> pengelola.navigasiKe(tujuan) },

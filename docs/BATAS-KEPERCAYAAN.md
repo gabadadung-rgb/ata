@@ -29,3 +29,5 @@ Dokumen ini mencatat arsitektur **pertahanan berlapis** proyek Ata (bahasa seder
 
 - Fitur `dev-seed` dan `daftar-lokal` hanya aktif pada APK **debug** untuk uji coba internal dan dilarang masuk ke APK **rilis**.
 - Harga beli/HPP disembunyikan dari UI sampai tugas `4E.1` (enkripsi amplop write-only `aws-lc-rs`).
+- **Catatan `ADR-0055` (belum dibuat):** secara matematis `margin = harga_jual - harga_beli`, sehingga mengirim nilai `margin` ke perangkat sama saja dengan mengirim `harga_beli`.
+

@@ -89,6 +89,25 @@ class LayarBarangTest {
         composeRule.activityRule.scenario.onActivity { activity ->
             activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
+        composeRule.waitForIdle()
+
+        // Pastikan pencarian barang lewat Rust bekerja.
+        composeRule.onNodeWithTag("input_cari_barang").performTextInput("Gula")
+        wajibTampilTeks("Gula Pasir Uji")
+
+        // Tutup & buka ulang activity saat shift masih terbuka -> login ulang -> tab Barang tetap terbuka.
+        composeRule.activityRule.scenario.recreate()
+        composeRule.waitForIdle()
+        wajibTampilTag("teks_versi_debug")
+        wajibTampilTag("dropdown_akun").performClick()
+        wajibTampilTeks("Pemilik Uji").performClick()
+        pinOwner.forEach { d ->
+            composeRule.onNodeWithTag("pin_key_$d").performClick()
+        }
+        wajibTampilTag("layar_shift_terbuka")
+        wajibTampilTag("nav_tab_barang").performClick()
+        wajibTampilTag("layar_barang")
+        wajibTampilTeks("Gula Pasir Uji")
     }
 
     private fun wajibTampilTag(tag: String) =

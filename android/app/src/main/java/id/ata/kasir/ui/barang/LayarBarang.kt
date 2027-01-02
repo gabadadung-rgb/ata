@@ -68,51 +68,41 @@ import uniffi.ata_ffi.FfiBarangDenganSatuanView
 import uniffi.ata_ffi.FfiScreen
 import uniffi.ata_ffi.FfiViewState
 
-private val SATUAN_OPSI = listOf("Pcs", "Bungkus", "Dus", "Kg", "Liter", "Renceng")
-
 /**
  * Layar Kelola Barang (khusus Pemilik), responsif potrait dan lanskap.
  *
- * UI tipis: seluruh validasi, izin Owner, PIN, dan enkripsi `harga_beli` write-only
- * dijalankan oleh `ata-core`. Tidak ada tombol fitur di luar alur ini, tidak ada
- * tombol ganti peran, dan tidak ada pembacaan balik harga beli.
+ * UI tipis: seluruh daftar satuan, pencarian, validasi, SKU otomatis, peringatan dobel,
+ * izin Owner, PIN, pesan sukses, dan enkripsi `harga_beli` write-only berasal dari `ata-core`.
  */
 @Composable
 fun LayarBarang(
     viewState: FfiViewState,
     daftarBarang: List<FfiBarangDenganSatuanView>,
+    daftarSatuan: List<String>,
+    sesiKelolaBarangAktif: Boolean,
+    peringatanNamaSama: String?,
     dataTerenkripsi: Boolean,
     modeLatihanAktif: Boolean,
     pesanError: String?,
     pesanSukses: String?,
     formatRupiah: (Long) -> String,
     formatDigitRupiah: (String) -> String,
+    onCariBarang: (String) -> Unit,
     onSimpanBarang: (
         nama: String,
         hargaJualDigit: String,
         hargaBeliDigit: String,
         satuan: String,
         barcode: String,
+        skuOpsional: String,
         pin: String,
+        konfirmasiNamaSama: Boolean,
     ) -> Boolean,
     onHapusPesan: () -> Unit,
     onPilihLayar: (FfiScreen) -> Unit,
 ) {
     var kueriCari by remember { mutableStateOf("") }
     var tampilSheetTambah by remember { mutableStateOf(false) }
-
-    val daftarTersaring = remember(daftarBarang, kueriCari) {
-        val q = kueriCari.trim()
-        if (q.isEmpty()) {
-            daftarBarang
-        } else {
-            daftarBarang.filter { barang ->
-                barang.name.contains(q, ignoreCase = true) ||
-                    barang.sku.contains(q, ignoreCase = true) ||
-                    barang.units.any { it.barcode?.contains(q, ignoreCase = true) == true }
-            }
-        }
-    }
 
     Box(
         modifier = Modifier
@@ -207,7 +197,10 @@ fun LayarBarang(
                 KotakInputSederhana(
                     nilai = kueriCari,
                     placeholder = "Cari barang / SKU...",
-                    onNilaiBerubah = { kueriCari = it },
+                    onNilaiBerubah = {
+                        kueriCari = it
+                        onCariBarang(it)
+                    },
                     modifier = Modifier.testTag("input_cari_barang"),
                 )
 
@@ -232,7 +225,7 @@ fun LayarBarang(
                     .background(AtaSurfaceSoft),
             ) {
                 val kolom = if (maxWidth > maxHeight && maxWidth >= 560.dp) 2 else 1
-                if (daftarTersaring.isEmpty()) {
+                if (daftarBarang.isEmpty()) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
@@ -262,7 +255,7 @@ fun LayarBarang(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        items(daftarTersaring, key = { it.sku }) { barang ->
+                        items(daftarBarang, key = { it.sku }) { barang ->
                             KartuBarang(barang = barang, formatRupiah = formatRupiah)
                         }
                     }
@@ -282,18 +275,33 @@ fun LayarBarang(
 
         if (tampilSheetTambah) {
             SheetTambahBarang(
+                daftarSatuan = daftarSatuan,
+                sesiKelolaBarangAktif = sesiKelolaBarangAktif,
+                peringatanNamaSama = peringatanNamaSama,
                 pesanError = pesanError,
+                pesanSukses = pesanSukses,
                 formatDigitRupiah = formatDigitRupiah,
                 onTutup = {
                     onHapusPesan()
                     tampilSheetTambah = false
                 },
-                onSimpan = { nama, hargaJual, hargaBeli, satuan, barcode, pin ->
-                    val ok = onSimpanBarang(nama, hargaJual, hargaBeli, satuan, barcode, pin)
-                    if (ok) {
+                onSimpan = { nama, hargaJual, hargaBeli, satuan, barcode, skuOpsional, pin, konfirmasiNamaSama, tambahLagi ->
+                    val ok = onSimpanBarang(
+                        nama,
+                        hargaJual,
+                        hargaBeli,
+                        satuan,
+                        barcode,
+                        skuOpsional,
+                        pin,
+                        konfirmasiNamaSama,
+                    )
+                    if (ok && !tambahLagi) {
                         tampilSheetTambah = false
                     }
+                    ok
                 },
+                onBatalKonfirmasi = onHapusPesan,
             )
         }
     }
@@ -357,24 +365,45 @@ private fun KartuBarang(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SheetTambahBarang(
+    daftarSatuan: List<String>,
+    sesiKelolaBarangAktif: Boolean,
+    peringatanNamaSama: String?,
     pesanError: String?,
+    pesanSukses: String?,
     formatDigitRupiah: (String) -> String,
     onTutup: () -> Unit,
+    onBatalKonfirmasi: () -> Unit,
     onSimpan: (
         nama: String,
         hargaJualDigit: String,
         hargaBeliDigit: String,
         satuan: String,
         barcode: String,
+        skuOpsional: String,
         pin: String,
-    ) -> Unit,
+        konfirmasiNamaSama: Boolean,
+        tambahLagi: Boolean,
+    ) -> Boolean,
 ) {
     var nama by remember { mutableStateOf("") }
     var barcode by remember { mutableStateOf("") }
+    var skuOpsional by remember { mutableStateOf("") }
     var hargaJualDigit by remember { mutableStateOf("") }
     var hargaBeliDigit by remember { mutableStateOf("") }
-    var satuanTerpilih by remember { mutableStateOf("Pcs") }
+    var satuanTerpilih by remember(daftarSatuan) {
+        mutableStateOf(daftarSatuan.firstOrNull().orEmpty())
+    }
     var pinOwner by remember { mutableStateOf("") }
+    var modeTambahLagiTerakhir by remember { mutableStateOf(false) }
+
+    val bersihkanForm = {
+        nama = ""
+        barcode = ""
+        skuOpsional = ""
+        hargaJualDigit = ""
+        hargaBeliDigit = ""
+        pinOwner = ""
+    }
 
     Box(
         contentAlignment = Alignment.BottomCenter,
@@ -422,6 +451,18 @@ private fun SheetTambahBarang(
                     )
                 }
 
+                if (!pesanSukses.isNullOrEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = pesanSukses,
+                        fontFamily = PlusJakartaSans,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp,
+                        color = AtaEmerald,
+                        modifier = Modifier.testTag("pesan_sukses_sheet_barang"),
+                    )
+                }
+
                 Spacer(modifier = Modifier.height(12.dp))
                 LabelInput("Nama Barang")
                 KotakInputSederhana(
@@ -432,13 +473,26 @@ private fun SheetTambahBarang(
                 )
 
                 Spacer(modifier = Modifier.height(10.dp))
-                LabelInput("Barcode (opsional)")
-                KotakInputSederhana(
-                    nilai = barcode,
-                    placeholder = "Ketik barcode bila ada",
-                    onNilaiBerubah = { barcode = it },
-                    modifier = Modifier.testTag("input_barcode_barang"),
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        LabelInput("Barcode (opsional)")
+                        KotakInputSederhana(
+                            nilai = barcode,
+                            placeholder = "Ketik barcode",
+                            onNilaiBerubah = { barcode = it },
+                            modifier = Modifier.testTag("input_barcode_barang"),
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        LabelInput("SKU (otomatis jika kosong)")
+                        KotakInputSederhana(
+                            nilai = skuOpsional,
+                            placeholder = "Otomatis",
+                            onNilaiBerubah = { skuOpsional = it },
+                            modifier = Modifier.testTag("input_sku_barang"),
+                        )
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -470,7 +524,7 @@ private fun SheetTambahBarang(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    SATUAN_OPSI.forEach { opsi ->
+                    daftarSatuan.forEach { opsi ->
                         val aktif = opsi == satuanTerpilih
                         Text(
                             text = opsi,
@@ -493,15 +547,111 @@ private fun SheetTambahBarang(
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
-                LabelInput("PIN Pemilik (6 digit)")
-                KotakInputSederhana(
-                    nilai = pinOwner,
-                    placeholder = "Masukkan PIN untuk menyimpan",
-                    keyboardType = KeyboardType.NumberPassword,
-                    rahasia = true,
-                    onNilaiBerubah = { baru -> pinOwner = baru.filter { it.isDigit() } },
-                    modifier = Modifier.testTag("input_pin_simpan_barang"),
-                )
+                if (sesiKelolaBarangAktif) {
+                    Text(
+                        text = "Sesi kelola barang terbuka (terkunci otomatis bila 5 menit diam / keluar menu / ke latar).",
+                        fontFamily = PlusJakartaSans,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 11.5.sp,
+                        color = AtaEmerald,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFFECFDF5))
+                            .border(1.dp, Color(0xFFA7F3D0), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                            .testTag("status_sesi_barang_aktif"),
+                    )
+                } else {
+                    LabelInput("PIN Pemilik (6 digit)")
+                    KotakInputSederhana(
+                        nilai = pinOwner,
+                        placeholder = "Masukkan PIN untuk membuka sesi",
+                        keyboardType = KeyboardType.NumberPassword,
+                        rahasia = true,
+                        onNilaiBerubah = { baru -> pinOwner = baru.filter { it.isDigit() } },
+                        modifier = Modifier.testTag("input_pin_simpan_barang"),
+                    )
+                }
+
+                if (!peringatanNamaSama.isNullOrEmpty()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(AtaAmberBg)
+                            .border(1.dp, AtaAmberBorder, RoundedCornerShape(12.dp))
+                            .padding(12.dp)
+                            .testTag("banner_nama_sama"),
+                    ) {
+                        Text(
+                            text = peringatanNamaSama,
+                            fontFamily = PlusJakartaSans,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                            color = AtaAmberText,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color.White,
+                                border = BorderStroke(1.dp, AtaAmberBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(onClick = onBatalKonfirmasi),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "Batal",
+                                        fontFamily = PlusJakartaSans,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.5.sp,
+                                        color = AtaAmberText,
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = AtaSlateDark,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        val ok = onSimpan(
+                                            nama,
+                                            hargaJualDigit,
+                                            hargaBeliDigit,
+                                            satuanTerpilih,
+                                            barcode,
+                                            skuOpsional,
+                                            pinOwner,
+                                            true,
+                                            modeTambahLagiTerakhir,
+                                        )
+                                        if (ok && modeTambahLagiTerakhir) {
+                                            bersihkanForm()
+                                        }
+                                    }
+                                    .testTag("btn_tetap_simpan_nama_sama"),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "Tetap Simpan",
+                                        fontFamily = PlusJakartaSans,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.5.sp,
+                                        color = Color.White,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
 
                 if (!pesanError.isNullOrEmpty()) {
                     Spacer(modifier = Modifier.height(8.dp))
@@ -516,27 +666,81 @@ private fun SheetTambahBarang(
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = AtaSlateDark,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(46.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable {
-                            onSimpan(nama, hargaJualDigit, hargaBeliDigit, satuanTerpilih, barcode, pinOwner)
-                            pinOwner = ""
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color.White,
+                        border = BorderStroke(1.dp, AtaSlateDark),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                modeTambahLagiTerakhir = true
+                                val ok = onSimpan(
+                                    nama,
+                                    hargaJualDigit,
+                                    hargaBeliDigit,
+                                    satuanTerpilih,
+                                    barcode,
+                                    skuOpsional,
+                                    pinOwner,
+                                    false,
+                                    true,
+                                )
+                                if (ok) {
+                                    bersihkanForm()
+                                } else {
+                                    pinOwner = ""
+                                }
+                            }
+                            .testTag("btn_simpan_dan_tambah_lagi"),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "Simpan & Tambah Lagi",
+                                fontFamily = PlusJakartaSans,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.5.sp,
+                                color = AtaSlateDark,
+                            )
                         }
-                        .testTag("btn_simpan_barang"),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = "Simpan Barang",
-                            fontFamily = PlusJakartaSans,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp,
-                            color = Color.White,
-                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = AtaSlateDark,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                modeTambahLagiTerakhir = false
+                                val ok = onSimpan(
+                                    nama,
+                                    hargaJualDigit,
+                                    hargaBeliDigit,
+                                    satuanTerpilih,
+                                    barcode,
+                                    skuOpsional,
+                                    pinOwner,
+                                    false,
+                                    false,
+                                )
+                                if (!ok) {
+                                    pinOwner = ""
+                                }
+                            }
+                            .testTag("btn_simpan_barang"),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "Simpan Barang",
+                                fontFamily = PlusJakartaSans,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.5.sp,
+                                color = Color.White,
+                            )
+                        }
                     }
                 }
             }

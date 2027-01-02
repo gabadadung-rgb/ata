@@ -1,8 +1,12 @@
 package id.ata.kasir
 
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import id.ata.kasir.ui.komponen.NavigasiBawahAta
 import id.ata.kasir.ui.theme.AtaTheme
@@ -37,5 +41,30 @@ class NavigasiBawahKasirTest {
             androidx.compose.ui.test.hasTestTag("nav_tab_barang"),
         ).fetchSemanticsNodes()
         assertTrue("Kasir tidak boleh melihat tab Barang", tabBarang.isEmpty())
+    }
+
+    @Test
+    fun owner_tab_barang_tampil_di_layar_kecil_3_tombol() {
+        var dipilih: FfiScreen? = null
+        composeRule.setContent {
+            AtaTheme {
+                androidx.compose.foundation.layout.Box(
+                    modifier = androidx.compose.ui.Modifier
+                        .size(width = 320.dp, height = 568.dp)
+                        .padding(bottom = 48.dp),
+                ) {
+                    NavigasiBawahAta(
+                        layarAktif = FfiScreen.JUAL,
+                        bolehKelolaBarang = true,
+                        onPilihLayar = { dipilih = it },
+                        modifier = androidx.compose.ui.Modifier.align(
+                            androidx.compose.ui.Alignment.BottomCenter,
+                        ),
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithTag("nav_tab_barang").assertIsDisplayed().performClick()
+        assertTrue("Tab Barang harus dapat dipilih di layar kecil", dipilih == FfiScreen.BARANG)
     }
 }

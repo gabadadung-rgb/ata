@@ -19,11 +19,23 @@ android {
 
     buildTypes {
         debug {
+            val hashPendek = runCatching {
+                ProcessBuilder("git", "rev-parse", "--short", "HEAD")
+                    .directory(rootDir.parentFile)
+                    .start()
+                    .inputStream
+                    .bufferedReader()
+                    .readText()
+                    .trim()
+            }.getOrDefault("dev").ifEmpty { "dev" }
+            val infoVersiDebug = "v${defaultConfig.versionName} ($hashPendek)"
             buildConfigField("boolean", "ALLOW_PRACTICE_MODE", "true")
+            buildConfigField("String", "DEBUG_BUILD_INFO", "\"$infoVersiDebug\"")
         }
         release {
             isMinifyEnabled = false
             buildConfigField("boolean", "ALLOW_PRACTICE_MODE", "false")
+            buildConfigField("String", "DEBUG_BUILD_INFO", "\"\"")
         }
     }
 

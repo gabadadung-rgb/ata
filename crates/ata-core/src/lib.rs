@@ -6,6 +6,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod barang_katalog;
 pub mod buat_barang;
 pub mod db;
 pub mod enkripsi_offline;
@@ -25,6 +26,7 @@ pub mod pin_dan_bawaan;
 pub mod pratinjau_satuan;
 pub mod qr_dan_status_daftar;
 pub mod sesi;
+pub mod sesi_kelola_barang;
 pub mod sinkron_naik;
 pub mod sinkron_turun;
 pub mod tanggal;

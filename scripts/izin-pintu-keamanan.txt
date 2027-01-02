@@ -384,6 +384,29 @@ PINTU-FFI:method:FfiPengirimSinkron::tanya_status
 PINTU-FFI:method:FfiPengunduhSinkron::ambil_trust_anchor
 PINTU-FFI:method:FfiPengunduhSinkron::unduh_halaman
 
+# --- Seluruh fungsi publik ata-core::barang_katalog & sesi_kelola_barang (PR 1a) ---
+BACA:crates/ata-core/src/barang_katalog.rs:ErrorBarangKatalog::Display::fmt
+BACA:crates/ata-core/src/barang_katalog.rs:buat_sku_pendek_acak
+BACA:crates/ata-core/src/barang_katalog.rs:cek_duplikat_sku_atau_barcode
+BACA:crates/ata-core/src/barang_katalog.rs:cocok_kueri_barang
+BACA:crates/ata-core/src/barang_katalog.rs:daftar_satuan_bawaan
+TULIS:crates/ata-core/src/barang_katalog.rs:simpan_barang_sederhana_wo
+BACA:crates/ata-core/src/sesi_kelola_barang.rs:SesiKelolaBarang::apakah_aktif
+BACA:crates/ata-core/src/sesi_kelola_barang.rs:SesiKelolaBarang::baru
+TULIS:crates/ata-core/src/sesi_kelola_barang.rs:SesiKelolaBarang::buka
+BACA:crates/ata-core/src/sesi_kelola_barang.rs:SesiKelolaBarang::kunci
+TULIS:crates/ata-core/src/ui/mod.rs:MesinKasir::buka_sesi_kelola_barang
+BACA:crates/ata-core/src/ui/mod.rs:MesinKasir::ambil_tiket_sesi_kelola_barang
+BACA:crates/ata-core/src/ui/mod.rs:MesinKasir::kunci_sesi_kelola_barang
+BACA:crates/ata-core/src/ui/mod.rs:MesinKasir::sesi_kelola_barang_aktif
+TULIS:crates/ata-core/src/ui/mod.rs:MesinKasir::simpan_barang_sederhana_sesi_wo
+PINTU-FFI:fn:daftar_satuan_bawaan_ffi
+PINTU-FFI:method:FfiMesinKasir::buka_sesi_kelola_barang
+PINTU-FFI:method:FfiMesinKasir::cari_barang_dengan_satuan
+PINTU-FFI:method:FfiMesinKasir::kunci_sesi_kelola_barang
+PINTU-FFI:method:FfiMesinKasir::sesi_kelola_barang_aktif
+PINTU-FFI:method:FfiMesinKasir::simpan_barang_sederhana_wo
+
 # --- Seluruh alamat/route HTTP ata-server (AST syn) ---
 PINTU-SERVER:crates/ata-server/src/handler.rs:route:/healthz
 PINTU-SERVER:crates/ata-server/src/handler.rs:route:/v1/commands

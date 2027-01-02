@@ -82,6 +82,25 @@ impl<A> TiketAksi<A> {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) const fn buat_internal_uji(
+        user_id: [u8; PANJANG_ID],
+        role: Peran,
+        tenant_id: [u8; PANJANG_ID],
+        device_id: [u8; PANJANG_ID],
+        diterbitkan_pada_ms: i64,
+        berlaku_sampai_ms: i64,
+    ) -> Self {
+        Self::buat_internal(
+            user_id,
+            role,
+            tenant_id,
+            device_id,
+            diterbitkan_pada_ms,
+            berlaku_sampai_ms,
+        )
+    }
+
     pub(crate) const fn user_id(&self) -> [u8; PANJANG_ID] {
         self.user_id
     }
@@ -263,6 +282,42 @@ pub fn terbitkan_tiket_tambah_barang(
             Err(peta_error_sesi(err))
         }
     }
+}
+
+/// Menerbitkan tiket `TiketAksi<TambahBarang>` dari `BuktiSesiKelolaBarang` yang sah
+/// (sesi Owner sudah dibuka dengan PIN, jam monotonik tidak mundur, dan belum 5 menit diam).
+/// Tetap memeriksa ulang status aktif dan peran Owner di database sebelum menerbitkan tiket.
+pub(crate) fn terbitkan_tiket_tambah_barang_dari_sesi(
+    db: &mut Database,
+    bukti: &crate::sesi_kelola_barang::BuktiSesiKelolaBarang,
+    jam: &dyn SumberJam,
+) -> Result<TiketAksi<TambahBarang>, ErrorOtorisasi> {
+    let boot_ms = jam
+        .boot_ms()
+        .map_err(|e| ErrorOtorisasi::Sesi(e.to_string()))?;
+    let tx = db
+        .conn_mut()
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| ErrorOtorisasi::Database(format!("gagal buka transaksi otorisasi: {e}")))?;
+    let role = periksa_pemilik_aktif_tx(&tx, &bukti.user_id)?;
+    if role != Peran::Owner {
+        return Err(ErrorOtorisasi::PeranDitolak {
+            diperlukan: Peran::Owner,
+            aktual: role,
+        });
+    }
+    let state = baca_device_state(&tx)
+        .map_err(|e| ErrorOtorisasi::Database(format!("gagal baca device_state: {e}")))?;
+    tx.commit()
+        .map_err(|e| ErrorOtorisasi::Database(format!("gagal commit otorisasi: {e}")))?;
+    Ok(TiketAksi::buat_internal(
+        bukti.user_id,
+        role,
+        state.tenant_id,
+        state.device_id,
+        boot_ms,
+        boot_ms.saturating_add(UMUR_TIKET_TAMBAH_BARANG_MS),
+    ))
 }
 
 /// Memeriksa ulang keabsahan `TiketAksi<TambahBarang>` di dalam transaksi tulis database:

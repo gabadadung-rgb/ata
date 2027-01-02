@@ -6,15 +6,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import uniffi.ata_ffi.FfiAction
-import uniffi.ata_ffi.FfiBarangBaruInput
 import uniffi.ata_ffi.FfiBarangDenganSatuanView
+import uniffi.ata_ffi.FfiInputBarangSederhana
 import uniffi.ata_ffi.FfiMesinKasir
-import uniffi.ata_ffi.FfiSatuanInput
 import uniffi.ata_ffi.FfiScreen
+import uniffi.ata_ffi.FfiStatusSimpanBarang
 import uniffi.ata_ffi.FfiUiErrorCode
 import uniffi.ata_ffi.FfiUiException
 import uniffi.ata_ffi.FfiViewState
-import uniffi.ata_ffi.buatUuidV7BaruFfi
+import uniffi.ata_ffi.daftarSatuanBawaanFfi
 import uniffi.ata_ffi.formatRupiahRibuanFfi
 import uniffi.ata_ffi.parseRupiahNonNegatifFfi
 
@@ -25,6 +25,9 @@ data class KeadaanLayarKasir(
     val sedangDiDaftar: Boolean = false,
     val modalAwalDibukaTeks: String? = null,
     val daftarBarang: List<FfiBarangDenganSatuanView> = emptyList(),
+    val daftarSatuanBawaan: List<String> = emptyList(),
+    val sesiKelolaBarangAktif: Boolean = false,
+    val peringatanNamaSama: String? = null,
     val pesanErrorLayar: String? = null,
     val pesanErrorPin: String? = null,
     val pesanErrorDaftar: String? = null,
@@ -296,13 +299,50 @@ class PengelolaSesiKasir(private val appContext: Context) {
             } else {
                 _keadaan.value.daftarBarang
             }
+            val satuan = if (tujuan == FfiScreen.BARANG && _keadaan.value.daftarSatuanBawaan.isEmpty()) {
+                daftarSatuanBawaanFfi()
+            } else {
+                _keadaan.value.daftarSatuanBawaan
+            }
+            val sesiAktif = if (tujuan == FfiScreen.BARANG) {
+                runCatching { aktif.sesiKelolaBarangAktif() }.getOrDefault(false)
+            } else {
+                false
+            }
             _keadaan.value = _keadaan.value.copy(
                 viewState = terbaru,
                 modalAwalDibukaTeks = null,
                 daftarBarang = daftar,
+                daftarSatuanBawaan = satuan,
+                sesiKelolaBarangAktif = sesiAktif,
+                peringatanNamaSama = null,
                 pesanErrorBarang = null,
                 pesanSuksesBarang = null,
                 pesanErrorLayar = null,
+            )
+        } catch (err: FfiUiException) {
+            _keadaan.value = _keadaan.value.copy(
+                pesanErrorBarang = TeksPesanAwam.untukError(err),
+            )
+        }
+    }
+
+    fun kunciSesiKelolaBarang() {
+        val aktif = mesin ?: return
+        runCatching { aktif.kunciSesiKelolaBarang() }
+        _keadaan.value = _keadaan.value.copy(
+            sesiKelolaBarangAktif = false,
+            peringatanNamaSama = null,
+        )
+    }
+
+    fun cariBarang(kueri: String) {
+        val aktif = mesin ?: return
+        try {
+            val daftar = aktif.cariBarangDenganSatuan(kueri)
+            _keadaan.value = _keadaan.value.copy(
+                daftarBarang = daftar,
+                pesanErrorBarang = null,
             )
         } catch (err: FfiUiException) {
             _keadaan.value = _keadaan.value.copy(
@@ -329,74 +369,52 @@ class PengelolaSesiKasir(private val appContext: Context) {
         hargaBeliDigit: String,
         satuan: String,
         barcode: String,
+        skuOpsional: String,
         pin: String,
+        konfirmasiNamaSama: Boolean = false,
     ): Boolean {
         val aktif = mesin ?: return false
-        val hargaJual = try {
-            parseRupiahNonNegatifFfi(hargaJualDigit, "harga jual")
-        } catch (err: FfiUiException) {
-            _keadaan.value = _keadaan.value.copy(pesanErrorBarang = TeksPesanAwam.untukError(err))
-            return false
-        }
-        val hargaBeliOpsional: Long? = if (hargaBeliDigit.isEmpty()) {
-            null
-        } else {
-            try {
-                parseRupiahNonNegatifFfi(hargaBeliDigit, "harga beli")
-            } catch (err: FfiUiException) {
-                _keadaan.value = _keadaan.value.copy(pesanErrorBarang = TeksPesanAwam.untukError(err))
-                return false
-            }
-        }
         return try {
-            val cmdId = buatUuidV7BaruFfi()
-            val prodId = buatUuidV7BaruFfi()
-            val unitId = buatUuidV7BaruFfi()
-            val bcBersih = barcode.trim()
-            val daftarBc = if (bcBersih.isEmpty()) emptyList() else listOf(bcBersih)
-            val skuOto = "BRG-${prodId.joinToString("") { "%02X".format(it) }}"
-            val input = FfiBarangBaruInput(
-                commandId = cmdId,
-                productId = prodId,
-                sku = skuOto,
-                name = nama.trim(),
-                barcodes = daftarBc,
-                ownershipKind = "milik_sendiri",
-                primaryLocation = "",
-                backupLocation = "",
-                trackExpiry = false,
-                expiryAlertDays = 30,
-                maxShrinkBps = null,
-                minStockMilli = 0L,
-                catalogVersion = 1uL,
-                units = listOf(
-                    FfiSatuanInput(
-                        unitId = unitId,
-                        unitName = satuan.trim(),
-                        conversionMilli = 0L,
-                        barcode = bcBersih.ifEmpty { null },
-                        sellPriceRp = hargaJual,
-                        isBase = true,
-                        active = true,
-                        allowFraction = false,
-                    ),
+            val hasil = aktif.simpanBarangSederhanaWo(
+                input = FfiInputBarangSederhana(
+                    nama = nama,
+                    hargaJualTeks = hargaJualDigit,
+                    hargaBeliTeks = hargaBeliDigit,
+                    satuan = satuan,
+                    barcode = barcode,
+                    skuOpsional = skuOpsional,
+                    konfirmasiNamaSama = konfirmasiNamaSama,
                 ),
+                pinOpsional = pin.ifBlank { null },
             )
-            aktif.simpanBarangBaruIsiUtuhWo(
-                input = input,
-                isiUtuhPerSatuan = listOf(1L),
-                hargaBeliRp = hargaBeliOpsional,
-                pin = pin,
-            )
-            val terbaru = aktif.daftarBarangDenganSatuan()
-            _keadaan.value = _keadaan.value.copy(
-                daftarBarang = terbaru,
-                pesanErrorBarang = null,
-                pesanSuksesBarang = "Barang disimpan.",
-            )
-            true
+            val sesiAktif = runCatching { aktif.sesiKelolaBarangAktif() }.getOrDefault(false)
+            when (hasil) {
+                is FfiStatusSimpanBarang.Tersimpan -> {
+                    val terbaru = aktif.daftarBarangDenganSatuan()
+                    _keadaan.value = _keadaan.value.copy(
+                        daftarBarang = terbaru,
+                        sesiKelolaBarangAktif = sesiAktif,
+                        peringatanNamaSama = null,
+                        pesanErrorBarang = null,
+                        pesanSuksesBarang = hasil.pesanSukses,
+                    )
+                    true
+                }
+                is FfiStatusSimpanBarang.PerluKonfirmasiNamaSama -> {
+                    _keadaan.value = _keadaan.value.copy(
+                        sesiKelolaBarangAktif = sesiAktif,
+                        peringatanNamaSama = hasil.pesanPeringatan,
+                        pesanErrorBarang = null,
+                        pesanSuksesBarang = null,
+                    )
+                    false
+                }
+            }
         } catch (err: FfiUiException) {
+            val sesiAktif = runCatching { aktif.sesiKelolaBarangAktif() }.getOrDefault(false)
             _keadaan.value = _keadaan.value.copy(
+                sesiKelolaBarangAktif = sesiAktif,
+                peringatanNamaSama = null,
                 pesanErrorBarang = TeksPesanAwam.untukError(err),
                 pesanSuksesBarang = null,
             )
@@ -408,6 +426,7 @@ class PengelolaSesiKasir(private val appContext: Context) {
         _keadaan.value = _keadaan.value.copy(
             pesanErrorBarang = null,
             pesanSuksesBarang = null,
+            peringatanNamaSama = null,
         )
     }
 
