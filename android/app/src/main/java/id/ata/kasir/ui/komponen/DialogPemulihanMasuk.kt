@@ -1,5 +1,7 @@
 package id.ata.kasir.ui.komponen
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -29,10 +32,12 @@ import androidx.compose.ui.window.Dialog
 import id.ata.kasir.ui.theme.AtaEmerald
 import id.ata.kasir.ui.theme.AtaInk
 import id.ata.kasir.ui.theme.AtaRed
+import id.ata.kasir.ui.theme.AtaSlateMuted
 import id.ata.kasir.ui.theme.PlusJakartaSans
 
 /**
  * Dialog Lupa PIN dan Pulihkan Cadangan dari Layar Masuk (`PR 3`, bekerja juga di HP kosong).
+ * Memakai **pemilih file Android (SAF)** untuk memilih file `.atabkp`, bukan kotak teks mentah.
  */
 @Composable
 fun DialogPemulihanMasuk(
@@ -40,13 +45,26 @@ fun DialogPemulihanMasuk(
     pesanError: String?,
     pesanSukses: String?,
     onResetPin: (kodePemulihan: String, pinBaru: String) -> Unit,
-    onPulihkanCadangan: (base64Cadangan: String, kodePemulihan: String, pinBaru: String) -> Unit,
+    onPulihkanCadanganBytes: (berkas: ByteArray, kodePemulihan: String) -> Unit,
     onTutup: () -> Unit,
 ) {
+    val context = LocalContext.current
     var tabPulih by remember { mutableStateOf(tabAwalPulih) }
     var kode by remember { mutableStateOf("") }
     var pinBaru by remember { mutableStateOf("") }
-    var cadanganBase64 by remember { mutableStateOf("") }
+    var bytesCadangan by remember { mutableStateOf<ByteArray?>(null) }
+    var namaFile by remember { mutableStateOf<String?>(null) }
+
+    val pilihFileCadangan = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            bytesCadangan = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            }.getOrNull()
+            namaFile = uri.lastPathSegment
+        }
+    }
 
     Dialog(onDismissRequest = onTutup) {
         Surface(
@@ -92,14 +110,19 @@ fun DialogPemulihanMasuk(
                 }
 
                 if (tabPulih) {
-                    OutlinedTextField(
-                        value = cadanganBase64,
-                        onValueChange = { cadanganBase64 = it },
-                        label = { Text("Isi cadangan terenkripsi (ATABKP01)") },
-                        minLines = 3,
+                    OutlinedButton(
+                        onClick = { pilihFileCadangan.launch(arrayOf("application/octet-stream", "*/*")) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("input_masuk_cadangan"),
+                            .testTag("btn_pilih_file_cadangan_masuk"),
+                    ) {
+                        Text(if (namaFile == null) "Pilih File Cadangan (.atabkp)" else "Ganti File: $namaFile")
+                    }
+                    Text(
+                        text = "Pemulihan hanya diizinkan pada HP kosong. Identitas perangkat baru dibuat otomatis agar nomor urut tidak bentrok.",
+                        fontFamily = PlusJakartaSans,
+                        fontSize = 11.sp,
+                        color = AtaSlateMuted,
                     )
                 }
 
@@ -111,15 +134,17 @@ fun DialogPemulihanMasuk(
                         .fillMaxWidth()
                         .testTag("input_masuk_kode_pemulihan"),
                 )
-                OutlinedTextField(
-                    value = pinBaru,
-                    onValueChange = { pinBaru = it },
-                    label = { Text("PIN Owner Baru") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("input_masuk_pin_baru"),
-                )
+                if (!tabPulih) {
+                    OutlinedTextField(
+                        value = pinBaru,
+                        onValueChange = { pinBaru = it },
+                        label = { Text("PIN Owner Baru") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("input_masuk_pin_baru"),
+                    )
+                }
 
                 if (!pesanError.isNullOrEmpty()) {
                     Text(pesanError, color = AtaRed, fontSize = 12.sp, fontFamily = PlusJakartaSans)
@@ -131,7 +156,10 @@ fun DialogPemulihanMasuk(
                 Button(
                     onClick = {
                         if (tabPulih) {
-                            onPulihkanCadangan(cadanganBase64, kode, pinBaru)
+                            val data = bytesCadangan
+                            if (data != null) {
+                                onPulihkanCadanganBytes(data, kode)
+                            }
                         } else {
                             onResetPin(kode, pinBaru)
                         }

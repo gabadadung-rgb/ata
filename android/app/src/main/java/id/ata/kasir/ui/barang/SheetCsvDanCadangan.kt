@@ -1,5 +1,7 @@
 package id.ata.kasir.ui.barang
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -37,7 +40,8 @@ import id.ata.kasir.ui.theme.AtaSlateMuted
 import id.ata.kasir.ui.theme.PlusJakartaSans
 
 /**
- * Sheet CSV (impor/ekspor), Kode Pemulihan, dan Cadangan terenkripsi (`PR 3`, `ADR-0053`).
+ * Sheet CSV (impor/ekspor), Kode Pemulihan, dan Cadangan penuh `ATABKP02` (`PR 3`, `ADR-0053`).
+ * Memakai **pemilih file Android (SAF)** untuk CSV dan file cadangan, bukan kotak teks mentah.
  */
 @Composable
 fun SheetCsvDanCadangan(
@@ -50,14 +54,67 @@ fun SheetCsvDanCadangan(
     onEksporCsv: () -> Unit,
     onImporCsv: (isiCsv: String, pinOwner: String) -> Unit,
     onTerbitkanKode: (pinOwner: String) -> Unit,
-    onBuatCadangan: () -> Unit,
-    onPulihkanCadangan: (base64Cadangan: String, kodePemulihan: String, pinBaru: String) -> Unit,
+    onBuatCadangan: (pinOwner: String) -> ByteArray?,
+    onPulihkanCadanganBytes: (berkas: ByteArray, kodePemulihan: String) -> Unit,
 ) {
+    val context = LocalContext.current
     var pinOwner by remember { mutableStateOf("") }
-    var isiCsvImpor by remember { mutableStateOf("") }
-    var cadanganBase64 by remember { mutableStateOf("") }
     var kodePemulihan by remember { mutableStateOf("") }
-    var pinBaru by remember { mutableStateOf("") }
+    var namaFileDipilih by remember { mutableStateOf<String?>(null) }
+    var cadanganTertunda by remember { mutableStateOf<ByteArray?>(null) }
+
+    val pilihFileImporCsv = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            val isi = runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull()
+            if (!isi.isNullOrEmpty()) {
+                namaFileDipilih = uri.lastPathSegment
+                onImporCsv(isi, pinOwner)
+            }
+        }
+    }
+
+    val simpanFileEksporCsv = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv"),
+    ) { uri ->
+        val teks = hasilCsvEkspor
+        if (uri != null && !teks.isNullOrEmpty()) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use {
+                    it.write(teks)
+                }
+            }
+        }
+    }
+
+    val simpanFileCadangan = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream"),
+    ) { uri ->
+        val blob = cadanganTertunda
+        if (uri != null && blob != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { it.write(blob) }
+            }
+            cadanganTertunda = null
+        }
+    }
+
+    val pilihFilePulihCadangan = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            val bytes = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            }.getOrNull()
+            if (bytes != null) {
+                namaFileDipilih = uri.lastPathSegment
+                onPulihkanCadanganBytes(bytes, kodePemulihan)
+            }
+        }
+    }
 
     Dialog(onDismissRequest = onTutup) {
         Surface(
@@ -96,7 +153,7 @@ fun SheetCsvDanCadangan(
                 OutlinedTextField(
                     value = pinOwner,
                     onValueChange = { pinOwner = it },
-                    label = { Text("PIN Owner (untuk impor & terbitkan kode)") },
+                    label = { Text("PIN Owner (wajib untuk impor, kode & cadangan)") },
                     visualTransformation = PasswordVisualTransformation(),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -106,43 +163,43 @@ fun SheetCsvDanCadangan(
                 HorizontalDivider(color = AtaBorder)
                 Text("Ekspor & Impor CSV", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = AtaInk)
                 OutlinedButton(
-                    onClick = onEksporCsv,
+                    onClick = {
+                        onEksporCsv()
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("btn_ekspor_csv"),
                 ) {
-                    Text("Ekspor CSV (tanpa harga beli)")
+                    Text("Buat Ekspor CSV (tanpa modal)")
                 }
                 if (!hasilCsvEkspor.isNullOrEmpty()) {
+                    OutlinedButton(
+                        onClick = { simpanFileEksporCsv.launch("katalog-ata.csv") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("btn_simpan_file_csv"),
+                    ) {
+                        Text("Simpan File CSV ke Penyimpanan")
+                    }
                     Text(
-                        text = hasilCsvEkspor,
+                        text = "CSV siap disimpan (${hasilCsvEkspor.length} karakter).",
                         fontFamily = PlusJakartaSans,
-                        fontSize = 10.5.sp,
+                        fontSize = 11.sp,
                         color = AtaSlateMuted,
                         modifier = Modifier.testTag("hasil_ekspor_csv"),
                     )
                 }
-
-                OutlinedTextField(
-                    value = isiCsvImpor,
-                    onValueChange = { isiCsvImpor = it },
-                    label = { Text("Isi CSV (modal opsional, langsung terenkripsi)") },
-                    minLines = 3,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("input_impor_csv"),
-                )
                 Button(
-                    onClick = { onImporCsv(isiCsvImpor, pinOwner) },
+                    onClick = { pilihFileImporCsv.launch(arrayOf("text/csv", "text/plain", "*/*")) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("btn_impor_csv"),
                 ) {
-                    Text("Impor CSV ke Katalog")
+                    Text("Pilih File CSV untuk Impor")
                 }
 
                 HorizontalDivider(color = AtaBorder)
-                Text("Kode Pemulihan & Cadangan Terenkripsi", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = AtaInk)
+                Text("Kode Pemulihan & Cadangan Penuh (ATABKP02)", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = AtaInk)
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth(),
@@ -156,7 +213,13 @@ fun SheetCsvDanCadangan(
                         Text("Terbitkan Kode", fontSize = 12.sp)
                     }
                     OutlinedButton(
-                        onClick = onBuatCadangan,
+                        onClick = {
+                            val blob = onBuatCadangan(pinOwner)
+                            if (blob != null) {
+                                cadanganTertunda = blob
+                                simpanFileCadangan.launch("cadangan-ata.atabkp")
+                            }
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .testTag("btn_buat_cadangan"),
@@ -175,34 +238,27 @@ fun SheetCsvDanCadangan(
                 }
 
                 OutlinedTextField(
-                    value = cadanganBase64,
-                    onValueChange = { cadanganBase64 = it },
-                    label = { Text("Data cadangan terenkripsi (ATABKP01)") },
-                    minLines = 2,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
                     value = kodePemulihan,
                     onValueChange = { kodePemulihan = it },
-                    label = { Text("Kode Pemulihan") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = pinBaru,
-                    onValueChange = { pinBaru = it },
-                    label = { Text("PIN Owner Baru") },
-                    visualTransformation = PasswordVisualTransformation(),
+                    label = { Text("Kode Pemulihan (untuk buka cadangan)") },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedButton(
-                    onClick = { onPulihkanCadangan(cadanganBase64, kodePemulihan, pinBaru) },
+                    onClick = { pilihFilePulihCadangan.launch(arrayOf("application/octet-stream", "*/*")) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("btn_pulihkan_cadangan_barang"),
                 ) {
-                    Text("Pulihkan Cadangan")
+                    Text("Pilih File Cadangan (.atabkp)")
                 }
 
+                if (!namaFileDipilih.isNullOrEmpty()) {
+                    Text(
+                        text = "File dipilih: $namaFileDipilih",
+                        fontSize = 11.sp,
+                        color = AtaSlateMuted,
+                    )
+                }
                 if (!pesanError.isNullOrEmpty()) {
                     Text(pesanError, color = AtaRed, fontSize = 12.sp, fontFamily = PlusJakartaSans)
                 }

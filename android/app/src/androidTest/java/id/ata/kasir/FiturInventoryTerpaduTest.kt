@@ -83,16 +83,18 @@ class FiturInventoryTerpaduTest {
         simpanScreenshot("10_barang_scan_barcode.png")
         composeRule.onNodeWithTag("btn_tutup_scan_barcode").performClick()
 
-        // 4. Fitur 3: Ekspor CSV, Terbitkan Kode Pemulihan, dan Buat Cadangan.
+        // 4. Fitur 3: Ekspor CSV, Terbitkan Kode Pemulihan, dan tombol pemilih file SAF.
         wajibTampilTag("btn_csv_cadangan").performClick()
         wajibTampilTag("sheet_csv_dan_cadangan")
         composeRule.onNodeWithTag("btn_ekspor_csv").performScrollTo().performClick()
         wajibTampilTag("hasil_ekspor_csv")
+        wajibTampilTag("btn_simpan_file_csv").performScrollTo().assertIsDisplayed()
+        wajibTampilTag("btn_impor_csv").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("input_pin_csv_cadangan").performScrollTo().performTextInput(pinOwner)
         composeRule.onNodeWithTag("btn_terbitkan_kode_pemulihan").performScrollTo().performClick()
         wajibTampilTeks("Saya Sudah Mencatat").performClick()
-        composeRule.onNodeWithTag("btn_buat_cadangan").performScrollTo().performClick()
-        wajibTampilTag("hasil_buat_cadangan")
+        wajibTampilTag("btn_buat_cadangan").performScrollTo().assertIsDisplayed()
+        wajibTampilTag("btn_pulihkan_cadangan_barang").performScrollTo().assertIsDisplayed()
         simpanScreenshot("11_barang_csv_cadangan.png")
         composeRule.onNodeWithTag("btn_tutup_csv_cadangan").performScrollTo().performClick()
 

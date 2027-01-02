@@ -89,7 +89,7 @@ fun LayarMasuk(
     pesanErrorPemulihan: String? = null,
     pesanSuksesPemulihan: String? = null,
     onResetPinPemulihan: (kodePemulihan: String, pinBaru: String) -> Unit = { _, _ -> },
-    onPulihkanCadangan: (base64Cadangan: String, kodePemulihan: String, pinBaru: String) -> Unit = { _, _, _ -> },
+    onPulihkanCadanganBytes: (berkas: ByteArray, kodePemulihan: String) -> Unit = { _, _ -> },
 ) {
     var penggunaTerpilih by remember(modeLatihanAktif) { mutableStateOf<FfiUserSummary?>(null) }
     var dropdownTerbuka by remember { mutableStateOf(false) }
@@ -481,7 +481,7 @@ fun LayarMasuk(
                 pesanError = pesanErrorPemulihan,
                 pesanSukses = pesanSuksesPemulihan,
                 onResetPin = onResetPinPemulihan,
-                onPulihkanCadangan = onPulihkanCadangan,
+                onPulihkanCadanganBytes = onPulihkanCadanganBytes,
                 onTutup = { tampilDialogPemulihan = false },
             )
         }

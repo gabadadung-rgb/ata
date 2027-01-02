@@ -123,8 +123,8 @@ fun DialogFiturBarangHost(
     onEksporCsv: () -> Unit,
     onImporCsv: (String, String) -> Unit,
     onTerbitkanKode: (String) -> Unit,
-    onBuatCadangan: () -> Unit,
-    onPulihkanCadangan: (String, String, String) -> Unit,
+    onBuatCadangan: (String) -> ByteArray?,
+    onPulihkanCadanganBytes: (ByteArray, String) -> Unit,
     onTutupDialogKode: () -> Unit,
     onTutupKaryawan: () -> Unit,
     onTambahKaryawan: (String, String, String, String) -> Unit,
@@ -169,7 +169,7 @@ fun DialogFiturBarangHost(
             onImporCsv = onImporCsv,
             onTerbitkanKode = onTerbitkanKode,
             onBuatCadangan = onBuatCadangan,
-            onPulihkanCadangan = onPulihkanCadangan,
+            onPulihkanCadanganBytes = onPulihkanCadanganBytes,
         )
     }
 

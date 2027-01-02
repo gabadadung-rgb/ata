@@ -24,8 +24,8 @@ use crate::otorisasi::{CadanganPublik, PemulihanKode, TambahBarang, TiketAksi};
 use crate::sesi::{buat_hash_pin, verifikasi_pin};
 
 /// Magic dan versi header file cadangan terenkripsi (`ADR-0053`).
-pub const MAGIC_CADANGAN: &[u8; 8] = b"ATABKP01";
-pub const VERSI_CADANGAN: u32 = 1;
+pub const MAGIC_CADANGAN: &[u8; 8] = b"ATABKP02";
+pub const VERSI_CADANGAN: u32 = 2;
 const PANJANG_HEADER_CADANGAN: usize = 8 + 4 + 32 + 12; // magic + ver + eph_pub + nonce = 56
 
 /// Alfabet Base32 aman (32 simbol tanpa `0`, `O`, `1`, `I`, `L` — mudah disalin).
@@ -72,7 +72,7 @@ impl fmt::Display for ErrorPemulihan {
 
 impl std::error::Error for ErrorPemulihan {}
 
-/// Muatan data toko terenkripsi di dalam file cadangan `ATABKP01`.
+/// Muatan data toko terenkripsi di dalam file cadangan `ATABKP02`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MuatanCadangan {
     pub version: u32,
@@ -81,6 +81,9 @@ pub struct MuatanCadangan {
     pub units: Vec<BarisCadanganSatuan>,
     /// Slot kunci privat margin owner yang sudah terbungkus (dipakai mulai PR 5).
     pub wrapped_owner_margin_key: Option<Vec<u8>>,
+    /// Snapshot seluruh tabel resmi toko (`ATABKP02`).
+    #[serde(default)]
+    pub tables: std::collections::BTreeMap<String, crate::cadangan_tabel::SnapshotTabel>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -196,7 +199,7 @@ fn kanonik_kode_dari_entropi(entropi: &[u8; 16]) -> String {
     encode_base32_aman(&gabung)
 }
 
-fn turunkan_sk_dan_pk_x25519(
+pub(crate) fn turunkan_sk_dan_pk_x25519(
     entropi: &[u8; 16],
 ) -> Result<(Zeroizing<[u8; 32]>, [u8; 32]), ErrorPemulihan> {
     let mut seed = Zeroizing::new(blake3::derive_key("ata-recovery-x25519-v1", entropi));
@@ -232,6 +235,14 @@ fn verifikasi_kode_argon2(kanonik: &str, phc: &str) -> Result<bool, ErrorPemulih
     Ok(Argon2::default()
         .verify_password(kanonik.as_bytes(), &parsed)
         .is_ok())
+}
+
+pub(crate) fn verifikasi_kode_pemulihan_internal(kode: &str, hash_tersimpan: &str) -> bool {
+    let Ok(entropi) = urai_dan_cek_kode_pemulihan(kode) else {
+        return false;
+    };
+    let kanonik = kanonik_kode_dari_entropi(&entropi);
+    verifikasi_kode_argon2(&kanonik, hash_tersimpan).unwrap_or(false)
 }
 
 fn hitung_hash_audit(
@@ -416,12 +427,14 @@ pub fn buat_cadangan_terenkripsi(
         v
     };
 
+    let tables = crate::cadangan_tabel::ambil_snapshot_semua_tabel(db)?;
     let muatan = MuatanCadangan {
         version: VERSI_CADANGAN,
         created_at_ms: sekarang_ms,
         products,
         units,
         wrapped_owner_margin_key,
+        tables,
     };
     let mut plaintext = serde_json::to_vec(&muatan)
         .map_err(|e| ErrorPemulihan::Kripto(format!("gagal serialisasi cadangan: {e}")))?;
@@ -548,11 +561,19 @@ pub fn pulihkan_cadangan_ke_db_kosong(
 ) -> Result<(MuatanCadangan, String), ErrorPemulihan> {
     let _ = tiket;
     let muatan = buka_cadangan_terenkripsi(berkas, kode_pemulihan)?;
+    let jumlah_user: i64 = db
+        .conn()
+        .query_row("SELECT COUNT(*) FROM app_user", [], |r| r.get(0))
+        .map_err(|e| ErrorPemulihan::Database(format!("gagal cek user kosong: {e}")))?;
     let jumlah_produk: i64 = db
         .conn()
         .query_row("SELECT COUNT(*) FROM product", [], |r| r.get(0))
         .map_err(|e| ErrorPemulihan::Database(format!("gagal cek DB kosong: {e}")))?;
-    if jumlah_produk > 0 {
+    let jumlah_sale: i64 = db
+        .conn()
+        .query_row("SELECT COUNT(*) FROM sale", [], |r| r.get(0))
+        .map_err(|e| ErrorPemulihan::Database(format!("gagal cek transaksi kosong: {e}")))?;
+    if jumlah_user > 0 || jumlah_produk > 0 || jumlah_sale > 0 {
         return Err(ErrorPemulihan::DbTidakKosong);
     }
 
@@ -560,45 +581,54 @@ pub fn pulihkan_cadangan_ke_db_kosong(
         .conn_mut()
         .transaction()
         .map_err(|e| ErrorPemulihan::Database(format!("gagal transaksi pulih: {e}")))?;
-    for p in &muatan.products {
-        tx.execute(
-            "INSERT INTO product (product_id, sku, name, category, avatar_symbol, active, min_stock_milli, local_pending_sync)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1)",
-            params![
-                p.product_id.as_slice(),
-                p.sku,
-                p.name,
-                p.category,
-                p.avatar_symbol,
-                p.active,
-                p.min_stock_milli
-            ],
-        )
-        .map_err(|e| ErrorPemulihan::Database(format!("gagal pulih produk: {e}")))?;
-    }
-    for u in &muatan.units {
-        tx.execute(
-            "INSERT INTO product_unit (unit_id, product_id, unit_name, conversion_milli, barcode, sell_price_rp, wholesale_price_rp, is_base, active, allow_fraction, local_pending_sync)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1)",
-            params![
-                u.unit_id.as_slice(),
-                u.product_id.as_slice(),
-                u.unit_name,
-                u.conversion_milli,
-                u.barcode,
-                u.sell_price_rp,
-                u.wholesale_price_rp,
-                u.is_base,
-                u.active,
-                u.allow_fraction
-            ],
-        )
-        .map_err(|e| ErrorPemulihan::Database(format!("gagal pulih satuan: {e}")))?;
+    if !muatan.tables.is_empty() {
+        crate::cadangan_tabel::pulihkan_snapshot_semua_tabel_tx(
+            &tx,
+            &muatan.tables,
+            true,
+            sekarang_ms,
+        )?;
+    } else {
+        for p in &muatan.products {
+            tx.execute(
+                "INSERT INTO product (product_id, sku, name, category, avatar_symbol, active, min_stock_milli, local_pending_sync)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1)",
+                params![
+                    p.product_id.as_slice(),
+                    p.sku,
+                    p.name,
+                    p.category,
+                    p.avatar_symbol,
+                    p.active,
+                    p.min_stock_milli
+                ],
+            )
+            .map_err(|e| ErrorPemulihan::Database(format!("gagal pulih produk: {e}")))?;
+        }
+        for u in &muatan.units {
+            tx.execute(
+                "INSERT INTO product_unit (unit_id, product_id, unit_name, conversion_milli, barcode, sell_price_rp, wholesale_price_rp, is_base, active, allow_fraction, local_pending_sync)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1)",
+                params![
+                    u.unit_id.as_slice(),
+                    u.product_id.as_slice(),
+                    u.unit_name,
+                    u.conversion_milli,
+                    u.barcode,
+                    u.sell_price_rp,
+                    u.wholesale_price_rp,
+                    u.is_base,
+                    u.active,
+                    u.allow_fraction
+                ],
+            )
+            .map_err(|e| ErrorPemulihan::Database(format!("gagal pulih satuan: {e}")))?;
+        }
     }
     catat_audit_tx(
         &tx,
         "restore_ok",
-        "Cadangan dipulihkan ke DB kosong",
+        "Cadangan penuh ATABKP02 dipulihkan ke DB kosong (device_id baru, next_seq = 1)",
         sekarang_ms,
     )?;
     tx.commit()

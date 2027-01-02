@@ -11,6 +11,7 @@ pub mod barang_satuan_bertingkat;
 pub mod barang_ubah_arsip;
 pub mod barcode_masuk;
 pub mod buat_barang;
+pub mod cadangan_tabel;
 pub mod csv_katalog;
 pub mod db;
 pub mod delegasi_izin;

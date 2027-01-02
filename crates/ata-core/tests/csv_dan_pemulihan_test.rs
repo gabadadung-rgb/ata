@@ -19,10 +19,9 @@ use ata_core::db::{Database, KunciDb};
 use ata_core::id_uuid::ErrorUuid;
 use ata_core::jam_sistem::ErrorJam;
 use ata_core::kode_pemulihan::{
-    BATAS_PENGINGAT_CADANGAN_MS, ErrorPemulihan, PESAN_SETELAH_PAKAI_KODE,
-    buat_cadangan_terenkripsi, buka_cadangan_terenkripsi, pengingat_cadangan,
-    pulihkan_cadangan_ke_db_kosong, reset_pin_dengan_kode_pemulihan, terbitkan_kode_pemulihan,
-    urai_dan_cek_kode_pemulihan,
+    BATAS_PENGINGAT_CADANGAN_MS, PESAN_SETELAH_PAKAI_KODE, buat_cadangan_terenkripsi,
+    buka_cadangan_terenkripsi, pengingat_cadangan, pulihkan_cadangan_ke_db_kosong,
+    reset_pin_dengan_kode_pemulihan, terbitkan_kode_pemulihan, urai_dan_cek_kode_pemulihan,
 };
 use ata_core::otorisasi::{TambahBarang, TiketAksi, terbitkan_tiket_tambah_barang};
 use ata_core::sesi::{buat_hash_pin, verifikasi_pin};
@@ -114,9 +113,27 @@ fn tiket_owner(
 }
 
 #[test]
-fn uji_terbitkan_tiket_cadangan_publik_dan_terbitkan_tiket_pemulihan() -> HasilUji {
-    let _t1 = ata_core::otorisasi::terbitkan_tiket_cadangan_publik()?;
-    let _t2 = ata_core::otorisasi::terbitkan_tiket_pemulihan()?;
+fn uji_terbitkan_tiket_cadangan_owner_db_kosong_dan_terverifikasi() -> HasilUji {
+    let (mesin_kosong, _jam_k) = buat_mesin(false)?;
+    let _t_kosong = mesin_kosong
+        .dengan_db(|db| Ok(ata_core::otorisasi::terbitkan_tiket_pemulihan_db_kosong(db)))??;
+    let (mesin, jam) = buat_mesin(true)?;
+    let _ = mesin.dispatch(Action::Login {
+        user_id: OWNER_ID,
+        pin: PIN_OWNER.to_owned(),
+    })?;
+    let pengguna = mesin.pengguna_login()?;
+    let _t_owner = mesin.dengan_db(|db| {
+        Ok(ata_core::otorisasi::terbitkan_tiket_cadangan_owner(
+            db,
+            pengguna.as_ref(),
+            PIN_OWNER,
+            jam.as_ref(),
+        ))
+    })??;
+    let err_non_kosong =
+        mesin.dengan_db(|db| Ok(ata_core::otorisasi::terbitkan_tiket_pemulihan_db_kosong(db)))?;
+    assert!(err_non_kosong.is_err());
     Ok(())
 }
 
@@ -206,9 +223,17 @@ fn uji_terbitkan_kode_pemulihan_buat_cadangan_terenkripsi_dan_pulihkan_cadangan_
     assert!(hash_db.starts_with("$argon2id$"));
     assert!(!hash_db.contains(&kode.replace('-', "")));
 
-    // Buat cadangan TANPA mengetik apa pun + slot kunci margin.
+    // Buat cadangan penuh ATABKP02 (hanya Owner dengan PIN terverifikasi!).
     let slot_margin = vec![1u8, 2, 3, 4, 5];
-    let t_bkp = ata_core::otorisasi::terbitkan_tiket_cadangan_publik()?;
+    let pengguna = mesin.pengguna_login()?;
+    let t_bkp = mesin.dengan_db(|db| {
+        Ok(ata_core::otorisasi::terbitkan_tiket_cadangan_owner(
+            db,
+            pengguna.as_ref(),
+            PIN_OWNER,
+            jam.as_ref(),
+        ))
+    })??;
     let berkas = mesin.dengan_db(|db| {
         Ok(buat_cadangan_terenkripsi(
             db,
@@ -245,22 +270,15 @@ fn uji_terbitkan_kode_pemulihan_buat_cadangan_terenkripsi_dan_pulihkan_cadangan_
     // Kode salah -> wajib menolak.
     assert!(buka_cadangan_terenkripsi(&berkas, &kode_rusak).is_err());
 
-    // Pulihkan ke DB tidak kosong -> wajib ditolak.
-    let t_res1 = ata_core::otorisasi::terbitkan_tiket_pemulihan()?;
-    let err_non_kosong = mesin.dengan_db(|db| {
-        Ok(pulihkan_cadangan_ke_db_kosong(
-            db,
-            t_res1,
-            &berkas,
-            &kode,
-            1_767_225_604_000,
-        ))
-    })?;
-    assert!(matches!(err_non_kosong, Err(ErrorPemulihan::DbTidakKosong)));
+    // Pulihkan ke DB tidak kosong -> ditolak sejak penerbitan tiket DB kosong.
+    let err_non_kosong =
+        mesin.dengan_db(|db| Ok(ata_core::otorisasi::terbitkan_tiket_pemulihan_db_kosong(db)))?;
+    assert!(err_non_kosong.is_err());
 
     // Pulihkan ke DB kosong (simulasi HP baru) -> berhasil utuh termasuk slot margin.
     let (mesin_baru, _) = buat_mesin(false)?;
-    let t_res2 = ata_core::otorisasi::terbitkan_tiket_pemulihan()?;
+    let t_res2 = mesin_baru
+        .dengan_db(|db| Ok(ata_core::otorisasi::terbitkan_tiket_pemulihan_db_kosong(db)))??;
     let (muatan, pesan) = mesin_baru.dengan_db(|db| {
         Ok(pulihkan_cadangan_ke_db_kosong(
             db,
@@ -290,36 +308,43 @@ fn uji_reset_pin_dengan_kode_pemulihan_batas_percobaan_dan_audit() -> HasilUji {
 
     let kode_salah = "22222-22222-22222-22222-22222-2222";
     for i in 0..5 {
-        let t_s = ata_core::otorisasi::terbitkan_tiket_pemulihan()?;
         let r = mesin.dengan_db(|db| {
-            Ok(reset_pin_dengan_kode_pemulihan(
-                db,
-                t_s,
-                OWNER_ID,
-                kode_salah,
-                "654321",
-                1_767_225_600_000 + i,
-            ))
+            Ok(
+                ata_core::otorisasi::terbitkan_tiket_pemulihan_terverifikasi(
+                    db,
+                    kode_salah,
+                    1_767_225_600_000 + i,
+                ),
+            )
         })?;
         assert!(r.is_err());
     }
 
     // Percobaan ke-6 langsung ditolak karena terkunci walau memakai kode benar.
-    let t_l = ata_core::otorisasi::terbitkan_tiket_pemulihan()?;
     let err_lock = mesin.dengan_db(|db| {
-        Ok(reset_pin_dengan_kode_pemulihan(
-            db,
-            t_l,
-            OWNER_ID,
-            &kode,
-            "654321",
-            1_767_225_600_010,
-        ))
+        Ok(
+            ata_core::otorisasi::terbitkan_tiket_pemulihan_terverifikasi(
+                db,
+                &kode,
+                1_767_225_600_010,
+            ),
+        )
     })?;
-    assert!(matches!(err_lock, Err(ErrorPemulihan::Terkunci(_))));
+    assert!(matches!(
+        err_lock,
+        Err(ata_core::otorisasi::ErrorOtorisasi::AkunTerkunci { .. })
+    ));
 
-    // Setelah masa kunci lewat, kode benar berhasil mengganti PIN.
-    let t_ok = ata_core::otorisasi::terbitkan_tiket_pemulihan()?;
+    // Setelah masa kunci lewat, kode benar berhasil menerbitkan tiket & mengganti PIN.
+    let t_ok = mesin.dengan_db(|db| {
+        Ok(
+            ata_core::otorisasi::terbitkan_tiket_pemulihan_terverifikasi(
+                db,
+                &kode,
+                1_767_225_600_000 + 20 * 60 * 1000,
+            ),
+        )
+    })??;
     let msg = mesin.dengan_db(|db| {
         Ok(reset_pin_dengan_kode_pemulihan(
             db,

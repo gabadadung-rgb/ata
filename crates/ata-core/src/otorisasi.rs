@@ -34,8 +34,48 @@ pub struct CadanganPublik;
 #[derive(Debug)]
 pub struct PemulihanKode;
 
-/// Menerbitkan tiket sekali pakai untuk membuat cadangan terenkripsi dengan kunci publik pemulihan.
-pub fn terbitkan_tiket_cadangan_publik() -> Result<TiketAksi<CadanganPublik>, ErrorOtorisasi> {
+/// Menerbitkan tiket sekali pakai untuk membuat file cadangan terenkripsi.
+/// Hanya **Owner** yang sedang login dengan PIN terverifikasi di `ata-core` yang diizinkan.
+pub fn terbitkan_tiket_cadangan_owner(
+    db: &mut Database,
+    pengguna_aktif: Option<&PenggunaAktif>,
+    pin: &str,
+    jam: &dyn SumberJam,
+) -> Result<TiketAksi<CadanganPublik>, ErrorOtorisasi> {
+    let tiket_owner = terbitkan_tiket_tambah_barang(db, pengguna_aktif, pin, jam)?;
+    Ok(TiketAksi::buat_internal(
+        tiket_owner.user_id,
+        tiket_owner.role,
+        tiket_owner.tenant_id,
+        tiket_owner.device_id,
+        tiket_owner.diterbitkan_pada_ms,
+        tiket_owner.berlaku_sampai_ms,
+    ))
+}
+
+/// Menerbitkan tiket sekali pakai untuk memulihkan cadangan ke HP baru.
+/// Ditolak bila database tidak kosong (pengguna, produk, atau transaksi sudah ada).
+pub fn terbitkan_tiket_pemulihan_db_kosong(
+    db: &Database,
+) -> Result<TiketAksi<PemulihanKode>, ErrorOtorisasi> {
+    let jml_user: i64 = db
+        .conn()
+        .query_row("SELECT COUNT(*) FROM app_user", [], |r| r.get(0))
+        .map_err(|e| ErrorOtorisasi::Database(e.to_string()))?;
+    let jml_produk: i64 = db
+        .conn()
+        .query_row("SELECT COUNT(*) FROM product", [], |r| r.get(0))
+        .map_err(|e| ErrorOtorisasi::Database(e.to_string()))?;
+    let jml_sale: i64 = db
+        .conn()
+        .query_row("SELECT COUNT(*) FROM sale", [], |r| r.get(0))
+        .map_err(|e| ErrorOtorisasi::Database(e.to_string()))?;
+    if jml_user > 0 || jml_produk > 0 || jml_sale > 0 {
+        return Err(ErrorOtorisasi::PeranDitolak {
+            diperlukan: Peran::Owner,
+            aktual: Peran::Cashier,
+        });
+    }
     Ok(TiketAksi::buat_internal(
         [0u8; PANJANG_ID],
         Peran::Owner,
@@ -46,15 +86,61 @@ pub fn terbitkan_tiket_cadangan_publik() -> Result<TiketAksi<CadanganPublik>, Er
     ))
 }
 
-/// Menerbitkan tiket sekali pakai untuk alur Kode Pemulihan (pulih DB kosong / reset PIN).
-pub fn terbitkan_tiket_pemulihan() -> Result<TiketAksi<PemulihanKode>, ErrorOtorisasi> {
+/// Menerbitkan tiket sekali pakai untuk alur Lupa PIN hanya **sesudah** Kode Pemulihan
+/// terbukti cocok terhadap hash Argon2id pada `recovery_key_state` dan tidak terkunci.
+pub fn terbitkan_tiket_pemulihan_terverifikasi(
+    db: &mut Database,
+    kode_pemulihan: &str,
+    sekarang_ms: i64,
+) -> Result<TiketAksi<PemulihanKode>, ErrorOtorisasi> {
+    let state: Option<(String, i64, i64)> = db
+        .conn()
+        .query_row(
+            "SELECT recovery_code_hash, failed_tries, locked_until_ms
+             FROM recovery_key_state WHERE one = 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(|e| ErrorOtorisasi::Database(e.to_string()))?;
+    let Some((hash_tersimpan, failed_tries, locked_until_ms)) = state else {
+        return Err(ErrorOtorisasi::AkunTidakDitemukan);
+    };
+    if locked_until_ms > sekarang_ms {
+        return Err(ErrorOtorisasi::AkunTerkunci {
+            terkunci_sampai_ms: locked_until_ms,
+        });
+    }
+    let cocok =
+        crate::kode_pemulihan::verifikasi_kode_pemulihan_internal(kode_pemulihan, &hash_tersimpan);
+    if !cocok {
+        let gagal_baru = failed_tries.saturating_add(1);
+        let kunci_sampai = if gagal_baru >= crate::kode_pemulihan::MAKS_PERCOBAAN_PEMULIHAN {
+            sekarang_ms.saturating_add(crate::kode_pemulihan::DURASI_KUNCI_PEMULIHAN_MS)
+        } else {
+            0
+        };
+        let _ = db.conn().execute(
+            "UPDATE recovery_key_state SET failed_tries = ?1, locked_until_ms = ?2 WHERE one = 1",
+            rusqlite::params![gagal_baru, kunci_sampai],
+        );
+        if kunci_sampai > 0 {
+            return Err(ErrorOtorisasi::AkunTerkunci {
+                terkunci_sampai_ms: kunci_sampai,
+            });
+        }
+        return Err(ErrorOtorisasi::PinSalah {
+            sisa_percobaan: crate::kode_pemulihan::MAKS_PERCOBAAN_PEMULIHAN
+                .saturating_sub(gagal_baru),
+        });
+    }
     Ok(TiketAksi::buat_internal(
         [0u8; PANJANG_ID],
         Peran::Owner,
         [0u8; PANJANG_ID],
         [0u8; PANJANG_ID],
-        0,
-        i64::MAX,
+        sekarang_ms,
+        sekarang_ms.saturating_add(UMUR_TIKET_TAMBAH_BARANG_MS),
     ))
 }
 

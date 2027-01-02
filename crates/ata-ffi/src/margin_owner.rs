@@ -222,4 +222,45 @@ impl FfiMesinKasir {
             .dengan_db(|db| Ok(status_kunci_margin_owner(db).map_err(peta_err_margin)))
             .map_err(peta_error)?
     }
+
+    /// Membuka salinan kunci margin owner memakai Kode Pemulihan lalu membungkus ulang
+    /// dengan Keystore KEK baru dan PIN baru (untuk lupa PIN atau HP baru).
+    pub fn pulihkan_kunci_margin_dengan_kode_ffi(
+        &self,
+        kode_pemulihan: String,
+        kek_keystore_baru: Vec<u8>,
+        pin_baru: String,
+    ) -> Result<(), FfiUiError> {
+        let sekarang_ms = self
+            .mesin
+            .jam()
+            .sekarang_ms()
+            .map_err(|e| err_ffi(FfiUiErrorCode::DbError, e.to_string()))?;
+        let tiket = self
+            .mesin
+            .dengan_db(|db| {
+                Ok(
+                    ata_core::otorisasi::terbitkan_tiket_pemulihan_terverifikasi(
+                        db,
+                        &kode_pemulihan,
+                        sekarang_ms,
+                    )
+                    .map_err(|e| peta_error(peta_error_buat_barang(ErrorBuatBarang::Otorisasi(e)))),
+                )
+            })
+            .map_err(peta_error)??;
+        self.mesin
+            .dengan_db(|db| {
+                Ok(ata_core::margin_owner::pulihkan_kunci_margin_dengan_kode(
+                    db,
+                    tiket,
+                    &kode_pemulihan,
+                    &kek_keystore_baru,
+                    &pin_baru,
+                    sekarang_ms,
+                )
+                .map_err(peta_err_margin))
+            })
+            .map_err(peta_error)?
+    }
 }

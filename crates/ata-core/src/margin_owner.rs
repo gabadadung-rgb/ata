@@ -192,22 +192,80 @@ pub fn siapkan_kunci_margin_owner(
     let wrap_key = turunkan_kunci_bungkus(kek, pin_owner, &salt_pin)?;
     let wrapped = enkripsi_aes_gcm(&wrap_key, &nonce, AAD_WRAP_KEY, &*seed)?;
 
+    let rec_pk: Option<Vec<u8>> = db
+        .conn()
+        .query_row(
+            "SELECT recovery_pubkey_x25519 FROM recovery_key_state WHERE one = 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| ErrorMarginOwner::Database(e.to_string()))?;
+    let (rec_eph_pub, rec_nonce, rec_ct) = if let Some(pk_v) = rec_pk {
+        let pk_r: [u8; 32] = pk_v.try_into().map_err(|_| {
+            ErrorMarginOwner::Kripto("kunci publik pemulihan tidak valid".to_owned())
+        })?;
+        let (ep, rn, ct) = bungkus_seed_ke_pemulihan(&pk_r, &*seed)?;
+        (Some(ep.to_vec()), Some(rn.to_vec()), Some(ct))
+    } else {
+        (None, None, None)
+    };
+
     db.conn()
         .execute(
             "INSERT INTO owner_margin_key_state (
                 one, owner_pubkey_x25519, wrapped_privkey_keystore_and_pin,
-                salt_pin, nonce, created_at_ms, updated_at_ms
-             ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?5)",
+                salt_pin, nonce, created_at_ms, updated_at_ms,
+                recovery_eph_pub, recovery_wrap_nonce, recovery_wrapped_privkey
+             ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, ?8)",
             params![
                 &pub_bytes[..],
                 wrapped,
                 &salt_pin[..],
                 &nonce[..],
-                sekarang_ms
+                sekarang_ms,
+                rec_eph_pub,
+                rec_nonce,
+                rec_ct,
             ],
         )
         .map_err(|e| ErrorMarginOwner::Database(e.to_string()))?;
     Ok(pub_bytes)
+}
+
+const AAD_RECOVERY_MARGIN_WRAP: &[u8] = b"ata-owner-margin-recovery-v1";
+
+type AmplopPemulihanMargin = ([u8; 32], [u8; 12], Vec<u8>);
+
+fn bungkus_seed_ke_pemulihan(
+    pk_recovery: &[u8; 32],
+    seed_priv: &[u8],
+) -> Result<AmplopPemulihanMargin, ErrorMarginOwner> {
+    let rng = SystemRandom::new();
+    let eph = EphemeralPrivateKey::generate(&X25519, &rng).map_err(|_| {
+        ErrorMarginOwner::Kripto("gagal buat ephemeral pemulihan margin".to_owned())
+    })?;
+    let eph_pub: [u8; 32] = eph
+        .compute_public_key()
+        .map_err(|_| ErrorMarginOwner::Kripto("gagal hitung eph_pub pemulihan margin".to_owned()))?
+        .as_ref()
+        .try_into()
+        .map_err(|_| ErrorMarginOwner::Kripto("panjang eph_pub pemulihan salah".to_owned()))?;
+    let peer = UnparsedPublicKey::new(&X25519, pk_recovery);
+    let shared = agree_ephemeral(
+        eph,
+        peer,
+        ErrorMarginOwner::Kripto("ecdh pemulihan margin gagal".to_owned()),
+        |s| {
+            Ok(Zeroizing::new(blake3::derive_key(
+                "ata-owner-margin-recovery-v1",
+                s,
+            )))
+        },
+    )?;
+    let nonce = acak_bytes::<12>()?;
+    let ct = enkripsi_aes_gcm(&shared, &nonce, AAD_RECOVERY_MARGIN_WRAP, seed_priv)?;
+    Ok((eph_pub, nonce, ct))
 }
 
 /// Membungkus ulang kunci privat margin owner secara atomik saat PIN owner diganti.
@@ -467,4 +525,129 @@ pub fn status_kunci_margin_owner(db: &Database) -> Result<bool, ErrorMarginOwner
         .optional()
         .map_err(|e| ErrorMarginOwner::Database(e.to_string()))?;
     Ok(ada.is_some())
+}
+
+/// Menyalin kunci privat margin owner ke slot terenkripsi kunci publik pemulihan.
+pub fn salin_kunci_margin_untuk_pemulihan(
+    db: &mut Database,
+    tiket_owner: TiketAksi<TambahBarang>,
+    kek_keystore: &[u8],
+    pin_owner: &str,
+) -> Result<(), ErrorMarginOwner> {
+    let _ = tiket_owner;
+    let kek = validasi_kek(kek_keystore)?;
+    let rec_pk: Option<Vec<u8>> = db
+        .conn()
+        .query_row(
+            "SELECT recovery_pubkey_x25519 FROM recovery_key_state WHERE one = 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| ErrorMarginOwner::Database(e.to_string()))?;
+    let pk_r: [u8; 32] = rec_pk
+        .ok_or_else(|| ErrorMarginOwner::Kripto("Kode Pemulihan belum diterbitkan.".to_owned()))?
+        .try_into()
+        .map_err(|_| ErrorMarginOwner::Kripto("kunci publik pemulihan tidak valid".to_owned()))?;
+
+    type BarisWrap = (Vec<u8>, Vec<u8>, Vec<u8>);
+    let baris: Option<BarisWrap> = db
+        .conn()
+        .query_row(
+            "SELECT wrapped_privkey_keystore_and_pin, salt_pin, nonce
+             FROM owner_margin_key_state WHERE one = 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(|e| ErrorMarginOwner::Database(e.to_string()))?;
+    let (wrapped, salt_v, nonce_v) = baris.ok_or(ErrorMarginOwner::BelumDisiapkan)?;
+    let salt: [u8; 16] = salt_v
+        .try_into()
+        .map_err(|_| ErrorMarginOwner::PinSalahAtauKunciRusak)?;
+    let nonce: [u8; 12] = nonce_v
+        .try_into()
+        .map_err(|_| ErrorMarginOwner::PinSalahAtauKunciRusak)?;
+
+    let wrap_key = turunkan_kunci_bungkus(kek, pin_owner, &salt)?;
+    let seed_priv = dekripsi_aes_gcm(&wrap_key, &nonce, AAD_WRAP_KEY, &wrapped)?;
+    let (rec_eph, rec_nonce, rec_ct) = bungkus_seed_ke_pemulihan(&pk_r, &seed_priv)?;
+
+    db.conn()
+        .execute(
+            "UPDATE owner_margin_key_state
+             SET recovery_eph_pub = ?1, recovery_wrap_nonce = ?2, recovery_wrapped_privkey = ?3
+             WHERE one = 1",
+            params![&rec_eph[..], &rec_nonce[..], rec_ct],
+        )
+        .map_err(|e| ErrorMarginOwner::Database(e.to_string()))?;
+    Ok(())
+}
+
+/// Membuka salinan kunci margin owner dengan **Kode Pemulihan** lalu membungkus ulang
+/// secara atomik memakai `kek_keystore_baru` + `pin_baru` (untuk lupa PIN maupun HP baru).
+pub fn pulihkan_kunci_margin_dengan_kode(
+    db: &mut Database,
+    tiket_pemulihan: TiketAksi<crate::otorisasi::PemulihanKode>,
+    kode_pemulihan: &str,
+    kek_keystore_baru: &[u8],
+    pin_baru: &str,
+    sekarang_ms: i64,
+) -> Result<(), ErrorMarginOwner> {
+    let _ = tiket_pemulihan;
+    let kek = validasi_kek(kek_keystore_baru)?;
+    let entropi = crate::kode_pemulihan::urai_dan_cek_kode_pemulihan(kode_pemulihan)
+        .map_err(|e| ErrorMarginOwner::Kripto(e.to_string()))?;
+    let (sk_rec, _pk_rec) = crate::kode_pemulihan::turunkan_sk_dan_pk_x25519(&entropi)
+        .map_err(|e| ErrorMarginOwner::Kripto(e.to_string()))?;
+
+    type BarisRec = (Option<Vec<u8>>, Option<Vec<u8>>, Option<Vec<u8>>);
+    let baris: Option<BarisRec> = db
+        .conn()
+        .query_row(
+            "SELECT recovery_eph_pub, recovery_wrap_nonce, recovery_wrapped_privkey
+             FROM owner_margin_key_state WHERE one = 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(|e| ErrorMarginOwner::Database(e.to_string()))?;
+    let Some((Some(eph_v), Some(rn_v), Some(ct))) = baris else {
+        return Err(ErrorMarginOwner::BelumDisiapkan);
+    };
+    let eph_pub: [u8; 32] = eph_v
+        .try_into()
+        .map_err(|_| ErrorMarginOwner::AmplopRusak)?;
+    let rec_nonce: [u8; 12] = rn_v.try_into().map_err(|_| ErrorMarginOwner::AmplopRusak)?;
+
+    let priv_rec = PrivateKey::from_private_key(&X25519, &sk_rec[..])
+        .map_err(|_| ErrorMarginOwner::Kripto("kunci pemulihan X25519 rusak".to_owned()))?;
+    let peer = UnparsedPublicKey::new(&X25519, &eph_pub);
+    let shared = aws_lc_rs::agreement::agree(
+        &priv_rec,
+        peer,
+        ErrorMarginOwner::Kripto("ecdh buka pemulihan margin gagal".to_owned()),
+        |s| {
+            Ok(Zeroizing::new(blake3::derive_key(
+                "ata-owner-margin-recovery-v1",
+                s,
+            )))
+        },
+    )?;
+    let seed_priv = dekripsi_aes_gcm(&shared, &rec_nonce, AAD_RECOVERY_MARGIN_WRAP, &ct)?;
+
+    let salt_baru = acak_bytes::<16>()?;
+    let nonce_baru = acak_bytes::<12>()?;
+    let wrap_baru = turunkan_kunci_bungkus(kek, pin_baru, &salt_baru)?;
+    let wrapped_baru = enkripsi_aes_gcm(&wrap_baru, &nonce_baru, AAD_WRAP_KEY, &seed_priv)?;
+
+    db.conn()
+        .execute(
+            "UPDATE owner_margin_key_state
+             SET wrapped_privkey_keystore_and_pin = ?1, salt_pin = ?2, nonce = ?3, updated_at_ms = ?4
+             WHERE one = 1",
+            params![wrapped_baru, &salt_baru[..], &nonce_baru[..], sekarang_ms],
+        )
+        .map_err(|e| ErrorMarginOwner::Database(e.to_string()))?;
+    Ok(())
 }

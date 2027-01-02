@@ -192,25 +192,26 @@ class PengelolaFiturInventory(
         }
     }
 
-    fun buatCadangan() {
-        val m = mesinProvider() ?: return
-        try {
-            val blob = m.buatCadanganTerenkripsiFfi(null)
+    fun buatCadangan(pinOwner: String): ByteArray? {
+        val m = mesinProvider() ?: return null
+        return try {
+            val blob = m.buatCadanganTerenkripsiFfi(pinOwner, null)
             _state.value = _state.value.copy(
-                hasilCadanganRingkas = "Cadangan ATABKP01 siap (${blob.size} byte).",
+                hasilCadanganRingkas = "Cadangan ATABKP02 siap (${blob.size} byte).",
                 pengingatCadangan = null,
                 pesanErrorFitur = null,
-                pesanSuksesFitur = "Cadangan terenkripsi ATABKP01 berhasil dibuat.",
+                pesanSuksesFitur = "Cadangan penuh ATABKP02 berhasil dibuat.",
             )
+            blob
         } catch (err: FfiUiException) {
             _state.value = _state.value.copy(pesanErrorFitur = TeksPesanAwam.untukError(err))
+            null
         }
     }
 
-    fun pulihkanCadangan(base64: String, kode: String) {
+    fun pulihkanCadanganBytes(raw: ByteArray, kode: String) {
         val m = mesinProvider() ?: return
         try {
-            val raw = Base64.decode(base64.trim(), Base64.DEFAULT)
             val pesan = m.pulihkanCadanganFfi(raw, kode)
             _state.value = _state.value.copy(
                 pesanErrorFitur = null,
@@ -219,6 +220,15 @@ class PengelolaFiturInventory(
         } catch (err: Exception) {
             val pesan = if (err is FfiUiException) TeksPesanAwam.untukError(err) else "Format cadangan tidak valid."
             _state.value = _state.value.copy(pesanErrorFitur = pesan)
+        }
+    }
+
+    fun pulihkanCadangan(base64: String, kode: String) {
+        try {
+            val raw = Base64.decode(base64.trim(), Base64.DEFAULT)
+            pulihkanCadanganBytes(raw, kode)
+        } catch (_: Exception) {
+            _state.value = _state.value.copy(pesanErrorFitur = "Format cadangan tidak valid.")
         }
     }
 

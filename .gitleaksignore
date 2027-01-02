@@ -1,4 +1,2 @@
 # Nama key JSON di CHECK, bukan rahasia.
 e3a8435fd3cb0496ced8baaae3cefd8295f4006d:server/migrations/0014_kunci_enkripsi_dan_antibocor.sql:generic-api-key:43
-# Nama alias Keystore Android lokal, bukan rahasia (sudah dipindah ke konstanta).
-87f4c8b7324ff0e9bc7356254874b08357eb9a2a:android/app/src/main/java/id/ata/kasir/PengelolaFiturInventory.kt:generic-api-key:305

@@ -120,18 +120,30 @@ impl FfiMesinKasir {
             .map_err(peta_error)?
     }
 
-    /// Membuat file cadangan terenkripsi tanpa perlu mengetik kode/sandi.
+    /// Membuat file cadangan penuh terenkripsi (`ATABKP02`).
+    /// Hanya Owner yang login dengan PIN terverifikasi di `ata-core` yang diizinkan.
     pub fn buat_cadangan_terenkripsi_ffi(
         &self,
+        pin_owner: String,
         wrapped_owner_margin_key: Option<Vec<u8>>,
     ) -> Result<Vec<u8>, FfiUiError> {
-        let sekarang_ms = self
-            .mesin
-            .jam()
+        let jam = self.mesin.jam();
+        let pengguna = self.mesin.pengguna_login().map_err(peta_error)?;
+        let sekarang_ms = jam
             .sekarang_ms()
             .map_err(|e| err_ffi(FfiUiErrorCode::DbError, e.to_string()))?;
-        let tiket = ata_core::otorisasi::terbitkan_tiket_cadangan_publik()
-            .map_err(|e| peta_error(peta_error_buat_barang(ErrorBuatBarang::Otorisasi(e))))?;
+        let tiket = self
+            .mesin
+            .dengan_db(|db| {
+                Ok(ata_core::otorisasi::terbitkan_tiket_cadangan_owner(
+                    db,
+                    pengguna.as_ref(),
+                    &pin_owner,
+                    jam.as_ref(),
+                )
+                .map_err(|e| peta_error(peta_error_buat_barang(ErrorBuatBarang::Otorisasi(e)))))
+            })
+            .map_err(peta_error)??;
         self.mesin
             .dengan_db(|db| {
                 Ok(
@@ -142,7 +154,7 @@ impl FfiMesinKasir {
             .map_err(peta_error)?
     }
 
-    /// Memulihkan file cadangan terenkripsi ke DB kosong dengan Kode Pemulihan.
+    /// Memulihkan file cadangan penuh `ATABKP02` ke DB kosong dengan Kode Pemulihan.
     pub fn pulihkan_cadangan_ffi(
         &self,
         berkas: Vec<u8>,
@@ -153,8 +165,13 @@ impl FfiMesinKasir {
             .jam()
             .sekarang_ms()
             .map_err(|e| err_ffi(FfiUiErrorCode::DbError, e.to_string()))?;
-        let tiket = ata_core::otorisasi::terbitkan_tiket_pemulihan()
-            .map_err(|e| peta_error(peta_error_buat_barang(ErrorBuatBarang::Otorisasi(e))))?;
+        let tiket = self
+            .mesin
+            .dengan_db(|db| {
+                Ok(ata_core::otorisasi::terbitkan_tiket_pemulihan_db_kosong(db)
+                    .map_err(|e| peta_error(peta_error_buat_barang(ErrorBuatBarang::Otorisasi(e)))))
+            })
+            .map_err(peta_error)??;
         let (_muatan, pesan) =
             self.mesin
                 .dengan_db(|db| {
@@ -171,7 +188,7 @@ impl FfiMesinKasir {
         Ok(pesan)
     }
 
-    /// Reset PIN owner dengan Kode Pemulihan (dibatasi 5 kali salah + tercatat di audit log).
+    /// Reset PIN owner dengan Kode Pemulihan (tiket hanya terbit sesudah kode terverifikasi).
     pub fn reset_pin_pemulihan_ffi(
         &self,
         owner_user_id: Vec<u8>,
@@ -189,8 +206,19 @@ impl FfiMesinKasir {
             .jam()
             .sekarang_ms()
             .map_err(|e| err_ffi(FfiUiErrorCode::DbError, e.to_string()))?;
-        let tiket = ata_core::otorisasi::terbitkan_tiket_pemulihan()
-            .map_err(|e| peta_error(peta_error_buat_barang(ErrorBuatBarang::Otorisasi(e))))?;
+        let tiket = self
+            .mesin
+            .dengan_db(|db| {
+                Ok(
+                    ata_core::otorisasi::terbitkan_tiket_pemulihan_terverifikasi(
+                        db,
+                        &kode_pemulihan,
+                        sekarang_ms,
+                    )
+                    .map_err(|e| peta_error(peta_error_buat_barang(ErrorBuatBarang::Otorisasi(e)))),
+                )
+            })
+            .map_err(peta_error)??;
         self.mesin
             .dengan_db(|db| {
                 Ok(reset_pin_dengan_kode_pemulihan(

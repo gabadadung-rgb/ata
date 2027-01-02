@@ -41,9 +41,15 @@ mengirim angka `margin` secara otomatis membocorkan `harga_beli`. Oleh karena it
      PIN lama lalu langsung membungkus ulang dengan salt, nonce, dan kunci turunan PIN baru dalam
      satu transaksi database (`BEGIN IMMEDIATE ... COMMIT`).
    - Jika PIN lama salah, transaksi dibatalkan tanpa mengubah database.
-5. **Integrasi cadangan (`ADR-0053`):**
-   - Slot `wrapped_owner_margin_key` pada file cadangan terenkripsi `ATABKP01` menyimpan kunci
-     privat yang sudah terbungkus (bukan kunci polos).
+5. **Salinan pemulihan kunci margin & integrasi cadangan (`ADR-0053`):**
+   - Tabel `owner_margin_key_state` (migrasi `0021`) menyimpan salinan kunci privat yang dienkripsi
+     ke kunci publik pemulihan (`recovery_eph_pub`, `recovery_wrap_nonce`, `recovery_wrapped_privkey`)
+     memakai **X25519 + `blake3::derive_key("ata-owner-margin-recovery-v1", ...)` + `AES-256-GCM`**.
+   - Saat **lupa PIN** atau **pulih di HP baru (Keystore KEK baru)**, `pulihkan_kunci_margin_dengan_kode`
+     membuka salinan tersebut dengan Kode Pemulihan lalu membungkus ulang secara atomik memakai
+     **Keystore KEK baru + PIN baru** sehingga data margin tetap terbaca.
+   - Seluruh tabel `owner_margin_key_state` dan `harga_beli_amplop_owner` ikut tercakup dalam
+     cadangan penuh `ATABKP02`.
 
 ## Risiko Tersisa (Jujur)
 

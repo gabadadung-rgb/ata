@@ -28,25 +28,32 @@ Dari entropi 16 byte Kode Pemulihan:
 - **Membuat cadangan tanpa mengetik:** memakai *ephemeral* X25519 + `blake3::derive_key("ata-backup-dek-v1", shared || eph_pub || pk_rec)` + **AES-256-GCM** (`aws-lc-rs`).
 - **Membuka cadangan:** pengguna wajib memasukkan Kode Pemulihan → Rust memvalidasi checksum → menurunkan `sk_rec` → menghitung *shared secret* → mendekripsi AEAD. Bila file diubah atau kode salah, AEAD gagal dan data lokal **tidak disentuh**.
 
-### 3. Format File Cadangan (`ATABKP01`)
+### 3. Format File Cadangan Penuh (`ATABKP02`)
 Header berversi terikat AAD (semua byte header masuk AAD AES-256-GCM):
-- `magic`: `b"ATABKP01"` (8 byte)
-- `version`: `u32` little-endian (`1`)
+- `magic`: `b"ATABKP02"` (8 byte)
+- `version`: `u32` little-endian (`2`)
 - `eph_pub`: 32 byte kunci publik ephemeral X25519
 - `nonce`: 12 byte nonce acak AES-256-GCM (`aws_lc_rs::rand::fill`)
-- `ciphertext_and_tag`: muatan terenkripsi (katalog, satuan, stok, riwayat harga, dan slot kunci margin owner untuk PR 5) + tag 16 byte GCM.
+- `ciphertext_and_tag`: muatan terenkripsi berisi **seluruh tabel resmi toko** (`TABEL_CADANGAN_RESMI`: barang, satuan, stok & buku stok, riwayat harga, amplop harga beli, akun karyawan & hash PIN, izin & log izin, antrean periksa, shift, transaksi, catatan audit, dan salinan kunci margin owner terbungkus) + tag 16 byte GCM.
+- Hanya tabel internal (`sqlite_sequence`) dan staging sementara (`sync_staging_*`) yang dikecualikan. Tes otomatis memeriksa `sqlite_master` agar setiap tabel baru yang lupa dimasukkan langsung membuat tes **merah**.
 
-### 4. Lupa PIN & Pembatasan Percobaan
-- Verifikasi Kode Pemulihan memakai **Argon2id** terhadap `recovery_code_hash` di tabel `recovery_key_state`.
+### 4. Lupa PIN, Pemulihan & Penguatan Tiket
+- **Membuat cadangan** wajib memakai `terbitkan_tiket_cadangan_owner` (hanya Owner yang login dengan PIN terverifikasi di `ata-core`; kasir/non-owner ditolak).
+- **Memulihkan cadangan** wajib memakai `terbitkan_tiket_pemulihan_db_kosong` (tiket hanya terbit bila `app_user`, `product`, dan `sale` terbukti kosong).
+- **Reset PIN & pemulihan kunci margin** wajib memakai `terbitkan_tiket_pemulihan_terverifikasi` (tiket hanya terbit **sesudah** Kode Pemulihan cocok terhadap hash Argon2id pada `recovery_key_state` dan tidak terkunci).
 - Percobaan gagal dibatasi (maks. **5 kali**, lalu terkunci sementara) dan dicatat di `recovery_audit_log` (*append-only*, rantai hash `blake3`).
-- Setelah Kode Pemulihan dipakai (lupa PIN atau pulih), aplikasi meminta pemilik menerbitkan **kode baru** dan membuat **cadangan baru**, serta menegaskan bahwa **file cadangan lama masih dapat dibuka dengan kode lama**.
-- Owner yang masih bisa masuk boleh menerbitkan kode baru kapan saja.
+- Setelah Kode Pemulihan dipakai, aplikasi meminta pemilik menerbitkan **kode baru** dan membuat **cadangan baru**, serta menegaskan bahwa **file cadangan lama masih dapat dibuka dengan kode lama**.
 - Jika **PIN dan Kode Pemulihan sama-sama hilang**, data **tidak dapat dipulihkan** (jujur tanpa pintu belakang).
 
-### 5. Pengingat Cadangan
+### 5. Identitas Perangkat Saat Pulih di HP Baru
+Agar nomor urut perintah (`next_seq`) tidak pernah bentrok dengan HP lama yang mungkin masih mengirim data:
+- Saat memulihkan ke DB kosong (`pulihkan_snapshot_semua_tabel_tx` dengan `ganti_identitas_perangkat = true`), **`device_id` diganti dengan UUID v7 baru**, `device_code` diberi sufiks unik baru, **`restore_epoch` dinaikkan `1`**, **`next_seq` dimulai kembali dari `1`**, dan `durable_seq` (bila ada) di-reset ke `0`.
+
+### 6. Pengingat Cadangan & Pemilih File Android (SAF)
 - `ata-core` mencatat `last_backup_at_ms` dan mengembalikan pesan pengingat bila belum pernah mencadangkan atau sudah melewati 7 hari.
+- UI Android menggunakan **pemilih file Android (SAF `OpenDocument` / `CreateDocument`)** untuk impor/ekspor CSV dan buat/pulihkan file `.atabkp`, bukan kotak teks mentah.
 
 ## Akibat
 - Nol library kripto baru: seluruhnya memakai `aws-lc-rs`, `blake3`, `argon2`, dan `zeroize` yang sudah ada.
 - Pencurian file cadangan saja tidak cukup tanpa Kode Pemulihan.
-- Pembuatan cadangan semudah satu ketukan tanpa meminta sandi.
+- Seluruh data toko (termasuk kunci margin owner yang dienkripsi ke kunci publik pemulihan) ikut aman dipulihkan ke HP baru maupun saat lupa PIN.

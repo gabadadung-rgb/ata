@@ -144,8 +144,8 @@ class MainActivity : ComponentActivity() {
                             onResetPinPemulihan = { kode, pinBaru ->
                                 pengelola.fiturInventory.resetPinPemulihan(kode, pinBaru)
                             },
-                            onPulihkanCadangan = { b64, kode, _ ->
-                                pengelola.fiturInventory.pulihkanCadangan(b64, kode)
+                            onPulihkanCadanganBytes = { bytes, kode ->
+                                pengelola.fiturInventory.pulihkanCadanganBytes(bytes, kode)
                             },
                         )
                     }
@@ -215,9 +215,9 @@ class MainActivity : ComponentActivity() {
                                 pengelola.cariBarang("")
                             },
                             onTerbitkanKode = { pin -> pengelola.fiturInventory.terbitkanKodePemulihan(pin) },
-                            onBuatCadangan = { pengelola.fiturInventory.buatCadangan() },
-                            onPulihkanCadangan = { b64, kode, _ ->
-                                pengelola.fiturInventory.pulihkanCadangan(b64, kode)
+                            onBuatCadangan = { pin -> pengelola.fiturInventory.buatCadangan(pin) },
+                            onPulihkanCadanganBytes = { bytes, kode ->
+                                pengelola.fiturInventory.pulihkanCadanganBytes(bytes, kode)
                             },
                             onTutupDialogKode = { pengelola.fiturInventory.tutupDialogKodePemulihan() },
                             onMuatKaryawan = { pengelola.fiturInventory.muatKaryawanDanReview() },
