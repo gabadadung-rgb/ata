@@ -12,6 +12,7 @@ pub enum Screen {
     Bayar,
     TutupKasir,
     StatusSinkron,
+    Barang,
 }
 
 /// Tingkat peringatan pada `ViewState.alerts`.
@@ -157,6 +158,7 @@ pub struct CashierView {
     pub role: Peran,
     pub hanya_tutup_shift: bool,
     pub boleh_kembali_ke_jual: bool,
+    pub boleh_kelola_barang: bool,
 }
 
 /// Informasi sesi kasir yang sedang terbuka.

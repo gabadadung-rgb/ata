@@ -8,6 +8,7 @@ use super::tipe::{
 };
 use super::{KonteksDalam, VERSI_KONTRAK_UI};
 use crate::penjualan::{ErrorPenjualan, InfoKeranjang, StatusKeranjang, baca_keranjang};
+use crate::sesi::Peran;
 use crate::sinkron_naik::baca_status_sinkron_lokal;
 
 pub(super) fn susun_view_state(
@@ -25,6 +26,7 @@ pub(super) fn susun_view_state(
         role: p.role,
         hanya_tutup_shift: p.hanya_tutup_shift,
         boleh_kembali_ke_jual: !p.hanya_tutup_shift,
+        boleh_kelola_barang: p.role == Peran::Owner && !p.hanya_tutup_shift,
     });
     let session = baca_sesi_view(conn)?;
     let cart = match dalam.active_cart_id {

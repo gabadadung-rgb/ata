@@ -38,9 +38,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import id.ata.kasir.ui.barang.LayarBarang
 import id.ata.kasir.ui.bukakasir.LayarBukaKasir
 import id.ata.kasir.ui.komponen.FooterTerenkripsi
 import id.ata.kasir.ui.komponen.LogoAta
+import id.ata.kasir.ui.komponen.NavigasiBawahAta
 import id.ata.kasir.ui.masuk.LayarMasuk
 import id.ata.kasir.ui.theme.AtaBorder
 import id.ata.kasir.ui.theme.AtaInk
@@ -126,6 +128,23 @@ class MainActivity : ComponentActivity() {
                             onCobaLagi = { pengelola.bukaMode(modeLatihan = keadaan.sedangModeLatihan) },
                         )
                     }
+                    state.screen == FfiScreen.BARANG -> {
+                        LayarBarang(
+                            viewState = state,
+                            daftarBarang = keadaan.daftarBarang,
+                            dataTerenkripsi = keadaan.dataTerenkripsi,
+                            modeLatihanAktif = keadaan.sedangModeLatihan,
+                            pesanError = keadaan.pesanErrorBarang,
+                            pesanSukses = keadaan.pesanSuksesBarang,
+                            formatRupiah = { nilai -> pengelola.formatRupiahDariRust(nilai) },
+                            formatDigitRupiah = { teks -> pengelola.formatDigitModalDariRust(teks) },
+                            onSimpanBarang = { nama, hargaJual, hargaBeli, satuan, barcode, pin ->
+                                pengelola.simpanBarangBaru(nama, hargaJual, hargaBeli, satuan, barcode, pin)
+                            },
+                            onHapusPesan = { pengelola.hapusPesanBarang() },
+                            onPilihLayar = { tujuan -> pengelola.navigasiKe(tujuan) },
+                        )
+                    }
                     state.screen == FfiScreen.BUKA_KASIR || !keadaan.modalAwalDibukaTeks.isNullOrEmpty() -> {
                         LayarBukaKasir(
                             viewState = state,
@@ -138,11 +157,14 @@ class MainActivity : ComponentActivity() {
                             onBukaShift = { teks -> pengelola.bukaShift(teks) },
                             onHapusError = { pengelola.hapusPesanErrorModalAwal() },
                             onKeluar = { pengelola.keluar() },
+                            onPilihLayar = { tujuan -> pengelola.navigasiKe(tujuan) },
                         )
                     }
                     else -> {
                         LayarShiftSudahTerbuka(
                             dataTerenkripsi = keadaan.dataTerenkripsi,
+                            bolehKelolaBarang = state.cashier?.bolehKelolaBarang == true,
+                            onPilihLayar = { tujuan -> pengelola.navigasiKe(tujuan) },
                             onKeluar = { pengelola.keluar() },
                         )
                     }
@@ -155,6 +177,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun LayarShiftSudahTerbuka(
     dataTerenkripsi: Boolean,
+    bolehKelolaBarang: Boolean,
+    onPilihLayar: (FfiScreen) -> Unit,
     onKeluar: () -> Unit,
 ) {
     Column(
@@ -215,6 +239,13 @@ private fun LayarShiftSudahTerbuka(
                 }
             }
         }
-        FooterTerenkripsi(dataTerenkripsi = dataTerenkripsi)
+        Column(modifier = Modifier.fillMaxWidth()) {
+            NavigasiBawahAta(
+                layarAktif = FfiScreen.JUAL,
+                bolehKelolaBarang = bolehKelolaBarang,
+                onPilihLayar = onPilihLayar,
+            )
+            FooterTerenkripsi(dataTerenkripsi = dataTerenkripsi)
+        }
     }
 }

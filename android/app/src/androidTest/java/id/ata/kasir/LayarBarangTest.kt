@@ -1,0 +1,129 @@
+package id.ata.kasir
+
+import android.content.pm.ActivityInfo
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.RuleChain
+import org.junit.rules.TestRule
+import org.junit.runner.RunWith
+
+/**
+ * Tes instrumentasi emulator Android untuk layar Barang (`PR Barang`)
+ * termasuk simpan barang dengan `harga_beli` write-only dan screenshot potrait + lanskap.
+ */
+@RunWith(AndroidJUnit4::class)
+class LayarBarangTest {
+    private val composeRule = createAndroidComposeRule<MainActivity>()
+
+    @get:Rule
+    val ruleChain: TestRule = RuleChain
+        .outerRule(PembersihDataUji.rule())
+        .around(composeRule)
+
+    @Test
+    fun owner_kelola_barang_potrait_dan_lanskap() {
+        val pinOwner = "482913"
+
+        // Mulai selalu dari DB bersih: daftar akun Owner lokal (khusus debug).
+        wajibTampilTag("btn_buka_daftar").performClick()
+        composeRule.onNodeWithTag("input_reg_store").performTextInput("Toko Uji Barang")
+        composeRule.onNodeWithTag("input_reg_name").performTextInput("Pemilik Uji")
+        composeRule.onNodeWithTag("input_reg_email").performTextInput("pemilik@uji.test")
+        composeRule.onNodeWithTag("input_reg_pin").performTextInput(pinOwner)
+        composeRule.onNodeWithTag("btn_daftar_dan_masuk").performScrollTo().performClick()
+        wajibTampilTeks("Rp 100.000").performClick()
+        composeRule.onNodeWithTag("btn_buka_shift").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        try {
+            composeRule.onNodeWithTag("kartu_shift_berhasil").performScrollTo().assertIsDisplayed()
+        } catch (e: AssertionError) {
+            val errNodes = composeRule.onAllNodes(
+                androidx.compose.ui.test.hasTestTag("pesan_error_modal"),
+            ).fetchSemanticsNodes()
+            val detail = errNodes.joinToString { it.config.toString() }
+            throw AssertionError("Node testTag='kartu_shift_berhasil' tidak tampil (pesan_error_modal=$detail): ${e.message}", e)
+        }
+
+        // Navigasi langsung dari layar Buka Kasir (pasca buka shift) ke tab Barang tanpa keluar/masuk ulang.
+        wajibTampilTag("nav_tab_barang").performClick()
+        wajibTampilTag("layar_barang")
+
+        // Tambah barang beserta harga beli write-only dan verifikasi tidak pernah tampil balik.
+        composeRule.onNodeWithTag("btn_tambah_barang").performClick()
+        wajibTampilTag("sheet_tambah_barang")
+        composeRule.onNodeWithTag("input_nama_barang").performTextInput("Gula Pasir Uji")
+        composeRule.onNodeWithTag("input_harga_jual").performTextInput("18000")
+        composeRule.onNodeWithTag("input_modal_barang_wo").performTextInput("14789")
+        composeRule.onNodeWithTag("input_pin_simpan_barang").performScrollTo().performTextInput(pinOwner)
+        simpanScreenshot("06_barang_tambah_potrait.png")
+
+        composeRule.onNodeWithTag("btn_simpan_barang").performScrollTo().performClick()
+        wajibTampilTeks("Gula Pasir Uji")
+        val bocor = composeRule.onAllNodes(
+            androidx.compose.ui.test.hasText("14.789", substring = true),
+        ).fetchSemanticsNodes()
+        assertTrue("Nominal harga beli polos tidak boleh muncul di layar", bocor.isEmpty())
+        simpanScreenshot("05_barang_potrait.png")
+
+        // Putar ke lanskap dan ambil screenshot.
+        composeRule.activityRule.scenario.onActivity { activity ->
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        }
+        composeRule.waitForIdle()
+        Thread.sleep(600L)
+        wajibTampilTag("layar_barang")
+        simpanScreenshot("07_barang_lanskap.png")
+
+        // Kembalikan ke potrait.
+        composeRule.activityRule.scenario.onActivity { activity ->
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+    }
+
+    private fun wajibTampilTag(tag: String) =
+        try {
+            composeRule.onNodeWithTag(tag).assertIsDisplayed()
+        } catch (e: AssertionError) {
+            throw AssertionError("Node testTag='$tag' tidak tampil: ${e.message}", e)
+        }
+
+    private fun wajibTampilTeks(teks: String) =
+        try {
+            composeRule.onNodeWithText(teks).assertIsDisplayed()
+        } catch (e: AssertionError) {
+            throw AssertionError("Node text='$teks' tidak tampil: ${e.message}", e)
+        }
+
+    private fun simpanScreenshot(namaBerkas: String) {
+        composeRule.waitForIdle()
+        Thread.sleep(250L)
+        val instr = InstrumentationRegistry.getInstrumentation()
+        val argDir = InstrumentationRegistry.getArguments()
+            .getString("additionalTestOutputDir")
+            ?.takeIf { it.isNotBlank() }
+            ?: throw AssertionError(
+                "Argumen additionalTestOutputDir tidak tersedia; jalankan tes melalui Gradle connectedDebugAndroidTest.",
+            )
+        val dir = File(argDir)
+        if (!dir.exists() && !dir.mkdirs()) {
+            throw AssertionError("Gagal membuat folder additionalTestOutputDir: $argDir")
+        }
+        val bitmap = instr.uiAutomation.takeScreenshot()
+            ?: throw AssertionError("Gagal mengambil screenshot: $namaBerkas")
+        val target = File(dir, namaBerkas)
+        target.outputStream().use { out ->
+            bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+        }
+    }
+}

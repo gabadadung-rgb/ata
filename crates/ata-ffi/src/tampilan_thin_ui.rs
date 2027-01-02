@@ -51,6 +51,7 @@ const fn dari_ffi_screen(screen: FfiScreen) -> Screen {
         FfiScreen::Bayar => Screen::Bayar,
         FfiScreen::TutupKasir => Screen::TutupKasir,
         FfiScreen::StatusSinkron => Screen::StatusSinkron,
+        FfiScreen::Barang => Screen::Barang,
     }
 }
 
@@ -430,5 +431,30 @@ impl FfiMesinKasir {
                     .map_err(|e| peta_error(ata_core::ui::peta_error_penjualan(e)))?;
         }
         self.simpan_barang_baru(konversi_input, pin)
+    }
+
+    /// Menyimpan barang baru dengan `isi_utuh` dan amplop `harga_beli` *write-only*.
+    pub fn simpan_barang_baru_isi_utuh_wo(
+        &self,
+        input: crate::barang_satuan::FfiBarangBaruInput,
+        isi_utuh_per_satuan: Vec<i64>,
+        harga_beli_rp: Option<i64>,
+        pin: String,
+    ) -> Result<Vec<u8>, FfiUiError> {
+        if input.units.len() != isi_utuh_per_satuan.len() {
+            return Err(FfiUiError::Kode {
+                code: FfiUiErrorCode::InvalidInput,
+                detail: Some("Jumlah satuan tidak cocok dengan daftar isi.".to_owned()),
+                sisa_percobaan: None,
+                locked_until_ms: None,
+            });
+        }
+        let mut konversi_input = input;
+        for (unit, isi_utuh) in konversi_input.units.iter_mut().zip(isi_utuh_per_satuan) {
+            unit.conversion_milli =
+                ata_core::pratinjau_satuan::konversi_isi_utuh_ke_milli(isi_utuh)
+                    .map_err(|e| peta_error(ata_core::ui::peta_error_penjualan(e)))?;
+        }
+        self.simpan_barang_baru_dengan_harga_beli_wo(konversi_input, harga_beli_rp, pin)
     }
 }

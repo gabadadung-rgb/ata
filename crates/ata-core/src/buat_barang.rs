@@ -296,14 +296,6 @@ pub fn simpan_barang_baru(
     jam: &dyn crate::ui::SumberJam,
     input: &InputSimpanBarangBaru,
 ) -> Result<HasilSimpanBarangBaru, ErrorBuatBarang> {
-    let valid = validasi_product_create(&input.body)?;
-    let product_id: [u8; crate::perintah::PANJANG_ID] = input
-        .body
-        .product_id
-        .as_slice()
-        .try_into()
-        .map_err(|_| ErrorBuatBarang::PesanTidakValid("product_id wajib 16 byte".to_owned()))?;
-
     let occurred_at_ms = jam.sekarang_ms().map_err(|e| {
         ErrorBuatBarang::Otorisasi(crate::otorisasi::ErrorOtorisasi::Sesi(e.to_string()))
     })?;
@@ -311,7 +303,6 @@ pub fn simpan_barang_baru(
         ErrorBuatBarang::Otorisasi(crate::otorisasi::ErrorOtorisasi::Sesi(e.to_string()))
     })?;
     let business_date = crate::tanggal::tanggal_bisnis_wib_dari_ms(occurred_at_ms);
-    let actor_user_id = tiket.user_id();
 
     let tx = db
         .conn_mut()
@@ -321,7 +312,43 @@ pub fn simpan_barang_baru(
     let state = crate::sesi::baca_device_state(&tx)
         .map_err(|e| ErrorBuatBarang::Database(format!("gagal baca device_state: {e}")))?;
 
-    crate::otorisasi::verifikasi_tiket_tambah_barang_tx(&tx, &tiket, &state, boot_ms)
+    let hasil = simpan_barang_baru_dalam_tx(
+        &tx,
+        &tiket,
+        &state,
+        occurred_at_ms,
+        boot_ms,
+        business_date,
+        input,
+    )?;
+
+    tx.commit()
+        .map_err(|e| ErrorBuatBarang::Database(format!("gagal commit barang baru: {e}")))?;
+
+    Ok(hasil)
+}
+
+/// Menjalankan penyimpanan barang baru (`PRODUCT_CREATE = 23`) di dalam transaksi SQLite yang
+/// sudah dibuka pemanggil agar penulisan amplop `harga_beli` write-only ikut atomik.
+pub(crate) fn simpan_barang_baru_dalam_tx(
+    tx: &rusqlite::Transaction<'_>,
+    tiket: &crate::otorisasi::TiketAksi<crate::otorisasi::TambahBarang>,
+    state: &crate::sesi::StatePerangkat,
+    occurred_at_ms: i64,
+    boot_ms: i64,
+    business_date: u32,
+    input: &InputSimpanBarangBaru,
+) -> Result<HasilSimpanBarangBaru, ErrorBuatBarang> {
+    let valid = validasi_product_create(&input.body)?;
+    let product_id: [u8; crate::perintah::PANJANG_ID] = input
+        .body
+        .product_id
+        .as_slice()
+        .try_into()
+        .map_err(|_| ErrorBuatBarang::PesanTidakValid("product_id wajib 16 byte".to_owned()))?;
+    let actor_user_id = tiket.user_id();
+
+    crate::otorisasi::verifikasi_tiket_tambah_barang_tx(tx, tiket, state, boot_ms)
         .map_err(ErrorBuatBarang::Otorisasi)?;
 
     let header = crate::perintah::CommandHeader {
@@ -474,15 +501,12 @@ pub fn simpan_barang_baru(
     }
 
     crate::sesi::simpan_perintah_dan_majukan_state(
-        &tx,
+        tx,
         state.next_seq,
         &input.command_id,
         &perintah,
     )
     .map_err(|e| ErrorBuatBarang::Database(format!("gagal antre perintah: {e}")))?;
-
-    tx.commit()
-        .map_err(|e| ErrorBuatBarang::Database(format!("gagal commit barang baru: {e}")))?;
 
     Ok(HasilSimpanBarangBaru {
         product_id,

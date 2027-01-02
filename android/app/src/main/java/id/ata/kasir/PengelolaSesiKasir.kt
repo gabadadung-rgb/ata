@@ -6,10 +6,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import uniffi.ata_ffi.FfiAction
+import uniffi.ata_ffi.FfiBarangBaruInput
+import uniffi.ata_ffi.FfiBarangDenganSatuanView
 import uniffi.ata_ffi.FfiMesinKasir
+import uniffi.ata_ffi.FfiSatuanInput
+import uniffi.ata_ffi.FfiScreen
 import uniffi.ata_ffi.FfiUiErrorCode
 import uniffi.ata_ffi.FfiUiException
 import uniffi.ata_ffi.FfiViewState
+import uniffi.ata_ffi.buatUuidV7BaruFfi
 import uniffi.ata_ffi.formatRupiahRibuanFfi
 import uniffi.ata_ffi.parseRupiahNonNegatifFfi
 
@@ -19,10 +24,13 @@ data class KeadaanLayarKasir(
     val sedangModeLatihan: Boolean = false,
     val sedangDiDaftar: Boolean = false,
     val modalAwalDibukaTeks: String? = null,
+    val daftarBarang: List<FfiBarangDenganSatuanView> = emptyList(),
     val pesanErrorLayar: String? = null,
     val pesanErrorPin: String? = null,
     val pesanErrorDaftar: String? = null,
     val pesanErrorModalAwal: String? = null,
+    val pesanErrorBarang: String? = null,
+    val pesanSuksesBarang: String? = null,
     val kodeErrorFatal: FfiUiErrorCode? = null,
     val sedangMemuat: Boolean = false,
 )
@@ -277,6 +285,130 @@ class PengelolaSesiKasir(private val appContext: Context) {
 
     fun hapusPesanErrorModalAwal() {
         _keadaan.value = _keadaan.value.copy(pesanErrorModalAwal = null)
+    }
+
+    fun navigasiKe(tujuan: FfiScreen) {
+        val aktif = mesin ?: return
+        try {
+            val terbaru = aktif.dispatch(FfiAction.Navigate(tujuan))
+            val daftar = if (tujuan == FfiScreen.BARANG) {
+                aktif.daftarBarangDenganSatuan()
+            } else {
+                _keadaan.value.daftarBarang
+            }
+            _keadaan.value = _keadaan.value.copy(
+                viewState = terbaru,
+                modalAwalDibukaTeks = null,
+                daftarBarang = daftar,
+                pesanErrorBarang = null,
+                pesanSuksesBarang = null,
+                pesanErrorLayar = null,
+            )
+        } catch (err: FfiUiException) {
+            _keadaan.value = _keadaan.value.copy(
+                pesanErrorBarang = TeksPesanAwam.untukError(err),
+            )
+        }
+    }
+
+    fun muatDaftarBarang() {
+        val aktif = mesin ?: return
+        try {
+            val daftar = aktif.daftarBarangDenganSatuan()
+            _keadaan.value = _keadaan.value.copy(daftarBarang = daftar)
+        } catch (err: FfiUiException) {
+            _keadaan.value = _keadaan.value.copy(
+                pesanErrorBarang = TeksPesanAwam.untukError(err),
+            )
+        }
+    }
+
+    fun simpanBarangBaru(
+        nama: String,
+        hargaJualDigit: String,
+        hargaBeliDigit: String,
+        satuan: String,
+        barcode: String,
+        pin: String,
+    ): Boolean {
+        val aktif = mesin ?: return false
+        val hargaJual = try {
+            parseRupiahNonNegatifFfi(hargaJualDigit, "harga jual")
+        } catch (err: FfiUiException) {
+            _keadaan.value = _keadaan.value.copy(pesanErrorBarang = TeksPesanAwam.untukError(err))
+            return false
+        }
+        val hargaBeliOpsional: Long? = if (hargaBeliDigit.isEmpty()) {
+            null
+        } else {
+            try {
+                parseRupiahNonNegatifFfi(hargaBeliDigit, "harga beli")
+            } catch (err: FfiUiException) {
+                _keadaan.value = _keadaan.value.copy(pesanErrorBarang = TeksPesanAwam.untukError(err))
+                return false
+            }
+        }
+        return try {
+            val cmdId = buatUuidV7BaruFfi()
+            val prodId = buatUuidV7BaruFfi()
+            val unitId = buatUuidV7BaruFfi()
+            val bcBersih = barcode.trim()
+            val daftarBc = if (bcBersih.isEmpty()) emptyList() else listOf(bcBersih)
+            val skuOto = "BRG-${prodId.joinToString("") { "%02X".format(it) }}"
+            val input = FfiBarangBaruInput(
+                commandId = cmdId,
+                productId = prodId,
+                sku = skuOto,
+                name = nama.trim(),
+                barcodes = daftarBc,
+                ownershipKind = "milik_sendiri",
+                primaryLocation = "",
+                backupLocation = "",
+                trackExpiry = false,
+                expiryAlertDays = 30,
+                maxShrinkBps = null,
+                minStockMilli = 0L,
+                catalogVersion = 1uL,
+                units = listOf(
+                    FfiSatuanInput(
+                        unitId = unitId,
+                        unitName = satuan.trim(),
+                        conversionMilli = 0L,
+                        barcode = bcBersih.ifEmpty { null },
+                        sellPriceRp = hargaJual,
+                        isBase = true,
+                        active = true,
+                        allowFraction = false,
+                    ),
+                ),
+            )
+            aktif.simpanBarangBaruIsiUtuhWo(
+                input = input,
+                isiUtuhPerSatuan = listOf(1L),
+                hargaBeliRp = hargaBeliOpsional,
+                pin = pin,
+            )
+            val terbaru = aktif.daftarBarangDenganSatuan()
+            _keadaan.value = _keadaan.value.copy(
+                daftarBarang = terbaru,
+                pesanErrorBarang = null,
+                pesanSuksesBarang = "Barang disimpan.",
+            )
+            true
+        } catch (err: FfiUiException) {
+            _keadaan.value = _keadaan.value.copy(
+                pesanErrorBarang = TeksPesanAwam.untukError(err),
+                pesanSuksesBarang = null,
+            )
+            false
+        }
+    }
+
+    fun hapusPesanBarang() {
+        _keadaan.value = _keadaan.value.copy(
+            pesanErrorBarang = null,
+            pesanSuksesBarang = null,
+        )
     }
 
     fun keluar() {
