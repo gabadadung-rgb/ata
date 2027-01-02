@@ -433,6 +433,19 @@ PINTU-FFI:method:FfiMesinKasir::daftar_riwayat_harga_ffi
 PINTU-FFI:method:FfiMesinKasir::ubah_barang_ffi
 PINTU-FFI:method:FfiMesinKasir::ubah_harga_cepat_ffi
 
+# --- Seluruh fungsi publik ata-core::stok_bertingkat & pintu FFI (PR 1d) ---
+BACA:crates/ata-core/src/stok_bertingkat.rs:daftar_mutasi_stok
+BACA:crates/ata-core/src/stok_bertingkat.rs:format_stok_bertingkat
+BACA:crates/ata-core/src/stok_bertingkat.rs:ringkasan_stok_barang
+BACA:crates/ata-core/src/stok_bertingkat.rs:saldo_stok_milli
+BACA:crates/ata-core/src/stok_bertingkat.rs:verifikasi_rantai_stok
+TULIS:crates/ata-core/src/stok_bertingkat.rs:atur_stok_minimum
+TULIS:crates/ata-core/src/stok_bertingkat.rs:catat_mutasi_stok
+PINTU-FFI:method:FfiMesinKasir::atur_stok_minimum_ffi
+PINTU-FFI:method:FfiMesinKasir::catat_mutasi_stok_ffi
+PINTU-FFI:method:FfiMesinKasir::daftar_mutasi_stok_ffi
+PINTU-FFI:method:FfiMesinKasir::ringkasan_stok_barang_ffi
+
 # --- Seluruh alamat/route HTTP ata-server (AST syn) ---
 PINTU-SERVER:crates/ata-server/src/handler.rs:route:/healthz
 PINTU-SERVER:crates/ata-server/src/handler.rs:route:/v1/commands

@@ -13,6 +13,7 @@ pub mod barang_satuan;
 pub mod barang_ubah_arsip;
 pub mod json_protokol;
 pub mod qr_dan_status_daftar;
+pub mod stok_bertingkat;
 pub mod tampilan_thin_ui;
 pub mod url_uuid_hex;
 

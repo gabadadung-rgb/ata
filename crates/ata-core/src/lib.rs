@@ -31,6 +31,7 @@ pub mod sesi;
 pub mod sesi_kelola_barang;
 pub mod sinkron_naik;
 pub mod sinkron_turun;
+pub mod stok_bertingkat;
 pub mod tanggal;
 pub mod uang;
 pub mod ui;
