@@ -119,9 +119,16 @@ class LayarBarangTest {
         composeRule.onNodeWithTag("input_reg_email").performTextInput("cepat@uji.test")
         composeRule.onNodeWithTag("input_reg_pin").performTextInput(pinOwner)
         composeRule.onNodeWithTag("btn_daftar_dan_masuk").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 10_000L) {
+            composeRule.onAllNodes(androidx.compose.ui.test.hasText("Rp 100.000"))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
         wajibTampilTeks("Rp 100.000").performClick()
         composeRule.onNodeWithTag("btn_buka_shift").performScrollTo().performClick()
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 10_000L) {
+            composeRule.onAllNodes(androidx.compose.ui.test.hasTestTag("kartu_shift_berhasil"))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("kartu_shift_berhasil").performScrollTo().assertIsDisplayed()
 
         wajibTampilTag("nav_tab_barang").performClick()

@@ -307,7 +307,8 @@ pub fn tukar_staging_master_barang_ke_aktif_tx(tx: &Transaction<'_>) -> Result<(
 
     tx.execute(
         "UPDATE product_unit SET active = 0 \
-         WHERE unit_id NOT IN (SELECT unit_id FROM sync_staging_product_unit)",
+         WHERE unit_id NOT IN (SELECT unit_id FROM sync_staging_product_unit) \
+           AND local_pending_sync = 0",
         [],
     )
     .map_err(|e| ErrorUnduh::Database(format!("gagal menonaktifkan product_unit lama: {e}")))?;

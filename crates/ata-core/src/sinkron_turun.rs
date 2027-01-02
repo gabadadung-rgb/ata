@@ -2046,7 +2046,8 @@ fn tukar_staging_ke_aktif_tx(tx: &Transaction<'_>, store_lokal: &[u8]) -> Result
     .map_err(|e| ErrorUnduh::Database(format!("gagal upsert product dari staging: {e}")))?;
     tx.execute(
         "UPDATE product SET active = 0 \
-         WHERE product_id NOT IN (SELECT product_id FROM sync_staging_product)",
+         WHERE product_id NOT IN (SELECT product_id FROM sync_staging_product) \
+           AND local_pending_sync = 0",
         [],
     )
     .map_err(|e| ErrorUnduh::Database(format!("gagal menonaktifkan product lama: {e}")))?;

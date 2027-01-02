@@ -445,7 +445,7 @@ pub fn simpan_barang_bertingkat_wo(
     .map_err(|e| ErrorBarangKatalog::HargaBeliWo(ErrorHargaBeliWo::BuatBarang(e)))?;
 
     tx.execute(
-        "UPDATE product SET category = ?1, avatar_symbol = ?2 WHERE product_id = ?3",
+        "UPDATE product SET category = ?1, avatar_symbol = ?2, local_pending_sync = 1 WHERE product_id = ?3",
         params![kategori, avatar, hasil.product_id.as_slice()],
     )
     .map_err(|e| ErrorBarangKatalog::Database(format!("gagal simpan kategori/avatar: {e}")))?;
@@ -453,10 +453,16 @@ pub fn simpan_barang_bertingkat_wo(
     for s in &daftar_satuan {
         if let Some(grosir) = s.grosir_rp {
             tx.execute(
-                "UPDATE product_unit SET wholesale_price_rp = ?1 WHERE unit_id = ?2",
+                "UPDATE product_unit SET wholesale_price_rp = ?1, local_pending_sync = 1 WHERE unit_id = ?2",
                 params![grosir, s.draft.unit_id.as_slice()],
             )
             .map_err(|e| ErrorBarangKatalog::Database(format!("gagal simpan harga grosir: {e}")))?;
+        } else {
+            tx.execute(
+                "UPDATE product_unit SET local_pending_sync = 1 WHERE unit_id = ?1",
+                params![s.draft.unit_id.as_slice()],
+            )
+            .map_err(|e| ErrorBarangKatalog::Database(format!("gagal tandai satuan lokal: {e}")))?;
         }
     }
 
