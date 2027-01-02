@@ -44,6 +44,7 @@ import id.ata.kasir.R
 import id.ata.kasir.ui.komponen.FooterTerenkripsi
 import id.ata.kasir.ui.komponen.LatarIlustrasiUmkm
 import id.ata.kasir.ui.komponen.LogoAta
+import id.ata.kasir.ui.komponen.NavigasiBawahAta
 import id.ata.kasir.ui.komponen.TitikStatusKoneksi
 import id.ata.kasir.ui.theme.AtaAmberBg
 import id.ata.kasir.ui.theme.AtaAmberBorder
@@ -56,6 +57,7 @@ import id.ata.kasir.ui.theme.AtaSlateHint
 import id.ata.kasir.ui.theme.AtaSlateMuted
 import id.ata.kasir.ui.theme.AtaSurfaceSoft
 import id.ata.kasir.ui.theme.PlusJakartaSans
+import uniffi.ata_ffi.FfiScreen
 import uniffi.ata_ffi.FfiViewState
 
 private val NOMINAL_CEPAT = listOf(0L, 100_000L, 200_000L, 500_000L)
@@ -72,6 +74,7 @@ fun LayarBukaKasir(
     onBukaShift: (String) -> Unit,
     onHapusError: () -> Unit,
     onKeluar: () -> Unit,
+    onPilihLayar: (FfiScreen) -> Unit = {},
 ) {
     var inputDigit by remember { mutableStateOf("0") }
     val tampilanRupiah = formatDigitModal(inputDigit)
@@ -354,7 +357,16 @@ fun LayarBukaKasir(
                 }
             }
 
-            FooterTerenkripsi(dataTerenkripsi = dataTerenkripsi)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (!modalAwalDibukaTeks.isNullOrEmpty()) {
+                    NavigasiBawahAta(
+                        layarAktif = FfiScreen.JUAL,
+                        bolehKelolaBarang = viewState.cashier?.bolehKelolaBarang == true,
+                        onPilihLayar = onPilihLayar,
+                    )
+                }
+                FooterTerenkripsi(dataTerenkripsi = dataTerenkripsi)
+            }
         }
     }
 }

@@ -157,6 +157,7 @@ class MainActivity : ComponentActivity() {
                             onBukaShift = { teks -> pengelola.bukaShift(teks) },
                             onHapusError = { pengelola.hapusPesanErrorModalAwal() },
                             onKeluar = { pengelola.keluar() },
+                            onPilihLayar = { tujuan -> pengelola.navigasiKe(tujuan) },
                         )
                     }
                     else -> {
