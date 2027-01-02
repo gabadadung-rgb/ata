@@ -166,12 +166,14 @@ class LayarBarangTest {
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 composeRule.onAllNodes(
                     androidx.compose.ui.test.hasTestTag("pesan_sukses_sheet_barang"),
+                    useUnmergedTree = true,
                 ).fetchSemanticsNodes().isNotEmpty()
             }
         } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
             simpanScreenshot("99_gagal_simpan_tambah_lagi.png")
             val errNodes = composeRule.onAllNodes(
                 androidx.compose.ui.test.hasTestTag("pesan_error_barang"),
+                useUnmergedTree = true,
             ).fetchSemanticsNodes()
             val detail = errNodes.joinToString { it.config.toString() }
             throw AssertionError(
@@ -179,8 +181,10 @@ class LayarBarangTest {
                 e,
             )
         }
-        wajibTampilTag("pesan_sukses_sheet_barang")
-        composeRule.onNodeWithTag("status_sesi_barang_aktif").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("pesan_sukses_sheet_barang", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("status_sesi_barang_aktif", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
 
         // Barang 2: tanpa ketik PIN ulang!
         composeRule.onNodeWithTag("input_nama_barang").performScrollTo().performTextInput("Mi Uji")
