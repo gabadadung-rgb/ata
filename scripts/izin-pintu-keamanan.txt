@@ -474,6 +474,20 @@ PINTU-FFI:method:FfiMesinKasir::pulihkan_cadangan_ffi
 PINTU-FFI:method:FfiMesinKasir::reset_pin_pemulihan_ffi
 PINTU-FFI:method:FfiMesinKasir::terbitkan_kode_pemulihan_ffi
 
+# --- Seluruh fungsi publik ata-core::delegasi_izin & pintu FFI (PR 4) ---
+BACA:crates/ata-core/src/delegasi_izin.rs:daftar_menunggu_diperiksa
+BACA:crates/ata-core/src/delegasi_izin.rs:punya_izin_karyawan
+BACA:crates/ata-core/src/delegasi_izin.rs:verifikasi_rantai_izin_karyawan
+TULIS:crates/ata-core/src/delegasi_izin.rs:atur_izin_karyawan
+TULIS:crates/ata-core/src/delegasi_izin.rs:selesaikan_review_owner
+TULIS:crates/ata-core/src/delegasi_izin.rs:tambah_karyawan_oleh_owner
+TULIS:crates/ata-core/src/delegasi_izin.rs:tambah_menunggu_diperiksa
+PINTU-FFI:method:FfiMesinKasir::atur_izin_karyawan_ffi
+PINTU-FFI:method:FfiMesinKasir::daftar_menunggu_diperiksa_ffi
+PINTU-FFI:method:FfiMesinKasir::punya_izin_karyawan_ffi
+PINTU-FFI:method:FfiMesinKasir::selesaikan_review_owner_ffi
+PINTU-FFI:method:FfiMesinKasir::tambah_karyawan_oleh_owner_ffi
+
 # --- Seluruh alamat/route HTTP ata-server (AST syn) ---
 PINTU-SERVER:crates/ata-server/src/handler.rs:route:/healthz
 PINTU-SERVER:crates/ata-server/src/handler.rs:route:/v1/commands

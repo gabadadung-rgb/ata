@@ -13,6 +13,7 @@ pub mod barcode_masuk;
 pub mod buat_barang;
 pub mod csv_katalog;
 pub mod db;
+pub mod delegasi_izin;
 pub mod enkripsi_offline;
 mod enkripsi_sesi_dan_rotasi;
 pub mod harga_beli_wo;
