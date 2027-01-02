@@ -19,7 +19,7 @@ use rusqlite::Connection;
 static SQLCIPHER_SUDAH_SIAP: Mutex<bool> = Mutex::new(false);
 
 /// Versi skema terbaru yang didukung oleh versi `ata-core` ini.
-pub const VERSI_SKEMA_TERBARU: u32 = 15;
+pub const VERSI_SKEMA_TERBARU: u32 = 22;
 
 /// Daftar migrasi berversi yang wajib berurutan mulai dari versi 1.
 const DAFTAR_MIGRASI: &[(u32, &str)] = &[
@@ -70,6 +70,34 @@ const DAFTAR_MIGRASI: &[(u32, &str)] = &[
     (
         15,
         include_str!("../migrations/0015_katalog_avatar_kategori_dan_grosir.sql"),
+    ),
+    (
+        16,
+        include_str!("../migrations/0016_riwayat_harga_dan_arsip_barang.sql"),
+    ),
+    (
+        17,
+        include_str!("../migrations/0017_buku_stok_bertingkat.sql"),
+    ),
+    (
+        18,
+        include_str!("../migrations/0018_pemulihan_dan_cadangan.sql"),
+    ),
+    (
+        19,
+        include_str!("../migrations/0019_delegasi_izin_dan_antrean_periksa.sql"),
+    ),
+    (
+        20,
+        include_str!("../migrations/0020_margin_owner_amplop_kedua.sql"),
+    ),
+    (
+        21,
+        include_str!("../migrations/0021_kunci_margin_cadangan_pemulihan.sql"),
+    ),
+    (
+        22,
+        include_str!("../migrations/0022_expired_awal_produk.sql"),
     ),
 ];
 
@@ -432,17 +460,27 @@ mod tests {
             "cash_session",
             "command",
             "device_state",
+            "employee_permission_log",
+            "employee_permission_state",
+            "harga_beli_amplop_owner",
             "harga_beli_amplop_wo",
+            "owner_margin_key_state",
+            "owner_review_queue",
             "price",
             "print_job",
             "product",
+            "product_change_log",
+            "product_price_history",
             "product_unit",
+            "recovery_audit_log",
+            "recovery_key_state",
             "role_assignment",
             "sale",
             "sale_line",
             "server_enc_public_key",
             "server_enc_verify_key",
             "sqlite_sequence",
+            "stock_ledger",
             "stock_local",
             "store_setting",
             "sync_staging_barcode",

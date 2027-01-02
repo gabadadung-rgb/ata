@@ -91,7 +91,21 @@ internal fun SheetTambahBarang(
         konfirmasiNamaSama: Boolean,
         tambahLagi: Boolean,
     ) -> Boolean,
+    tabAwal: Int = 0,
+    daftarPaketSembako: List<uniffi.ata_ffi.FfiItemPaketSembako> = emptyList(),
+    templateCsvV10: String = "",
+    barisPratinjauCsv: List<uniffi.ata_ffi.FfiBarisPratinjauCsvV10> = emptyList(),
+    formatRupiah: (Long) -> String = { it.toString() },
+    onHitungExpiredBulan: (Int) -> String = { "" },
+    onPilihCsvPratinjau: (String) -> Unit = {},
+    onKonfirmasiImporCsv: (String, List<UInt>, String) -> Boolean = { _, _, _ -> false },
+    onBatalPratinjauCsv: () -> Unit = {},
+    onCekBarcodeForm: (String, (String) -> Unit) -> Unit = { _, _ -> },
 ) {
+    var tabAktif by remember(tabAwal) { mutableStateOf(tabAwal) }
+    var expiredAwal by remember { mutableStateOf("") }
+    var tampilScanForm by remember { mutableStateOf(false) }
+    var statusScanForm by remember { mutableStateOf<String?>(null) }
     var nama by remember { mutableStateOf("") }
     var kategori by remember(daftarKategori) { mutableStateOf(daftarKategori.firstOrNull().orEmpty()) }
     var avatarSimbol by remember(daftarAvatar) { mutableStateOf(daftarAvatar.firstOrNull().orEmpty()) }
@@ -169,6 +183,39 @@ internal fun SheetTambahBarang(
                             .padding(horizontal = 8.dp, vertical = 4.dp),
                     )
                 }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .padding(bottom = 10.dp)
+                        .background(Color(0xFFF1F5F9), RoundedCornerShape(10.dp))
+                        .padding(4.dp),
+                ) {
+                    listOf("Manual" to "tab_tambah_manual", "Paket Sembako" to "tab_tambah_paket", "Impor CSV" to "tab_tambah_csv")
+                        .forEachIndexed { idx, (label, tag) ->
+                            val aktif = tabAktif == idx
+                            Surface(
+                                onClick = { tabAktif = idx },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (aktif) Color.White else Color.Transparent,
+                                shadowElevation = if (aktif) 1.dp else 0.dp,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag(tag),
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontFamily = PlusJakartaSans,
+                                    fontWeight = if (aktif) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = 11.sp,
+                                    color = if (aktif) AtaSlateDark else AtaSlateMuted,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
+                                )
+                            }
+                        }
+                }
                 HorizontalDivider(thickness = 1.dp, color = AtaBorder)
 
                 // Area form yang dapat digulir sampai kolom terakhir
@@ -179,6 +226,47 @@ internal fun SheetTambahBarang(
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 20.dp, vertical = 12.dp),
                 ) {
+                if (tabAktif == 1) {
+                    TabPaketSembakoV10(
+                        daftarPaket = daftarPaketSembako,
+                        pinSesiAktif = sesiKelolaBarangAktif,
+                        pinMasukan = pinOwner,
+                        onSimpanTerpilih = { terpilih ->
+                            terpilih.forEach { (item, hJual) ->
+                                onSimpan(
+                                    item.nama,
+                                    item.kategori,
+                                    item.avatarSimbol,
+                                    hJual,
+                                    "",
+                                    "",
+                                    item.satuanDasar,
+                                    "",
+                                    "",
+                                    false,
+                                    emptyList(),
+                                    pinOwner,
+                                    true,
+                                    true,
+                                )
+                            }
+                        },
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                } else if (tabAktif == 2) {
+                    TabImporCsvV10(
+                        templateCsv = templateCsvV10,
+                        barisPratinjau = barisPratinjauCsv,
+                        formatRupiah = formatRupiah,
+                        onPilihCsvMentah = onPilihCsvPratinjau,
+                        onKonfirmasiImpor = { isi, pilih ->
+                            onKonfirmasiImporCsv(isi, pilih, pinOwner)
+                        },
+                        onBatalPratinjau = onBatalPratinjauCsv,
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+                if (tabAktif == 0) {
 
                 Spacer(modifier = Modifier.height(10.dp))
                 LabelInput("Avatar / Simbol")
@@ -223,26 +311,58 @@ internal fun SheetTambahBarang(
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        LabelInput("Barcode (opsional)")
+                        Row(
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            LabelInput("Barcode (opsional)")
+                            Text(
+                                text = "Auto-lanjut ke Nama",
+                                fontFamily = PlusJakartaSans,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AtaEmerald,
+                            )
+                        }
                         KotakInputSederhana(
                             nilai = barcode,
-                            placeholder = "Ketik barcode",
+                            placeholder = "Tembak scanner / ketik",
                             onNilaiBerubah = { barcode = it },
                             modifier = Modifier.testTag("input_barcode_barang"),
                         )
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        LabelInput("SKU (otomatis jika kosong)")
-                        KotakInputSederhana(
-                            nilai = skuOpsional,
-                            placeholder = "Otomatis",
-                            onNilaiBerubah = { skuOpsional = it },
-                            modifier = Modifier.testTag("input_sku_barang"),
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFFECFDF5),
+                        border = BorderStroke(1.dp, Color(0xFFA7F3D0)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { tampilScanForm = true }
+                            .testTag("btn_kamera_barcode_form"),
+                    ) {
+                        Text(
+                            text = "Kamera",
+                            fontFamily = PlusJakartaSans,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                            color = Color(0xFF065F46),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                         )
                     }
                 }
+                Spacer(modifier = Modifier.height(8.dp))
+                LabelInput("SKU (otomatis jika kosong)")
+                KotakInputSederhana(
+                    nilai = skuOpsional,
+                    placeholder = "Otomatis",
+                    onNilaiBerubah = { skuOpsional = it },
+                    modifier = Modifier.testTag("input_sku_barang"),
+                )
 
                 Spacer(modifier = Modifier.height(10.dp))
                 LabelInput("Satuan Dasar")
@@ -405,6 +525,29 @@ internal fun SheetTambahBarang(
                     }
                 }
 
+                Spacer(modifier = Modifier.height(10.dp))
+                BagianExpiredAwalV10(
+                    nilaiExpired = expiredAwal,
+                    onNilaiBerubah = { expiredAwal = it },
+                    onTambahBulan = { bln ->
+                        expiredAwal = onHitungExpiredBulan(bln)
+                    },
+                )
+                }
+
+                }
+
+                if (tampilScanForm) {
+                    DialogScanBarcode(
+                        judul = "Scan Barcode Barang",
+                        pesanStatus = statusScanForm,
+                        onKirimBarcodeMentah = { raw ->
+                            barcode = raw
+                            onCekBarcodeForm(raw) { msg -> statusScanForm = msg }
+                            tampilScanForm = false
+                        },
+                        onTutup = { tampilScanForm = false },
+                    )
                 }
 
                 // Footer tetap di luar area gulir: selalu di atas keyboard dan tombol navigasi
