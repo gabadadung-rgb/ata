@@ -132,8 +132,10 @@ class LayarBarangTest {
         wajibTampilTag("sheet_tambah_barang")
         composeRule.onNodeWithTag("input_nama_barang").performScrollTo().performTextInput("Rokok Uji")
         composeRule.onNodeWithTag("input_harga_jual").performScrollTo().performTextInput("25000")
+        composeRule.onNodeWithTag("petunjuk_sesi_pin", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
         composeRule.onNodeWithTag("input_pin_simpan_barang").performScrollTo().performTextInput(pinOwner)
-        composeRule.onNodeWithTag("petunjuk_sesi_pin").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("btn_simpan_dan_tambah_lagi").performScrollTo().performClick()
         composeRule.waitForIdle()
 
