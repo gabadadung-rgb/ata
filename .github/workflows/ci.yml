@@ -470,9 +470,23 @@ jobs:
           periksa_bebas_pola "$POLA_TERLARANG" \
             "${TMP_UJI}/apk"/classes*.dex \
             "${TMP_UJI}/apk/lib/x86_64/libata_ffi.so"
+          python3 - "$APK_RILIS" <<'PY'
+          import os, sys, zipfile
+          from collections import defaultdict
+          p = sys.argv[1]
+          g = defaultdict(lambda: [0, 0, 0])
+          with zipfile.ZipFile(p, "r") as z:
+              for i in z.infolist():
+                  n = i.filename
+                  k = "lib/" if n.startswith("lib/") else ("dex" if n.endswith(".dex") else ("res/" if n.startswith("res/") else (n if n == "resources.arsc" else "lainnya")))
+                  g[k][0] += 1; g[k][1] += i.file_size; g[k][2] += i.compress_size
+          print(f"=== UKURAN APK RILIS (x86_64): {os.path.getsize(p)/(1024*1024):.2f} MB ({os.path.getsize(p):,} byte) ===")
+          for k, (c, r, cm) in sorted(g.items(), key=lambda x: -x[1][2]):
+              print(f"  {k:<18} {c:>4} file | raw: {r/(1024*1024):>6.2f} MB | zip: {cm/(1024*1024):>6.2f} MB")
+          PY
           echo "OK: varian rilis bersih dari dev-seed, Mode Latihan, dan data contoh."
 
-      - name: Bangun libata_ffi.so DEBUG (x86_64, dev-seed) dan binding UniFFI Kotlin
+      - name: Bangun libata_ffi.so RELEASE uji (x86_64, dev-seed) dan binding UniFFI Kotlin
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
         run: |
@@ -482,24 +496,24 @@ jobs:
             export ANDROID_NDK_HOME
           fi
           rm -rf android/app/src/main/jniLibs android/app/build/generated/source/uniffi
-          cargo ndk -t x86_64 -o android/app/src/main/jniLibs build -p ata-ffi --features "daftar-lokal dev-seed"
+          cargo ndk -t x86_64 -o android/app/src/main/jniLibs build --release -p ata-ffi --features "daftar-lokal dev-seed"
 
-          # Uji negatif tambahan: pemeriksa tanpa pipe WAJIB MERAH pada libata_ffi.so DEBUG.
+          # Uji negatif tambahan: pemeriksa tanpa pipe WAJIB MERAH pada libata_ffi.so uji (dev-seed).
           TMP_DBG="$(mktemp)"
           trap 'rm -f "$TMP_DBG" "${TMP_DBG}.hit"' EXIT
           strings -a "android/app/src/main/jniLibs/x86_64/libata_ffi.so" > "$TMP_DBG"
           rc_dbg=0
           grep -E -n 'isi_data_contoh_dev|Siti \(Contoh\)|Budi \(Contoh\)' "$TMP_DBG" > "${TMP_DBG}.hit" || rc_dbg=$?
           if [[ "$rc_dbg" -ne 0 ]]; then
-            echo "GAGAL SELF-TEST: pemeriksa tidak menangkap dev-seed pada build debug (rc=${rc_dbg})." >&2
+            echo "GAGAL SELF-TEST: pemeriksa tidak menangkap dev-seed pada build uji (rc=${rc_dbg})." >&2
             exit 1
           fi
-          echo "OK: self-test terhadap libata_ffi.so debug berhasil menangkap dev-seed."
+          echo "OK: self-test terhadap libata_ffi.so uji (release + dev-seed) berhasil menangkap dev-seed."
 
           mkdir -p android/app/build/generated/source/uniffi/main/kotlin
           cargo run -p ata-ffi --features "cli daftar-lokal dev-seed" --bin uniffi-bindgen -- \
             generate \
-            --library target/x86_64-linux-android/debug/libata_ffi.so \
+            --library target/x86_64-linux-android/release/libata_ffi.so \
             --language kotlin \
             --out-dir android/app/build/generated/source/uniffi/main/kotlin
 
@@ -597,7 +611,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends protobuf-compiler unzip
           cargo install cargo-ndk --version 4.1.2 --locked
 
-      - name: Bangun libata_ffi.so DEBUG (arm64-v8a, dev-seed) dan APK DEBUG
+      - name: Bangun libata_ffi.so RELEASE uji (arm64-v8a, dev-seed) dan APK uji
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
         run: |
@@ -607,7 +621,7 @@ jobs:
             export ANDROID_NDK_HOME
           fi
           rm -rf android/app/src/main/jniLibs android/app/build/generated/source/uniffi
-          cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build -p ata-ffi --features "daftar-lokal dev-seed"
+          cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --release -p ata-ffi --features "daftar-lokal dev-seed"
 
           SO_ARM64="android/app/src/main/jniLibs/arm64-v8a/libata_ffi.so"
           if [[ ! -s "$SO_ARM64" ]]; then
@@ -618,7 +632,7 @@ jobs:
           mkdir -p android/app/build/generated/source/uniffi/main/kotlin
           cargo run -p ata-ffi --features "cli daftar-lokal dev-seed" --bin uniffi-bindgen -- \
             generate \
-            --library target/aarch64-linux-android/debug/libata_ffi.so \
+            --library target/aarch64-linux-android/release/libata_ffi.so \
             --language kotlin \
             --out-dir android/app/build/generated/source/uniffi/main/kotlin
 
@@ -637,7 +651,21 @@ jobs:
             echo "GAGAL: lib/arm64-v8a/libata_ffi.so tidak ditemukan di dalam ${APK_DEBUG}" >&2
             exit 1
           fi
-          echo "OK: APK DEBUG arm64-v8a terverifikasi memuat lib/arm64-v8a/libata_ffi.so."
+          python3 - "$APK_DEBUG" <<'PY'
+          import os, sys, zipfile
+          from collections import defaultdict
+          p = sys.argv[1]
+          g = defaultdict(lambda: [0, 0, 0])
+          with zipfile.ZipFile(p, "r") as z:
+              for i in z.infolist():
+                  n = i.filename
+                  k = "lib/" if n.startswith("lib/") else ("dex" if n.endswith(".dex") else ("res/" if n.startswith("res/") else (n if n == "resources.arsc" else "lainnya")))
+                  g[k][0] += 1; g[k][1] += i.file_size; g[k][2] += i.compress_size
+          print(f"=== UKURAN APK UJI (arm64-v8a, lib Rust --release): {os.path.getsize(p)/(1024*1024):.2f} MB ({os.path.getsize(p):,} byte) ===")
+          for k, (c, r, cm) in sorted(g.items(), key=lambda x: -x[1][2]):
+              print(f"  {k:<18} {c:>4} file | raw: {r/(1024*1024):>6.2f} MB | zip: {cm/(1024*1024):>6.2f} MB")
+          PY
+          echo "OK: APK uji arm64-v8a (lib Rust --release) terverifikasi memuat lib/arm64-v8a/libata_ffi.so."
           ls -lh "$APK_DEBUG"
 
       - name: Unggah APK DEBUG untuk uji HP (dev-seed, bukan rilis)

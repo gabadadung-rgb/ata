@@ -19,3 +19,13 @@ expect_used = "deny"
 panic = "deny"
 todo = "deny"
 unimplemented = "deny"
+
+[profile.release]
+# Ukuran dan kecepatan seimbang untuk HP kasir: Argon2id tetap cepat (opt-level = 3),
+# simbol debug dibuang, LTO penuh + satu unit kompilasi agar biner lebih kecil,
+# cek overflow angka tetap aktif, dan tanpa panic = "abort".
+opt-level = 3
+strip = "symbols"
+lto = true
+codegen-units = 1
+overflow-checks = true
