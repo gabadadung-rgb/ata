@@ -147,8 +147,10 @@ class MainActivity : ComponentActivity() {
                             daftarAvatar = keadaan.daftarAvatarBawaan,
                             labelSatuanLainnya = keadaan.labelSatuanLainnya,
                             petunjukSesiPin = keadaan.petunjukSesiPin,
+                            panjangPinResmi = keadaan.panjangPinResmi,
                             sesiKelolaBarangAktif = keadaan.sesiKelolaBarangAktif,
                             peringatanNamaSama = keadaan.peringatanNamaSama,
+                            riwayatHargaAktif = keadaan.riwayatHargaAktif,
                             dataTerenkripsi = keadaan.dataTerenkripsi,
                             modeLatihanAktif = keadaan.sedangModeLatihan,
                             pesanError = keadaan.pesanErrorBarang,
@@ -172,6 +174,16 @@ class MainActivity : ComponentActivity() {
                                     pin,
                                     konfirmasiNamaSama,
                                 )
+                            },
+                            onBukaRiwayatHarga = { pid -> pengelola.muatRiwayatHarga(pid) },
+                            onUbahBarang = { pid, nama, sku, kat, av, bc, hJual, hGrosir, alasan, pin ->
+                                pengelola.ubahBarang(pid, nama, sku, kat, av, bc, hJual, hGrosir, alasan, pin)
+                            },
+                            onUbahHargaCepat = { pid, hBaru, gBaru, alasan, pin ->
+                                pengelola.ubahHargaCepat(pid, hBaru, gBaru, alasan, pin)
+                            },
+                            onAturArsipBarang = { pid, arsipkan, alasan, pin ->
+                                pengelola.aturArsipBarang(pid, arsipkan, alasan, pin)
                             },
                             onHapusPesan = { pengelola.hapusPesanBarang() },
                             onPilihLayar = { tujuan -> pengelola.navigasiKe(tujuan) },

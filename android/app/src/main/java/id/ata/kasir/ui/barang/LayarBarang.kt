@@ -54,15 +54,16 @@ import id.ata.kasir.ui.theme.AtaSlateMuted
 import id.ata.kasir.ui.theme.AtaSurfaceSoft
 import id.ata.kasir.ui.theme.PlusJakartaSans
 import uniffi.ata_ffi.FfiBarangDenganSatuanView
+import uniffi.ata_ffi.FfiBarisRiwayatHarga
 import uniffi.ata_ffi.FfiScreen
 import uniffi.ata_ffi.FfiViewState
 
 /**
- * Layar Kelola Barang (khusus Pemilik), responsif potrait dan lanskap (`PR 1b`).
+ * Layar Kelola Barang (khusus Pemilik), responsif potrait dan lanskap (`PR 1b` + `PR 1c`).
  *
  * UI tipis: seluruh daftar satuan, kategori, avatar, pencarian, validasi, konversi pecahan,
- * SKU pendek acak, peringatan nama sama, sesi PIN 5 menit, dan enkripsi `harga_beli`
- * write-only berasal dari `ata-core`.
+ * SKU pendek acak, peringatan nama sama, sesi PIN 5 menit, panjang PIN, ubah/arsip/riwayat harga,
+ * dan enkripsi `harga_beli` write-only berasal dari `ata-core`.
  */
 @Composable
 fun LayarBarang(
@@ -73,8 +74,10 @@ fun LayarBarang(
     daftarAvatar: List<String>,
     labelSatuanLainnya: String,
     petunjukSesiPin: String,
+    panjangPinResmi: Int,
     sesiKelolaBarangAktif: Boolean,
     peringatanNamaSama: String?,
+    riwayatHargaAktif: List<FfiBarisRiwayatHarga>,
     dataTerenkripsi: Boolean,
     modeLatihanAktif: Boolean,
     pesanError: String?,
@@ -97,11 +100,38 @@ fun LayarBarang(
         pin: String,
         konfirmasiNamaSama: Boolean,
     ) -> Boolean,
+    onBukaRiwayatHarga: (ByteArray) -> Unit,
+    onUbahBarang: (
+        productId: ByteArray,
+        nama: String,
+        sku: String,
+        kategori: String,
+        avatar: String,
+        barcode: String,
+        hargaJual: String,
+        hargaGrosir: String,
+        alasan: String,
+        pin: String,
+    ) -> Boolean,
+    onUbahHargaCepat: (
+        productId: ByteArray,
+        hargaBaru: String,
+        grosirBaru: String,
+        alasan: String,
+        pin: String,
+    ) -> Boolean,
+    onAturArsipBarang: (
+        productId: ByteArray,
+        arsipkan: Boolean,
+        alasan: String,
+        pin: String,
+    ) -> Boolean,
     onHapusPesan: () -> Unit,
     onPilihLayar: (FfiScreen) -> Unit,
 ) {
     var kueriCari by remember { mutableStateOf("") }
     var tampilSheetTambah by remember { mutableStateOf(false) }
+    var barangDipilih by remember { mutableStateOf<FfiBarangDenganSatuanView?>(null) }
 
     Box(
         modifier = Modifier
@@ -252,7 +282,15 @@ fun LayarBarang(
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         items(daftarBarang, key = { it.sku }) { barang ->
-                            KartuBarang(barang = barang, formatRupiah = formatRupiah)
+                            KartuBarang(
+                                barang = barang,
+                                formatRupiah = formatRupiah,
+                                onKlik = {
+                                    onHapusPesan()
+                                    onBukaRiwayatHarga(barang.productId)
+                                    barangDipilih = barang
+                                },
+                            )
                         }
                     }
                 }
@@ -309,6 +347,39 @@ fun LayarBarang(
                 },
             )
         }
+
+        barangDipilih?.let { barang ->
+            SheetUbahBarang(
+                barang = barang,
+                riwayatHarga = riwayatHargaAktif,
+                panjangPinResmi = panjangPinResmi,
+                sesiKelolaBarangAktif = sesiKelolaBarangAktif,
+                pesanError = pesanError,
+                pesanSukses = pesanSukses,
+                formatRupiah = formatRupiah,
+                onTutup = {
+                    onHapusPesan()
+                    barangDipilih = null
+                },
+                onUbahBarang = { nama, sku, kat, av, bc, hJual, hGrosir, alasan, pin ->
+                    val ok = onUbahBarang(barang.productId, nama, sku, kat, av, bc, hJual, hGrosir, alasan, pin)
+                    if (ok) {
+                        barangDipilih = null
+                    }
+                    ok
+                },
+                onUbahHargaCepat = { hBaru, gBaru, alasan, pin ->
+                    onUbahHargaCepat(barang.productId, hBaru, gBaru, alasan, pin)
+                },
+                onAturArsip = { arsipkan, alasan, pin ->
+                    val ok = onAturArsipBarang(barang.productId, arsipkan, alasan, pin)
+                    if (ok) {
+                        barangDipilih = null
+                    }
+                    ok
+                },
+            )
+        }
     }
 }
 
@@ -316,6 +387,7 @@ fun LayarBarang(
 private fun KartuBarang(
     barang: FfiBarangDenganSatuanView,
     formatRupiah: (Long) -> String,
+    onKlik: () -> Unit,
 ) {
     val satuanUtama = barang.units.firstOrNull { it.isBase } ?: barang.units.firstOrNull()
     val satuanLain = barang.units.filter { !it.isBase }
@@ -323,7 +395,9 @@ private fun KartuBarang(
         shape = RoundedCornerShape(16.dp),
         color = Color.White,
         border = BorderStroke(1.dp, AtaBorder),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onKlik),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(

@@ -8,6 +8,7 @@
 
 pub mod barang_katalog;
 pub mod barang_satuan_bertingkat;
+pub mod barang_ubah_arsip;
 pub mod buat_barang;
 pub mod db;
 pub mod enkripsi_offline;

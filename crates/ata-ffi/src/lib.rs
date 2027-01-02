@@ -10,6 +10,7 @@ use std::sync::Arc;
 pub mod barang_bertingkat;
 pub mod barang_katalog;
 pub mod barang_satuan;
+pub mod barang_ubah_arsip;
 pub mod json_protokol;
 pub mod qr_dan_status_daftar;
 pub mod tampilan_thin_ui;

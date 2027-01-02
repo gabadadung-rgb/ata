@@ -7,7 +7,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import uniffi.ata_ffi.FfiAction
 import uniffi.ata_ffi.FfiBarangDenganSatuanView
+import uniffi.ata_ffi.FfiBarisRiwayatHarga
 import uniffi.ata_ffi.FfiInputBarangBertingkat
+import uniffi.ata_ffi.FfiInputUbahBarang
+import uniffi.ata_ffi.FfiInputUbahHargaCepat
 import uniffi.ata_ffi.FfiMesinKasir
 import uniffi.ata_ffi.FfiSatuanTambahanMentah
 import uniffi.ata_ffi.FfiScreen
@@ -19,6 +22,7 @@ import uniffi.ata_ffi.daftarAvatarBawaanFfi
 import uniffi.ata_ffi.daftarKategoriBawaanFfi
 import uniffi.ata_ffi.daftarSatuanBawaanFfi
 import uniffi.ata_ffi.formatRupiahRibuanFfi
+import uniffi.ata_ffi.panjangPinResmiFfi
 import uniffi.ata_ffi.parseRupiahNonNegatifFfi
 import uniffi.ata_ffi.petunjukSesiKelolaBarangFfi
 import uniffi.ata_ffi.satuanLainnyaLabelFfi
@@ -46,6 +50,8 @@ data class KeadaanLayarKasir(
     val petunjukSesiPin: String = "",
     val sesiKelolaBarangAktif: Boolean = false,
     val peringatanNamaSama: String? = null,
+    val riwayatHargaAktif: List<FfiBarisRiwayatHarga> = emptyList(),
+    val panjangPinResmi: Int = 0,
     val pesanErrorLayar: String? = null,
     val pesanErrorPin: String? = null,
     val pesanErrorDaftar: String? = null,
@@ -342,6 +348,11 @@ class PengelolaSesiKasir(private val appContext: Context) {
             } else {
                 _keadaan.value.petunjukSesiPin
             }
+            val panjangPin = if (tujuan == FfiScreen.BARANG && _keadaan.value.panjangPinResmi == 0) {
+                panjangPinResmiFfi().toInt()
+            } else {
+                _keadaan.value.panjangPinResmi
+            }
             val sesiAktif = if (tujuan == FfiScreen.BARANG) {
                 runCatching { aktif.sesiKelolaBarangAktif() }.getOrDefault(false)
             } else {
@@ -356,6 +367,7 @@ class PengelolaSesiKasir(private val appContext: Context) {
                 daftarAvatarBawaan = avatar,
                 labelSatuanLainnya = lainnya,
                 petunjukSesiPin = petunjukPin,
+                panjangPinResmi = panjangPin,
                 sesiKelolaBarangAktif = sesiAktif,
                 peringatanNamaSama = null,
                 pesanErrorBarang = null,
@@ -476,6 +488,143 @@ class PengelolaSesiKasir(private val appContext: Context) {
             _keadaan.value = _keadaan.value.copy(
                 sesiKelolaBarangAktif = sesiAktif,
                 peringatanNamaSama = null,
+                pesanErrorBarang = TeksPesanAwam.untukError(err),
+                pesanSuksesBarang = null,
+            )
+            false
+        }
+    }
+
+    fun muatRiwayatHarga(productId: ByteArray) {
+        val aktif = mesin ?: return
+        try {
+            val riwayat = aktif.daftarRiwayatHargaFfi(productId)
+            _keadaan.value = _keadaan.value.copy(riwayatHargaAktif = riwayat)
+        } catch (err: FfiUiException) {
+            _keadaan.value = _keadaan.value.copy(
+                pesanErrorBarang = TeksPesanAwam.untukError(err),
+            )
+        }
+    }
+
+    fun ubahBarang(
+        productId: ByteArray,
+        nama: String,
+        sku: String,
+        kategori: String,
+        avatar: String,
+        barcode: String,
+        hargaJual: String,
+        hargaGrosir: String,
+        alasan: String,
+        pin: String,
+    ): Boolean {
+        val aktif = mesin ?: return false
+        return try {
+            val pesan = aktif.ubahBarangFfi(
+                input = FfiInputUbahBarang(
+                    productId = productId,
+                    nama = nama,
+                    sku = sku,
+                    category = kategori,
+                    avatarSymbol = avatar,
+                    barcodeDasar = barcode,
+                    hargaJualTeks = hargaJual,
+                    hargaGrosirTeks = hargaGrosir,
+                    alasan = alasan,
+                ),
+                pinOpsional = pin.ifBlank { null },
+            )
+            val terbaru = aktif.daftarBarangDenganSatuan()
+            val riwayat = runCatching { aktif.daftarRiwayatHargaFfi(productId) }.getOrDefault(emptyList())
+            val sesiAktif = runCatching { aktif.sesiKelolaBarangAktif() }.getOrDefault(false)
+            _keadaan.value = _keadaan.value.copy(
+                daftarBarang = terbaru,
+                riwayatHargaAktif = riwayat,
+                sesiKelolaBarangAktif = sesiAktif,
+                pesanErrorBarang = null,
+                pesanSuksesBarang = pesan,
+            )
+            true
+        } catch (err: FfiUiException) {
+            val sesiAktif = runCatching { aktif.sesiKelolaBarangAktif() }.getOrDefault(false)
+            _keadaan.value = _keadaan.value.copy(
+                sesiKelolaBarangAktif = sesiAktif,
+                pesanErrorBarang = TeksPesanAwam.untukError(err),
+                pesanSuksesBarang = null,
+            )
+            false
+        }
+    }
+
+    fun ubahHargaCepat(
+        productId: ByteArray,
+        hargaBaru: String,
+        grosirBaru: String,
+        alasan: String,
+        pin: String,
+    ): Boolean {
+        val aktif = mesin ?: return false
+        return try {
+            val pesan = aktif.ubahHargaCepatFfi(
+                input = FfiInputUbahHargaCepat(
+                    productId = productId,
+                    unitId = null,
+                    hargaJualBaruTeks = hargaBaru,
+                    hargaGrosirBaruTeks = grosirBaru,
+                    alasan = alasan,
+                ),
+                pinOpsional = pin.ifBlank { null },
+            )
+            val terbaru = aktif.daftarBarangDenganSatuan()
+            val riwayat = runCatching { aktif.daftarRiwayatHargaFfi(productId) }.getOrDefault(emptyList())
+            val sesiAktif = runCatching { aktif.sesiKelolaBarangAktif() }.getOrDefault(false)
+            _keadaan.value = _keadaan.value.copy(
+                daftarBarang = terbaru,
+                riwayatHargaAktif = riwayat,
+                sesiKelolaBarangAktif = sesiAktif,
+                pesanErrorBarang = null,
+                pesanSuksesBarang = pesan,
+            )
+            true
+        } catch (err: FfiUiException) {
+            val sesiAktif = runCatching { aktif.sesiKelolaBarangAktif() }.getOrDefault(false)
+            _keadaan.value = _keadaan.value.copy(
+                sesiKelolaBarangAktif = sesiAktif,
+                pesanErrorBarang = TeksPesanAwam.untukError(err),
+                pesanSuksesBarang = null,
+            )
+            false
+        }
+    }
+
+    fun aturArsipBarang(
+        productId: ByteArray,
+        arsipkan: Boolean,
+        alasan: String,
+        pin: String,
+    ): Boolean {
+        val aktif = mesin ?: return false
+        return try {
+            val pesan = aktif.aturArsipBarangFfi(
+                productId = productId,
+                arsipkan = arsipkan,
+                alasan = alasan,
+                pinOpsional = pin.ifBlank { null },
+            )
+            val terbaru = aktif.daftarBarangDenganSatuan()
+            val sesiAktif = runCatching { aktif.sesiKelolaBarangAktif() }.getOrDefault(false)
+            _keadaan.value = _keadaan.value.copy(
+                daftarBarang = terbaru,
+                sesiKelolaBarangAktif = sesiAktif,
+                pesanErrorBarang = null,
+                pesanSuksesBarang = pesan,
+            )
+            true
+        } catch (err: FfiUiException) {
+            val sesiAktif = runCatching { aktif.sesiKelolaBarangAktif() }.getOrDefault(false)
+            _keadaan.value = _keadaan.value.copy(
+                sesiKelolaBarangAktif = sesiAktif,
                 pesanErrorBarang = TeksPesanAwam.untukError(err),
                 pesanSuksesBarang = null,
             )
